@@ -27,11 +27,25 @@ The email itself is never printed or written.
 `environment` (first step of the upload job) reads GITHUB_REPOSITORY and GITHUB_TOKEN and refuses
 unless the GitHub environment that holds the keys needs a reviewer's approval and lets only chosen
 branches use it: GitHub creates a missing environment without any rule when a job names it.
-It never writes to GitHub and never overwrites or deletes a file on archive.org.
+It never overwrites or deletes a file on archive.org or GitHub.
+
+`--library songs` (before the command) does the same for the SIFAC MV song library
+(assetdata/sifac_song_packs.json, sifac_song_packs.py; .github/workflows/sifac-song-library-upload.yml,
+docs/sifac_song_library.ko.md). Two commands exist for it, so a song pack built in another workflow
+run reaches both hosts without a person handling files:
+
+  python3 -I ci/sifac_stage_upload.py --library songs collect --plan PLAN.json --source DIR --dir NEW_DIR
+  python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan PLAN.json --dir DIR
+
+`collect` takes the plan's files from DIR (a downloaded workflow artifact; every file is checked
+against its pin) and downloads the rest from the public GitHub release. `publish-github` (GITHUB_TOKEN,
+GITHUB_REPOSITORY) creates the release when it is missing (never the latest release) and uploads only
+the files it lacks; a release file of the same name with another size is refused, never replaced.
 """
 
 import argparse
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +67,12 @@ if str(REPOSITORY) not in sys.path:
 import sifac_stage_library as library  # noqa: E402
 
 MANIFEST_PATH = "assetdata/sifac_stage_library.json"
+ENTRIES, NOUN = "stages", "stage"
+# The manifests this job copies to archive.org. Both use the archive.org keys of the GitHub
+# environment sifac-stage-archive (the same account owns both items).
+LIBRARIES = {"stages": ("sifac_stage_library", "assetdata/sifac_stage_library.json", "stages", "stage"),
+             "songs": ("sifac_song_packs", "assetdata/sifac_song_packs.json", "songs", "song")}
+GITHUB_UPLOADS = "https://uploads.github.com"
 TIP_REF = "refs/sifac-stage-upload/tip"
 METADATA_BASE = "https://archive.org/metadata/"
 # What `ia configure --check` asks (internetarchive 5.13.0 ArchiveSession.whoami): the login email
@@ -73,6 +93,13 @@ CONFIRM_TIMEOUT = 60 * 60
 
 class Refused(Exception):
     """The job stops here; the message names the reason and never holds a secret."""
+
+
+def select(kind):
+    """Point the job at one library (stages by default)."""
+    global library, MANIFEST_PATH, ENTRIES, NOUN
+    module, MANIFEST_PATH, ENTRIES, NOUN = LIBRARIES[kind]
+    library = importlib.import_module(module)
 
 
 def _sha256_hex(data):
@@ -320,22 +347,23 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
         raise Refused("the manifest names no archive.org item (archive_item and archive_session must be set)")
     if not tag:
         raise Refused("the manifest names no GitHub release (github_release_tag); this job copies the files from it")
-    if not manifest["stages"]:
-        raise Refused("the manifest lists no stage")
+    if not manifest[ENTRIES]:
+        raise Refused(f"the manifest lists no {NOUN}")
     head = _git(repo, "rev-parse", "HEAD", run=run).decode().strip()
     if head != commit:
         raise Refused(f"the checkout is at {head}, not the dispatched commit {commit}")
     if read_tip_manifest(repo, branch, run=run) != data:
         raise Refused(f"{MANIFEST_PATH} changed on {branch} after this run was dispatched; review it and dispatch again")
     stages = []
-    for stage in manifest["stages"]:
+    for stage in manifest[ENTRIES]:
         urls = dict(library.source_urls(manifest, stage))
-        stages.append({"id": stage["id"], "version": stage["version"], "file": stage["file"], "size": stage["size"],
-                       "sha256": stage["sha256"], "archive_url": urls["archive.org"], "github_url": urls["github"]})
+        stages.append({"id": stage["id"] if "id" in stage else str(stage["live_id"]), "version": stage.get("version", 1),
+                       "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
+                       "archive_url": urls["archive.org"], "github_url": urls["github"]})
     plan = {"commit": commit, "branch": branch, "item": item, "session": session, "tag": tag,
             "metadata": library.archive_metadata(session), "stages": stages}
     _write_json(plan_path, plan)
-    print(f"manifest at {commit}: {len(stages)} stage file(s); archive.org item {item}, GitHub release {tag}")
+    print(f"manifest at {commit}: {len(stages)} {NOUN} file(s); archive.org item {item}, GitHub release {tag}")
     for stage in stages:
         print(f"  {stage['id']} v{stage['version']}  {stage['file']}  {stage['size']}  {stage['sha256']}")
     return plan
@@ -599,27 +627,136 @@ def confirm(plan, directory, opener, account, sleep=time.sleep, clock=time.monot
             raise Refused(f"uploaded, but archive.org is still processing ({reason}); re-run the workflow later")
         print(f"waiting for archive.org: {reason}")
         sleep(interval)
-    print(f"archive.org item {plan['item']} lists every stage file, with the ownership markers and the account of the keys")
+    print(f"archive.org item {plan['item']} lists every {NOUN} file, with the ownership markers and the account of the keys")
     for stage in plan["stages"]:
         download(opener, stage["archive_url"], stage)
         print(f"{stage['file']}: archive.org serves the pinned {stage['size']} bytes")
 
 
+def collect(plan, source, directory, opener):
+    """A new folder with every plan file: from source when it holds a file with the pinned size and
+    SHA-256 (a downloaded workflow artifact, under any file name; other files are ignored), else
+    from the public GitHub release."""
+    directory, source = Path(directory), Path(source)
+    if directory.is_symlink() or (directory.exists() and (not directory.is_dir() or any(directory.iterdir()))):
+        raise Refused(f"{directory} already exists and is not an empty folder")
+    if source.is_symlink() or not source.is_dir():
+        raise Refused(f"{source} is not a folder")
+    given = {}
+    for entry in sorted(os.scandir(source), key=lambda entry: entry.name):
+        if entry.is_file(follow_symlinks=False):
+            given.setdefault(hash_file(entry.path)[:2], Path(entry.path))
+    directory.mkdir(parents=True, exist_ok=True)
+    for stage in plan["stages"]:
+        found = given.get((stage["size"], stage["sha256"]))
+        if found is not None:
+            library._durable_copy(found, directory / stage["file"])
+            print(f"{stage['file']}: from {source} ({found.name})")
+        else:
+            download(opener, stage["github_url"], stage, directory / stage["file"],
+                     missing_hint=f". It is neither in {source} nor on the GitHub release {plan['tag']}")
+            print(f"{stage['file']}: GitHub release {plan['tag']} serves the pinned {stage['size']} bytes")
+    return verify_folder(plan, directory)
+
+
+def _github(opener, method, url, token, data=None, content_type=None, length=None):
+    """(status, decoded JSON or None) of one GitHub API call. The token goes to api.github.com and
+    uploads.github.com only, and no redirect is followed."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ("api.github.com", "uploads.github.com") or parts.port:
+        raise Refused(f"refused GitHub URL host {parts.hostname}")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "sifac-library-upload"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    if length is not None:
+        headers["Content-Length"] = str(length)
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with opener.open(request, timeout=TIMEOUT * 10) as response:
+            status, body = _status(response), response.read(METADATA_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        return error.code, None
+    except (urllib.error.URLError, OSError) as error:
+        raise Refused(f"GitHub {method} {parts.path}: {getattr(error, 'reason', error)}") from None
+    try:
+        return status, json.loads(body) if body else None
+    except ValueError:
+        raise Refused(f"GitHub {method} {parts.path}: the answer is not JSON") from None
+
+
+def publish_github(plan, directory, repository, token, opener):
+    """Put every plan file on the GitHub release plan['tag']: create the release when it is missing
+    (published, never the latest release), then upload each file it lacks from directory. A file of
+    the same name with another size is refused, never replaced; `fetch` then checks every file's
+    SHA-256 at the public URL. Returns the uploaded names."""
+    if not REPOSITORY_NAME.fullmatch(repository or ""):
+        raise Refused(f"GITHUB_REPOSITORY {repository!r} is not owner/name")
+    if not token:
+        raise Refused("GITHUB_TOKEN is empty: the step must pass github.token")
+    verify_folder(plan, directory)
+    base = f"{GITHUB_API}/repos/{repository}/releases"
+    status, release = _github(opener, "GET", f"{base}/tags/{quote(plan['tag'], safe='')}", token)
+    if status == 404:
+        body = json.dumps({"tag_name": plan["tag"], "target_commitish": plan["commit"], "name": library.RELEASE_TITLE,
+                           "body": library.RELEASE_NOTES, "draft": False, "prerelease": False,
+                           "make_latest": "false"}).encode()
+        status, release = _github(opener, "POST", base, token, body, "application/json")
+        if status != 201:
+            raise Refused(f"GitHub could not create release {plan['tag']}: HTTP {status} (the job needs contents: write)")
+        print(f"GitHub release {plan['tag']}: created (not the latest release)")
+    elif status != 200:
+        raise Refused(f"GitHub release {plan['tag']}: HTTP {status}")
+    if not isinstance(release, dict) or not isinstance(release.get("id"), int) or release.get("draft"):
+        raise Refused(f"GitHub release {plan['tag']} is a draft or unreadable; a draft is not public")
+    assets, page = {}, 1
+    while True:
+        status, listed = _github(opener, "GET", f"{base}/{release['id']}/assets?per_page=100&page={page}", token)
+        if status != 200 or not isinstance(listed, list):
+            raise Refused(f"GitHub release {plan['tag']}: cannot list its files (HTTP {status})")
+        assets.update({asset.get("name"): asset for asset in listed if isinstance(asset, dict)})
+        if len(listed) < 100:
+            break
+        page += 1
+    uploaded = []
+    for stage in plan["stages"]:
+        name, asset = stage["file"], assets.get(stage["file"])
+        if asset is not None:
+            if asset.get("size") != stage["size"] or asset.get("state", "uploaded") != "uploaded":
+                raise Refused(f"GitHub release {plan['tag']} already has {name} with another size or an unfinished "
+                              "upload; nothing is replaced")
+            print(f"  {name}  skip (on the release)")
+            continue
+        with open(Path(directory) / name, "rb") as data:
+            status, _ = _github(opener, "POST", f"{GITHUB_UPLOADS}/repos/{repository}/releases/{release['id']}/assets"
+                                f"?name={quote(name, safe='')}", token, data, "application/octet-stream", stage["size"])
+        if status != 201:
+            raise Refused(f"GitHub did not accept {name}: HTTP {status}; files already uploaded are skipped on the next run")
+        print(f"  {name}  uploaded")
+        uploaded.append(name)
+    print(f"GitHub release {plan['tag']}: {len(uploaded)} file(s) uploaded, {len(plan['stages']) - len(uploaded)} already there")
+    return uploaded
+
+
 def main(argv=None, environ=None, opener=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description="Copy the SIFAC stage library from the GitHub release to archive.org.")
+    parser.add_argument("--library", choices=sorted(LIBRARIES), default="stages",
+                        help="stages (assetdata/sifac_stage_library.json) or songs (assetdata/sifac_song_packs.json)")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("environment")
     command.add_argument("--name", required=True)
     command = commands.add_parser("preflight")
-    command.add_argument("--manifest", type=Path, default=REPOSITORY / MANIFEST_PATH)
+    command.add_argument("--manifest", type=Path)
     command.add_argument("--plan", type=Path, required=True)
-    for name in ("fetch", "reconcile", "upload", "confirm"):
+    for name in ("fetch", "collect", "publish-github", "reconcile", "upload", "confirm"):
         command = commands.add_parser(name)
         command.add_argument("--plan", type=Path, required=True)
         command.add_argument("--dir", type=Path, required=True)
         if name == "reconcile":
             command.add_argument("--out", type=Path, required=True)
+        if name == "collect":
+            command.add_argument("--source", type=Path, required=True)
         if name == "upload":
             command.add_argument("--upload", type=Path, required=True)
             command.add_argument("--ia", type=Path, required=True)
@@ -627,18 +764,24 @@ def main(argv=None, environ=None, opener=None):
         if name == "confirm":
             command.add_argument("--account", type=Path, required=True)
     args = parser.parse_args(argv)
+    select(args.library)
     try:
         if args.command == "environment":
             check_environment(environ.get("GITHUB_REPOSITORY", ""), args.name, environ.get("GITHUB_TOKEN", ""),
                               opener or no_redirect_opener())
             return 0
         if args.command == "preflight":
-            preflight(args.manifest, args.plan, environ, repo=REPOSITORY)
+            preflight(args.manifest or REPOSITORY / MANIFEST_PATH, args.plan, environ, repo=REPOSITORY)
             return 0
         plan = load_plan(args.plan)
         opener = opener or default_opener()
         if args.command == "fetch":
             fetch(plan, args.dir, opener)
+        elif args.command == "collect":
+            collect(plan, args.source, args.dir, opener)
+        elif args.command == "publish-github":
+            publish_github(plan, args.dir, environ.get("GITHUB_REPOSITORY", ""), environ.get("GITHUB_TOKEN", ""),
+                           no_redirect_opener())
         elif args.command == "reconcile":
             reconcile(plan, args.dir, args.out, opener, github_output=environ.get("GITHUB_OUTPUT"))
         elif args.command == "upload":

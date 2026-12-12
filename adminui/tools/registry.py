@@ -24,6 +24,8 @@ from adminui.tools.installers import (
     options_for, run_camera, run_card, run_costume, run_db, run_dictionary, run_live, run_tower,
 )
 from adminui.tools.restore import restore_options, run_restore
+from adminui.tools.mv_download import options as mv_download_options
+from adminui.tools.mv_download import run as run_mv_download
 from adminui.tools.mv_remove import options as mv_remove_options
 from adminui.tools.mv_remove import run as run_mv_remove
 from adminui.tools.mv_timeline import override_options, pack_options, run_install_song, song_pack_options
@@ -292,6 +294,23 @@ TOOLS = [
         "run": run_camera,
         "options": options_for("camera"),
         "fields": [_addon("livetimeline", multi=True), _BACKUP, _STOP],
+    },
+    {
+        "id": "download_sifac_songs",
+        "label": "Download SIFAC MV songs",
+        "description": ("Choose ported SIFAC MV songs from the Elichika song library. Each is downloaded from archive.org "
+                        "(or the Elichika GitHub release), checked, and installed. Installed songs are skipped."),
+        "run_label": "Download and install",
+        "run": run_mv_download,
+        "options": mv_download_options,
+        "fields": [
+            {"name": "songs", "label": "Songs", "type": "dynamic_select", "multi": True,
+             "help": "Each song shows whether it is installed. Hold Ctrl/Cmd (or drag) to select several."},
+            {"name": "all", "label": "Download every song that is not installed", "type": "checkbox", "default": False},
+            {"name": "download_help", "label": "", "type": "help",
+             "help": "The server stops while the songs install and, in the app, restarts afterwards. A cancelled or "
+                     "broken download continues on the next run."},
+        ],
     },
     {
         "id": "install_mv_song_pack",

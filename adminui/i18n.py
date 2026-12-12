@@ -927,3 +927,53 @@ _MV_REMOVE_STRINGS = {
 for _source, _values in _MV_REMOVE_STRINGS.items():
     for _lang, _text in zip(("ko", "ja"), _values):
         _TABLES[_lang].setdefault(_source, _text)
+
+# Download SIFAC MV songs (adminui.tools.mv_download).
+_MV_DOWNLOAD_STRINGS = {
+    "Download SIFAC MV songs": ["SIFAC MV 곡 받기", "SIFAC MV楽曲を取得"],
+    "Choose ported SIFAC MV songs from the Elichika song library. Each is downloaded from archive.org (or the Elichika GitHub release), checked, and installed. Installed songs are skipped.": [
+        "Elichika 곡 라이브러리에서 이식한 SIFAC MV 곡을 고르세요. 곡마다 archive.org(또는 Elichika GitHub 릴리스)에서 받아 확인한 뒤 설치합니다. 이미 설치한 곡은 건너뜁니다.",
+        "Elichikaの楽曲ライブラリから移植済みのSIFAC MV楽曲を選んでください。楽曲ごとにarchive.org（またはElichikaのGitHubリリース）から取得・確認してインストールします。インストール済みの楽曲はスキップします。"],
+    "Download and install": ["받아서 설치", "取得してインストール"],
+    "Songs": ["곡", "楽曲"],
+    "Each song shows whether it is installed. Hold Ctrl/Cmd (or drag) to select several.": [
+        "곡마다 설치 여부가 표시됩니다. 여러 곡을 고르려면 Ctrl/Cmd를 누른 채 선택(또는 드래그)하세요.",
+        "楽曲ごとにインストール状態を表示します。複数選ぶにはCtrl/Cmdを押しながら選択（またはドラッグ）してください。"],
+    "Download every song that is not installed": ["설치하지 않은 곡 모두 받기", "未インストールの楽曲をすべて取得"],
+    "The server stops while the songs install and, in the app, restarts afterwards. A cancelled or broken download continues on the next run.": [
+        "곡을 설치하는 동안 서버가 멈추고, 앱에서는 설치 후 다시 시작합니다. 취소되거나 끊긴 다운로드는 다음 실행 때 이어서 받습니다.",
+        "楽曲のインストール中はサーバーが停止し、アプリではインストール後に再起動します。キャンセルや中断したダウンロードは次回の実行で続きから取得します。"],
+    "installed": ["설치됨", "インストール済み"],
+    "older version installed": ["이전 버전 설치됨", "旧バージョンがインストール済み"],
+    "not installed": ["설치 안 됨", "未インストール"],
+    "install state unknown": ["설치 상태 알 수 없음", "インストール状態不明"],
+    "No SIFAC MV songs are published for this Elichika version yet.": [
+        "이 Elichika 버전에는 아직 공개된 SIFAC MV 곡이 없습니다.", "このElichikaのバージョンで公開されているSIFAC MV楽曲はまだありません。"],
+    "Choose songs from the list.": ["목록에서 곡을 고르세요.", "一覧から楽曲を選んでください。"],
+    "Choose the songs to download, or tick Download every song that is not installed.": [
+        "받을 곡을 고르거나 ‘설치하지 않은 곡 모두 받기’를 켜세요.", "取得する楽曲を選ぶか、「未インストールの楽曲をすべて取得」をオンにしてください。"],
+    "already installed": ["이미 설치됨", "インストール済み"],
+    "needs SIFAC stage packs this Elichika build does not list; update Elichika:": [
+        "이 Elichika 빌드에 없는 SIFAC 스테이지 팩이 필요합니다. Elichika를 업데이트하세요:",
+        "このElichikaのビルドにないSIFACステージパックが必要です。Elichikaを更新してください:"],
+    "uses SIFAC stages; the server downloads them from the stage library the first time the game asks (or use Download all SIFAC stages):": [
+        "SIFAC 스테이지를 씁니다. 게임이 처음 요청할 때 서버가 스테이지 라이브러리에서 받습니다(미리 받으려면 ‘SIFAC 스테이지 전체 받기’):",
+        "SIFACステージを使います。ゲームが最初に要求したときにサーバーがステージライブラリから取得します（事前に取得するには「SIFACステージをすべて取得」）:"],
+    "download failed": ["다운로드 실패", "ダウンロード失敗"],
+    "downloaded and verified": ["받아서 확인함", "取得して確認済み"],
+    "already downloaded and verified": ["이미 받아 확인함", "取得・確認済み"],
+    "Cancelled. Downloaded parts are kept and the next run continues them.": [
+        "취소했습니다. 받은 부분은 남겨 두고 다음 실행 때 이어서 받습니다.", "キャンセルしました。取得した部分は残し、次回の実行で続きから取得します。"],
+    "install failed": ["설치 실패", "インストール失敗"],
+    "Installed: {installed}, already installed: {current}, failed: {failed}.": [
+        "설치 {installed}곡, 이미 설치됨 {current}곡, 실패 {failed}곡.", "インストール{installed}曲、インストール済み{current}曲、失敗{failed}曲。"],
+    "With the server running, reconnect the GL Android game and check the MV list.": [
+        "서버를 실행한 상태에서 GL Android 게임에 다시 접속해 MV 목록을 확인하세요.",
+        "サーバーの起動中にGL Androidゲームへ再接続し、MV一覧を確認してください。"],
+    "Failed:": ["실패:", "失敗:"],
+    "Run it again to retry; finished downloads are kept.": [
+        "다시 실행하면 재시도합니다. 끝난 다운로드는 남아 있습니다.", "もう一度実行すると再試行します。完了したダウンロードは残っています。"],
+}
+for _source, _values in _MV_DOWNLOAD_STRINGS.items():
+    for _lang, _text in zip(("ko", "ja"), _values):
+        _TABLES[_lang].setdefault(_source, _text)

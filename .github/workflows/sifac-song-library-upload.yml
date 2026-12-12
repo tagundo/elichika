@@ -1,0 +1,197 @@
+name: SIFAC MV song library upload
+
+# Puts the current SIFAC MV song packs of assetdata/sifac_song_packs.json (at the dispatched commit)
+# on the GitHub release (the second host) and the archive.org item (the first host). The files come
+# from the workflow artifact sifac-song-packs of run source_run_id (a song-pack build), or, without a
+# run id, from the GitHub release itself. Every file is checked against its pinned size and SHA-256
+# before and after each upload. Manual only (the push trigger only registers the workflow):
+# docs/sifac_song_library.ko.md. Never the game CDN. Same checks as sifac-stage-library-upload.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch chosen in "Use workflow from" (the run refuses any other)
+        required: true
+        type: string
+      manifest_sha256:
+        description: sha256sum of assetdata/sifac_song_packs.json as you reviewed it
+        required: true
+        type: string
+      source_run_id:
+        description: Run id whose artifact sifac-song-packs holds the new pack files (empty = already on the GitHub release)
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: Check everything and show the plan, upload nothing
+        required: false
+        default: true
+        type: boolean
+  # workflow_dispatch alone starts a workflow only when the file is on the default branch (main), and
+  # this file is not there. A push that changes this file registers the workflow from this branch.
+  # Both jobs skip on push, so that run checks and uploads nothing.
+  push:
+    branches:
+      - codex/sifac-monitor-source-sampling
+    paths:
+      - .github/workflows/sifac-song-library-upload.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sifac-song-library-upload-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  # No secret and no write permission: checks the dispatch, the manifest and the files, and shows
+  # what the upload job would do. A dry run ends here.
+  plan:
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # only to download the source run's artifact
+    env:
+      DISPATCH_BRANCH: ${{ inputs.branch }}
+      REVIEWED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sifac_stage_library.py
+            /sifac_song_packs.py
+            /assetdata/sifac_stage_library.json
+            /assetdata/sifac_song_packs.json
+            /ci/sifac_stage_upload.py
+            /ci/sifac_stage_upload.requirements.txt
+
+      - name: Check the dispatch and the manifest
+        run: python3 -I ci/sifac_stage_upload.py --library songs preflight --plan "$RUNNER_TEMP/plan.json"
+
+      - name: Download the song packs of the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/song-source"
+          if [ -n "$SOURCE_RUN_ID" ]; then
+            case "$SOURCE_RUN_ID" in *[!0-9]*) echo "source_run_id must be a run id (digits only)"; exit 1 ;; esac
+            gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name sifac-song-packs --dir "$RUNNER_TEMP/song-source"
+          fi
+
+      - name: Collect the pinned song files and check them
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/plan.json"
+          --source "$RUNNER_TEMP/song-source" --dir "$RUNNER_TEMP/song-files"
+
+      - name: Compare with the archive.org item
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-files" --out "$RUNNER_TEMP/upload.json"
+
+      - name: Dry run ends here
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "Dry run: nothing was uploaded. Dispatch again with dry_run=false to upload."
+
+      - name: The upload job waits for a reviewer
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "The upload job starts only after a reviewer of the sifac-stage-archive environment approves it (Review deployments on this run's page)."
+
+  # The only job that writes: the GitHub release (github.token, contents: write) and the archive.org
+  # item (the archive.org keys of the environment sifac-stage-archive, which needs a reviewer's
+  # approval and allows only chosen branches). It checks everything again before it writes.
+  upload:
+    needs: plan
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    environment: sifac-stage-archive
+    permissions:
+      contents: write # create the release sifac-songs and add its files
+      actions: read # the protection rules of the environment above and the source run's artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      DISPATCH_BRANCH: ${{ inputs.branch }}
+      REVIEWED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sifac_stage_library.py
+            /sifac_song_packs.py
+            /assetdata/sifac_stage_library.json
+            /assetdata/sifac_song_packs.json
+            /ci/sifac_stage_upload.py
+            /ci/sifac_stage_upload.requirements.txt
+
+      - name: Check that the environment needs a reviewer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I ci/sifac_stage_upload.py environment --name sifac-stage-archive
+
+      - name: Check the dispatch and the manifest
+        run: python3 -I ci/sifac_stage_upload.py --library songs preflight --plan "$RUNNER_TEMP/plan.json"
+
+      - name: Download the song packs of the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/song-source"
+          if [ -n "$SOURCE_RUN_ID" ]; then
+            case "$SOURCE_RUN_ID" in *[!0-9]*) echo "source_run_id must be a run id (digits only)"; exit 1 ;; esac
+            gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name sifac-song-packs --dir "$RUNNER_TEMP/song-source"
+          fi
+
+      - name: Collect the pinned song files and check them
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/plan.json"
+          --source "$RUNNER_TEMP/song-source" --dir "$RUNNER_TEMP/song-files"
+
+      - name: Put the missing files on the GitHub release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-files"
+
+      - name: Download every file back from the GitHub release and check it
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs fetch --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-release"
+
+      - name: Compare with the archive.org item
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-release" --out "$RUNNER_TEMP/upload.json"
+
+      - name: Install the pinned archive.org tool
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ia-venv"
+          "$RUNNER_TEMP/ia-venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes \
+            --only-binary=:all: -r ci/sifac_stage_upload.requirements.txt
+
+      # The only step with the archive.org keys. ia reads them from these two variables; they are
+      # never echoed and never on a command line.
+      - name: Check the item owner and upload the missing files to archive.org
+        env:
+          IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
+          IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs upload --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-release" --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia"
+          --account-out "$RUNNER_TEMP/account.json"
+
+      - name: Confirm archive.org serves the pinned bytes
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs confirm --plan "$RUNNER_TEMP/plan.json"
+          --dir "$RUNNER_TEMP/song-release" --account "$RUNNER_TEMP/account.json"

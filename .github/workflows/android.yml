@@ -471,6 +471,10 @@ jobs:
           python3 -I sifac_stage_library.py check
           cp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json
           cmp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json
+          # Download SIFAC MV songs (adminui) reads both manifests next to the Python files.
+          python3 -I sifac_song_packs.py check
+          cp assetdata/sifac_stage_library.json assetdata/sifac_song_packs.json "$PY/"
+          cmp assetdata/sifac_song_packs.json "$PY/sifac_song_packs.json"
           cmp costume_management.py "$PY/costume_management.py"
           cmp costume_installer_defaults.py "$PY/costume_installer_defaults.py"
           cmp costume_scene_installer.py "$PY/costume_scene_installer.py"

@@ -26,8 +26,10 @@ template.go
 __pycache__/
 *.pyc
 !/clientdb/upgrades/jp_global_translations.json
-# The pinned SIFAC stage library (embedded with go:embed) and its shared Go/Python test cases.
+# The pinned SIFAC stage library (embedded with go:embed), its shared Go/Python test cases, and the
+# pinned SIFAC MV song library (sifac_song_packs.py).
 !/assetdata/sifac_stage_library.json
+!/assetdata/sifac_song_packs.json
 !/tests/fixtures/sifac_stage_library_cases.json
 # The hash-pinned archive.org tool of the SIFAC stage library upload workflow.
 !/ci/sifac_stage_upload.requirements.txt
