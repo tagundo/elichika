@@ -329,7 +329,8 @@ class Driver(unittest.TestCase):
         self.assertEqual({song: row["status"] for song, row in songs.items()},
                          {"0001": "ok", "0002": "gates-failed", "0003": "failed", "0004": "failed",
                           "1500": "ok"})
-        self.assertEqual(summary["counts"], {"ok": 2, "gates-failed": 1, "failed": 2, "timeout": 0, "pending": 0})
+        self.assertEqual(summary["counts"], {"ok": 2, "gates-failed": 1, "failed": 2, "timeout": 0,
+                                             "kept-delivered": 0, "pending": 0})
         self.assertEqual(songs["0003"]["step"], "PC")
         self.assertEqual(songs["0003"]["error"],
                          "PortError: 0003 on st101: the stage cue lane for this series is not decoded (gap G4b)")
@@ -380,6 +381,25 @@ class Driver(unittest.TestCase):
         self.assertEqual(self.calls()[-1]["stage"], "st101")
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             self.main("--songs", "0001", "--stage", "0001=st110")
+
+    def test_kept_delivered_songs_are_not_built_unless_included(self):
+        self.assertEqual(sorted(bulk.KEPT_DELIVERED), ["0340", "0510", "0540", "0550"])
+        stages = ["--stage", "0510=st011", "--stage", "0340=st011", "--stage", "0001=st011"]
+        rc, out = self.main("--songs", "0510", "0001", "0340", *stages, "--dry-run")
+        self.assertEqual(sorted(json.loads(out)["keptDelivered"]), ["0340", "0510"])
+        rc, _ = self.main("--songs", "0510", "0001", "0340", *stages)
+        self.assertEqual(rc, 0)  # kept-delivered counts as done
+        self.assertEqual([call["song"] for call in self.calls()], ["0001"])
+        summary = json.loads(self.summary.read_text())
+        self.assertEqual(summary["songs"]["0510"], {"stage": "st011", "status": "kept-delivered",
+                                                    "pack": "SIFAC-0510-Daring-R18c.sifasmv", "liveId": 93004,
+                                                    "revision": "R18c"})
+        self.assertEqual(summary["songs"]["0340"]["pack"], "R19-candidate.sifasmv")
+        self.assertEqual(summary["counts"]["kept-delivered"], 2)
+        self.assertEqual(summary["failureGroups"], [])
+        rc, _ = self.main("--songs", "0510", *stages, "--include-kept")
+        self.assertEqual(self.calls()[-1]["song"], "0510")  # --include-kept builds it like any song
+        self.assertEqual(json.loads(self.summary.read_text())["songs"]["0510"]["status"], "ok")
 
     def test_g_install_gets_the_latest_ok_ports_of_the_same_stage(self):
         self.main("--inventory", str(self.inventory))
