@@ -8,13 +8,15 @@ Every source record identity the readers list gets one row (sifac_port_ledger st
   ledger (the stage-swap ledger of that stage: same engine op semantics, same GMK descriptors) and, for op 299 gimmick
   commands, checked against the cues the compose actually compiled for THIS song;
 - the stage PAC rows of the stage library ledger (GMK, EFX, BMA, LSB, LGT, MAD, texture, layer): carried with the
-  ledger's sha256, except the layers this pipeline replaces (R9 -> pack-time carrier, R17 -> the song's own Timeline);
+  ledger's sha256, except the layers this pipeline replaces (R9 -> pack-time carrier, R17 -> the song's own Timeline),
+  and without the lane times the ledger's own song measured (SONG_LANE_CLAUSE);
 - the donor tracks of the template Timeline: every leaf track is either muted (strip) or a known realized track (keep).
 Nothing here is per song: a song differs only by its inputs.
 """
 
 from collections import Counter
 import json
+import re
 
 from sifac_port_ledger import donor, row
 
@@ -233,6 +235,23 @@ REPLACED_LAYERS = {
 }
 
 
+# A stage library ledger is generated from one song (its "song"). Its btlb/ and scd/ records are that song's and are
+# skipped below; a few stage-level reasons also quote that song's measured lane times, e.g. the st011 R18c ledger
+# (song 0510): efx/ef_018 "; lanes 7.50-24.40 and 59.05-74.084 (3:1 only)" and efx/ef_019 "; lane 74.05 to the song
+# end (window 117.217)". Those clauses are left out of every song's rows (the status is stage-level and stays); the
+# song's own stage commands are its stage event rows.
+SONG_LANE_CLAUSE = re.compile(r"; lanes? \d.*?(?=\.(?:\s|\Z))")
+
+
+def stage_level_reason(reason, ledger_song):
+    """A stage ledger reason without the lane times its source song measured (SONG_LANE_CLAUSE), saying so."""
+    stripped = SONG_LANE_CLAUSE.sub("", reason)
+    if stripped == reason:
+        return reason
+    return (f"{stripped} [The lane times of the stage ledger's source song {ledger_song} are left out; this song's "
+            "stage commands are its stage event rows.]")
+
+
 def stage_library_rows(stage, stage_ledger, stage_ledger_sha256, *, skipped_layers=()):
     rows = []
     for record in stage_ledger["records"]:
@@ -245,7 +264,7 @@ def stage_library_rows(stage, stage_ledger, stage_ledger_sha256, *, skipped_laye
             rows.append(row(identity, "stage.layer", state, handler=handler, target={"note": reason}))
             continue
         status = record["status"]
-        reason = record.get("reason") or ""
+        reason = stage_level_reason(record.get("reason") or "", stage_ledger.get("song"))
         provenance = f"stage ledger {stage_ledger_sha256[:8]}"
         kind = "stage." + key.split("/", 1)[0]
         if status == "realized":

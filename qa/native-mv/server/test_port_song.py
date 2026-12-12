@@ -165,6 +165,39 @@ class StageEventRows(unittest.TestCase):
                          "an alternative-track command must not claim its members were realized")
 
 
+class StageLibraryRows(unittest.TestCase):
+    # The two reasons of the st011 R18c ledger (song 0510) that quote that song's lane times, verbatim.
+    EF_018 = ("ef_018 (dustray): in ef.pac (name record 0x9a0, EFX data 0x1ca880), texture ef_00_hikari02_w 64x64 in "
+              "ef_common.pac; lanes 7.50-24.40 and 59.05-74.084 (3:1 only). No existing adapter carries a 3D kind-4 "
+              "effect; port = W3 (post-R18).")
+    EF_019 = ("ef_019 (flower): in ef.pac (0x9e0, EFX data 0x1cc800), texture ef_00_sakura 512x512; lane 74.05 to the "
+              "song end (window 117.217). Port = W3 (post-R18).")
+
+    def test_the_ledger_songs_lane_times_stay_out_of_other_songs_rows(self):
+        ledger = {"song": "0510", "records": [
+            {"key": "efx/ef_018", "status": "missing", "reason": self.EF_018},
+            {"key": "efx/ef_019", "status": "missing", "reason": self.EF_019},
+            {"key": "gmk/01:candle_color_max", "status": "dropped", "reason": "not song-driven (DECISIONS 4)."},
+            {"key": "btlb/stage/t3.1/ev0", "status": "dropped", "reason": "lane 3.75"}]}
+        found = {entry["record"]: entry for entry in rows.stage_library_rows("st011", ledger, "6f686207" * 8)}
+        self.assertEqual(sorted(found), ["stage:st011/efx/ef_018", "stage:st011/efx/ef_019",
+                                         "stage:st011/gmk/01:candle_color_max"])
+        note = (" [The lane times of the stage ledger's source song 0510 are left out; this song's stage commands are "
+                "its stage event rows.]")
+        import json
+
+        texts = {key: json.dumps(entry, ensure_ascii=False) for key, entry in found.items()}
+        self.assertIn("in ef_common.pac. No existing adapter carries a 3D kind-4 effect; port = W3 (post-R18)." + note,
+                      texts["stage:st011/efx/ef_018"])
+        self.assertIn("texture ef_00_sakura 512x512. Port = W3 (post-R18)." + note, texts["stage:st011/efx/ef_019"])
+        for text in texts.values():
+            for measured in ("7.50", "24.40", "59.05", "74.08", "74.05", "117.217"):
+                self.assertNotIn(measured, text)
+        self.assertEqual(found["stage:st011/efx/ef_018"]["state"], "deferred")
+        self.assertIn("not song-driven (DECISIONS 4).", texts["stage:st011/gmk/01:candle_color_max"])
+        self.assertNotIn("left out", texts["stage:st011/gmk/01:candle_color_max"])
+
+
 class DonorTracks(unittest.TestCase):
     def test_muted_strip_known_keep_unknown_undecided(self):
         donors = rows.donor_rows([
