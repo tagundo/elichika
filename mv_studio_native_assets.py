@@ -7,6 +7,7 @@ Every user-facing error message raised here is a constant string listed in
 from collections import OrderedDict
 from contextlib import contextmanager
 import hashlib
+import math
 import os
 from pathlib import Path
 import re
@@ -28,6 +29,15 @@ JACKET_SIZE = 400
 _MUSIC_CUE = re.compile(r"music_([0-9]{4,8})\Z")
 _UNITYFS = b"UnityFS\0"
 _CAMERA_COPIES = "The independent camera objects do not match the selected stage template."
+_TOO_LARGE = "The native timeline exceeds the supported file size."
+# Stored SIFAC stage takes (qa/native-mv/server/stage_timeline_takes.add_take_tracks), see _stage_takes. The budgets
+# are stage_stored_takes' K2 and K4 with stage_scene_motion.MAX_KEYS (100000) and MAX_BYTES (5 MiB); never raised.
+_TAKE_PREFIX = "ElichikaTake/"
+_STAGE_CONTROL = "/StageEffect/Expert/Control/"
+_TAKE_MAX_KEYS = 100_000
+_TAKE_MAX_STREAM_BYTES = 2 * (5 << 20)
+_TAKE_CURVES = {1: 3, 2: 4, 3: 3}  # transform binding attribute (localPosition, localRotation, localScale) -> curves
+_NULL = {"m_FileID": 0, "m_PathID": 0}
 
 
 def _read(path, suffix, limit):
@@ -235,11 +245,9 @@ def _references(value):
             yield from _references(item)
 
 
-def _camera_copies(stock, mod, additions, stock_container, mod_container):
-    """Validate new local camera objects against their stock track and source types."""
-    if not additions:
-        return {}
-    from webtools.core.mv_studio_timeline import _camera_sample_order, extend_camera_preloads
+def _preloads(additions, stock_container, mod_container):
+    """The container may only append one local preload entry per new object (camera copies, stored stage takes)."""
+    from webtools.core.mv_studio_timeline import extend_camera_preloads
 
     expected = stock_container.read_typetree(check_read=True)
     actual = mod_container.read_typetree(check_read=True)
@@ -250,6 +258,228 @@ def _camera_copies(stock, mod, additions, stock_container, mod_container):
     extend_camera_preloads(expected, table)
     if actual != expected:
         raise ValueError(_CAMERA_COPIES)
+
+
+def _local(pointer):
+    if isinstance(pointer, dict) and pointer.get("m_FileID") == 0 and pointer.get("m_PathID"):
+        return pointer["m_PathID"]
+    return None
+
+
+def _without(tree, *keys):
+    return {key: value for key, value in tree.items() if key not in keys}
+
+
+def _stream_records(streamed):
+    """Records of a packed streamed clip, checked against the stage_timeline_transforms.stream_motion layout: frames of
+    (f32 time, u32 count, count x (u32 curve < curveCount, 4 f32 coefficients)) in time order, ending with exactly one
+    (inf, 0) frame."""
+    words, curves = streamed["data"], streamed["curveCount"]
+    raw = struct.pack(f"<{len(words)}I", *words)
+    position = records = 0
+    last = -math.inf
+    while position + 8 <= len(raw):
+        stamp, count = struct.unpack_from("<fI", raw, position)
+        position += 8
+        if not stamp >= last:
+            break
+        if stamp == math.inf:
+            if count == 0 and position == len(raw):
+                return records
+            break
+        if (position + 20 * count > len(raw)
+                or any(index >= curves for index in struct.unpack_from(f"<{5 * count}I", raw, position)[::5])):
+            break
+        last, position, records = stamp, position + 20 * count, records + count
+    raise ValueError(_CAMERA_COPIES)
+
+
+def _take_clip(clip, stage, properties):
+    """Stream bytes of one stored take clip: a copy of the stage slot's AnimationClip (stage_timeline_takes._fill_clip)
+    with its own name, packed keys, stop time, end values, muscle clip size and transform bindings, every one a stage
+    property the slot clip binds too, and no reference but null ones."""
+    muscle, base = clip["m_MuscleClip"], stage["m_MuscleClip"]
+    data, base_data = muscle["m_Clip"]["data"], base["m_Clip"]["data"]
+    constant, base_constant = clip["m_ClipBindingConstant"], stage["m_ClipBindingConstant"]
+    streamed = data["m_StreamedClip"]
+    bindings = constant["genericBindings"]
+    bound = [(row["path"], row["attribute"]) for row in bindings]
+    size = clip["m_MuscleClipSize"]
+    if (_without(clip, "m_Name", "m_MuscleClip", "m_ClipBindingConstant", "m_MuscleClipSize")
+            != _without(stage, "m_Name", "m_MuscleClip", "m_ClipBindingConstant", "m_MuscleClipSize")
+            or _without(muscle, "m_Clip", "m_StopTime", "m_ValueArrayDelta")
+            != _without(base, "m_Clip", "m_StopTime", "m_ValueArrayDelta")
+            or _without(muscle["m_Clip"], "data") != _without(base["m_Clip"], "data")
+            or _without(data, "m_StreamedClip") != _without(base_data, "m_StreamedClip")
+            or _without(constant, "genericBindings") != _without(base_constant, "genericBindings")
+            or not isinstance(clip["m_Name"], str) or set(_references(clip)) - {(0, 0)}
+            or not bound or len(set(bound)) != len(bound) or not set(bound) <= properties
+            or any(row != {**row, "script": _NULL, "typeID": 4, "customType": 0, "isPPtrCurve": 0} for row in bindings)
+            or streamed["curveCount"] != sum(_TAKE_CURVES[attribute] for _, attribute in bound)
+            or len(muscle["m_ValueArrayDelta"]) != streamed["curveCount"]
+            or not (isinstance(muscle["m_StopTime"], float) and 0 < muscle["m_StopTime"] < math.inf)
+            or not (isinstance(size, int) and 4 * len(streamed["data"]) <= size <= MAX_TIMELINE_BYTES)):
+        raise ValueError(_CAMERA_COPIES)
+    # K2: every streamed record less at most three per curve (stream_motion's sentinel and two edge keys).
+    if _stream_records(streamed) > _TAKE_MAX_KEYS + 3 * streamed["curveCount"]:
+        raise ValueError(_TOO_LARGE)
+    return 4 * len(streamed["data"])
+
+
+def _stage_takes(stock, mod, additions, deadline):
+    """The stored SIFAC stage take objects among ``additions`` and the new references they need:
+    ({path ids}, {stage track path id: {(0, take track path id)}}), or (set(), {}) without stage take tracks.
+
+    Accepted exactly (stage_timeline_takes.add_take_tracks):
+    - the stage track is the template's stage animation slot (sifac_port_group_timeline.stage_clip_slot, checked on
+      this timeline: the one AnimationTrack under /StageEffect/Expert/Control/ that one binding row binds to an
+      Animator by path and that holds one clip, a stock AnimationPlayableAsset of a stock AnimationClip); it had no
+      children in the stock and now has only new take tracks; no binding row addresses anything below it;
+    - each take track: a copy of the stage track named ElichikaTake/..., parent the stage track, no children,
+      unmuted, unlocked, no infinite clip, one or more TimelineClips;
+    - each TimelineClip: a copy of the stage track's clip with Hold pre/post extrapolation, no ease or blend, finite
+      non-negative start, clip-in and pre-extrapolation time, a non-negative post-extrapolation time, a positive
+      time scale, ending by the stage clip's end, parent its take track, holding one new AnimationPlayableAsset that
+      no other TimelineClip holds;
+    - each playable: a copy of the stage track's playable (any name) pointing at a new AnimationClip that only
+      playables of the same take track use;
+    - each clip: ``_take_clip``; K2 per clip, K4 for the stage clip and every take clip together.
+    Every other new object is left to the camera copy rule, every other reference to the existing checks."""
+    if not additions:
+        return set(), {}
+    parents = []
+    for path, old in stock.objects.items():
+        new = mod.objects[path]
+        if new.type.name != "MonoBehaviour" or new.get_raw_data() == old.get_raw_data():
+            continue
+        children = new.read_typetree(check_read=True).get("m_Children")
+        if isinstance(children, list) and any(_local(child) in additions for child in children):
+            parents.append(path)
+    if not parents:
+        return set(), {}
+    from webtools.core.model_viewer import _remaining
+
+    if len(parents) != 1:
+        raise ValueError(_CAMERA_COPIES)
+    slot, = parents
+    scripts = {path: obj.read_typetree(check_read=True)["m_ClassName"]
+               for path, obj in mod.objects.items() if obj.type.name == "MonoScript"}
+    trees, names = {}, {}
+    for path, obj in mod.objects.items():
+        if obj.type.name == "MonoBehaviour":
+            try:
+                trees[path] = obj.read_typetree(check_read=True)
+            except (ValueError, KeyError, TypeError):
+                continue
+            names[path] = scripts.get(_local(trees[path].get("m_Script")))
+    _remaining(deadline)
+    tracks = {path: tree for path, tree in trees.items()
+              if {"m_Muted", "m_Clips", "m_Parent", "m_Children"} <= tree.keys()}
+    if slot not in tracks:
+        raise ValueError(_CAMERA_COPIES)
+    takes = [_local(child) for child in tracks[slot]["m_Children"]]
+    if (stock.objects[slot].read_typetree(check_read=True)["m_Children"] != []
+            or len(set(takes)) != len(takes) or not set(takes) <= additions):
+        raise ValueError(_CAMERA_COPIES)
+
+    def track_path(path):
+        parts, seen = [], set()
+        while path in tracks and path not in seen:
+            seen.add(path)
+            parts.insert(0, tracks[path]["m_Name"])
+            path = _local(tracks[path]["m_Parent"])
+        if path in seen or not all(isinstance(part, str) for part in parts):
+            raise ValueError(_CAMERA_COPIES)
+        return "/" + "/".join(parts)
+
+    infos = [path for path, name in names.items() if name == "TimelineAssetBindingInfo"]
+    if len(infos) != 1:
+        raise ValueError(_CAMERA_COPIES)
+    rows = trees[infos[0]]["bindingInfos"]
+    found = []
+    for path, tree in tracks.items():
+        where = track_path(path)
+        if (names.get(path) != "AnimationTrack" or not where.startswith(_STAGE_CONTROL) or len(tree["m_Clips"]) != 1
+                or any(_local(child) not in takes for child in tree["m_Children"])):
+            continue
+        bound = [row for row in rows if row["playableAssetPath"] == where]
+        if (len(bound) != 1 or bound[0]["bindReferenceType"] != 0
+                or not bound[0]["bindObjectTypeName"].startswith("UnityEngine.Animator, ")):
+            continue
+        playable = trees.get(_local(tree["m_Clips"][0]["m_Asset"]))
+        clip = mod.objects.get(_local(playable.get("m_Clip"))) if playable is not None else None
+        if clip is not None and clip.type.name == "AnimationClip":
+            found.append(path)
+    if found != [slot]:
+        raise ValueError(_CAMERA_COPIES)
+    slot_tree = tracks[slot]
+    item, = slot_tree["m_Clips"]
+    slot_playable = _local(item["m_Asset"])
+    stage_clip = _local(trees[slot_playable]["m_Clip"])
+    below = track_path(slot) + "/"
+    if (names.get(slot_playable) != "AnimationPlayableAsset" or slot_playable not in stock.objects
+            or stage_clip not in stock.objects or any(row["playableAssetPath"].startswith(below) for row in rows)):
+        raise ValueError(_CAMERA_COPIES)
+    stage = mod.objects[stage_clip].read_typetree(check_read=True)
+    properties = {(row["path"], row["attribute"]) for row in stage["m_ClipBindingConstant"]["genericBindings"]
+                  if row["typeID"] == 4 and row["attribute"] in _TAKE_CURVES}
+    end = item["m_Start"] + item["m_Duration"]
+    free = ("m_Start", "m_ClipIn", "m_Asset", "m_Duration", "m_TimeScale", "m_ParentTrack", "m_PreExtrapolationTime",
+            "m_PostExtrapolationTime", "m_DisplayName")
+    fixed = {"m_EaseInDuration": 0., "m_EaseOutDuration": 0., "m_BlendInDuration": -1., "m_BlendOutDuration": -1.,
+             "m_PreExtrapolationMode": 1, "m_PostExtrapolationMode": 1}
+    playables, clips = {}, {}
+    for track in takes:
+        tree = trees.get(track)
+        if (tree is None or _schema(mod.objects[track]) != _schema(mod.objects[slot])
+                or not isinstance(tree.get("m_Name"), str) or not tree["m_Name"].startswith(_TAKE_PREFIX)
+                or not isinstance(tree.get("m_Clips"), list) or not tree["m_Clips"]
+                or tree != {**slot_tree, "m_Name": tree["m_Name"], "m_Parent": {"m_FileID": 0, "m_PathID": slot},
+                            "m_Children": [], "m_Clips": tree["m_Clips"], "m_Muted": 0, "m_Locked": 0,
+                            "m_AnimClip": _NULL}):
+            raise ValueError(_CAMERA_COPIES)
+        for row in tree["m_Clips"]:
+            if not isinstance(row, dict) or row.keys() != item.keys():
+                raise ValueError(_CAMERA_COPIES)
+            start, duration, clip_in, scale, pre, post = (row[key] for key in (
+                "m_Start", "m_Duration", "m_ClipIn", "m_TimeScale", "m_PreExtrapolationTime",
+                "m_PostExtrapolationTime"))
+            playable = _local(row["m_Asset"])
+            if (row != {**item, **fixed, **{key: row[key] for key in free}}
+                    or row["m_ParentTrack"] != {"m_FileID": 0, "m_PathID": track}
+                    or not isinstance(row["m_DisplayName"], str)
+                    or not all(isinstance(value, float) for value in (start, duration, clip_in, scale, pre, post))
+                    or not all(0 <= value < math.inf for value in (start, duration, clip_in, pre))
+                    or not 0 < scale < math.inf or not post >= 0 or start + duration > end
+                    or playable not in additions or playable in playables or playable in takes or playable in clips):
+                raise ValueError(_CAMERA_COPIES)
+            asset = trees.get(playable)
+            if (asset is None or _schema(mod.objects[playable]) != _schema(mod.objects[slot_playable])
+                    or not isinstance(asset.get("m_Name"), str)
+                    or asset != {**trees[slot_playable], "m_Clip": asset.get("m_Clip"), "m_Name": asset["m_Name"]}):
+                raise ValueError(_CAMERA_COPIES)
+            clip = _local(asset["m_Clip"])
+            if (clip not in additions or clip in playables or clip in takes
+                    or clips.setdefault(clip, track) != track):
+                raise ValueError(_CAMERA_COPIES)
+            playables[playable] = track
+    total = 4 * len(stage["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["data"])
+    for clip in clips:
+        _remaining(deadline)
+        if (clip in playables or mod.objects[clip].type.name != "AnimationClip"
+                or _schema(mod.objects[clip]) != _schema(mod.objects[stage_clip])):
+            raise ValueError(_CAMERA_COPIES)
+        total += _take_clip(mod.objects[clip].read_typetree(check_read=True), stage, properties)
+        if total > _TAKE_MAX_STREAM_BYTES:  # K4
+            raise ValueError(_TOO_LARGE)
+    return set(takes) | set(playables) | set(clips), {slot: {(0, track) for track in takes}}
+
+
+def _camera_copies(stock, mod, additions):
+    """Validate new local camera objects against their stock track and source types."""
+    if not additions:
+        return {}
+    from webtools.core.mv_studio_timeline import _camera_sample_order
 
     def local(pointer):
         return pointer["m_PathID"] if pointer and pointer["m_FileID"] == 0 else None
@@ -361,9 +591,16 @@ def _validate_timeline(raw, original, platform, deadline):
                 _resources(mod_bundle, mod) != _resources(stock_bundle, stock)):
             raise ValueError("The native timeline and its dependencies must match the selected stage template.")
         additions = mod.objects.keys() - stock.objects.keys()
-        if additions and (len(additions) % 2 or len(additions) > 2 * 4096):
+        if len(additions) > 2 * 4096:
             raise ValueError(_CAMERA_COPIES)
-        camera_refs = _camera_copies(stock, mod, additions, stock_container, mod_container)
+        if additions:
+            _preloads(additions, stock_container, mod_container)
+        takes, new_refs = _stage_takes(stock, mod, additions, deadline)
+        cameras = additions - takes
+        if len(cameras) % 2:
+            raise ValueError(_CAMERA_COPIES)
+        for path_id, references in _camera_copies(stock, mod, cameras).items():
+            new_refs.setdefault(path_id, set()).update(references)
         schemas = set()
         for path_id, native in stock.objects.items():
             edited = mod.objects[path_id]
@@ -375,14 +612,14 @@ def _validate_timeline(raw, original, platform, deadline):
             if edited.get_raw_data() == native.get_raw_data():
                 continue
             if additions and path_id == mod_container.path_id:
-                continue  # _camera_copies verified the complete container.
+                continue  # _preloads verified the complete container.
             if edited.type.name not in ("MonoBehaviour", "AnimationClip"):
                 raise ValueError("The timeline changes native container, script or resource data.")
             edited_refs = set(_references(edited.read_typetree(check_read=True)))
             original_refs = set(_references(native.read_typetree(check_read=True)))
             for file_id, target in edited_refs - original_refs:
                 if (file_id or (target and target not in mod.objects)
-                        or (target in additions and (file_id, target) not in camera_refs.get(path_id, ()))):
+                        or (target in additions and (file_id, target) not in new_refs.get(path_id, ()))):
                     raise ValueError("The timeline introduces a reference outside the selected stage template.")
     except (ImportError, ValueError):
         raise

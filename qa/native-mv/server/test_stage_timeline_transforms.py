@@ -135,36 +135,42 @@ class StoredTakeTrackPlanTest(unittest.TestCase):
 _DONOR = os.environ.get("ELICHIKA_TEST_TIMELINE_DONOR")
 
 
+def install_on_donor(document, timeline=None):
+    """Run install() on the real Timeline donor (or ``timeline``, with the stage slot constants set for it) with the
+    stage side (bundle, rig, Animator) stood in."""
+    import UnityPy
+    import stage_timeline_transforms as writer
+    from test_stage_scene_takes import NODES, transforms_of
+
+    original = UnityPy.load
+    rig = MagicMock(path_id=7)
+    rig.assets_file.name = "CAB-stage"
+    animator = MagicMock()
+    animator.type.name = "Animator"
+    animator.read_typetree.return_value = {"m_GameObject": writer.pptr(7)}
+    stage = MagicMock()
+    stage.file.save.return_value = b"saved stage"
+    reopened = MagicMock()
+    reopened.assets = [SimpleNamespace(name="CAB-stage", objects={99: animator})]
+
+    def load(raw):
+        return stage if raw == b"UnityFS\0stage" else reopened if raw == b"saved stage" else original(raw)
+
+    with patch.object(writer.UnityPy, "load", side_effect=load), \
+            patch.object(writer, "parsed_scene_identity", return_value="scene"), \
+            patch.object(writer, "transform_tree", return_value=(rig, {}, transforms_of(NODES), "/Target/Rig")), \
+            patch.object(writer, "add_animator", return_value=99):
+        return writer.install(b"UnityFS\0stage", Path(_DONOR).read_bytes() if timeline is None else timeline,
+                              b"animator", document)
+
+
 @unittest.skipUnless(_DONOR, "Set ELICHIKA_TEST_TIMELINE_DONOR to the stock Android so2035 expert bindings Timeline "
                              "(CAB-2b0f3449..., sha256 b2ccaeed...).")
 class StoredTakeTimelineTest(unittest.TestCase):
     """install() with storedTakes: override tracks under the stock track, round-tripped from the written bundle."""
 
     def install(self, document):
-        """Run install() on the real Timeline donor with the stage side (bundle, rig, Animator) stood in."""
-        import UnityPy
-        import stage_timeline_transforms as writer
-        from test_stage_scene_takes import NODES, transforms_of
-
-        original = UnityPy.load
-        rig = MagicMock(path_id=7)
-        rig.assets_file.name = "CAB-stage"
-        animator = MagicMock()
-        animator.type.name = "Animator"
-        animator.read_typetree.return_value = {"m_GameObject": writer.pptr(7)}
-        stage = MagicMock()
-        stage.file.save.return_value = b"saved stage"
-        reopened = MagicMock()
-        reopened.assets = [SimpleNamespace(name="CAB-stage", objects={99: animator})]
-
-        def load(raw):
-            return stage if raw == b"UnityFS\0stage" else reopened if raw == b"saved stage" else original(raw)
-
-        with patch.object(writer.UnityPy, "load", side_effect=load), \
-                patch.object(writer, "parsed_scene_identity", return_value="scene"), \
-                patch.object(writer, "transform_tree", return_value=(rig, {}, transforms_of(NODES), "/Target/Rig")), \
-                patch.object(writer, "add_animator", return_value=99):
-            return writer.install(b"UnityFS\0stage", Path(_DONOR).read_bytes(), b"animator", document)
+        return install_on_donor(document)
 
     def test_install_adds_override_tracks_without_binding_rows(self):
         import UnityPy
@@ -223,6 +229,315 @@ class StoredTakeTimelineTest(unittest.TestCase):
         self.assertEqual(tree["m_Container"][0][1]["preloadSize"], len(tree["m_PreloadTable"]))
         self.assertEqual(takes["K4"]["totalStreamBytes"],
                          len(main[3]) * 4 + sum(sum(row["streamBytes"]) for row in takes["tracks"]))
+
+
+class StoredTakeBudgetTest(unittest.TestCase):
+    def test_registration_uses_the_stored_take_budgets(self):
+        import mv_studio_native_assets as native
+        from stage_scene_motion import MAX_BYTES, MAX_KEYS
+
+        self.assertEqual((native._TAKE_MAX_KEYS, native._TAKE_MAX_STREAM_BYTES), (MAX_KEYS, 2 * MAX_BYTES))
+
+
+def _edit(raw, change):
+    """``change(asset)`` on a plaintext Timeline bundle; the bundle saved as stage_timeline_takes saves it."""
+    import UnityPy
+
+    env = UnityPy.load(raw)
+    asset, = env.assets
+    change(asset)
+    return env.file.save(packer="lz4")
+
+
+def _tree(asset, path):
+    return asset.objects[path].read_typetree(check_read=True)
+
+
+def _save(asset, path, tree):
+    asset.objects[path].save_typetree(tree)
+
+
+def _ptr(path):
+    return {"m_FileID": 0, "m_PathID": path}
+
+
+def _clone(asset, template, tree):
+    """A new object of ``template``'s type with ``tree`` (not preloaded yet)."""
+    from UnityPy.files.ObjectReader import ObjectReader
+
+    source = asset.objects[template]
+    path = max(asset.objects) + 1
+    obj = ObjectReader(assets_file=asset, reader=source.reader, path_id=path, type_id=source.type_id,
+                       serialized_type=source.serialized_type, class_id=source.class_id, type=source.type,
+                       byte_start=source.byte_start, byte_size=source.byte_size, is_destroyed=source.is_destroyed,
+                       is_stripped=source.is_stripped)
+    obj.save_typetree(tree)
+    asset.objects[path] = obj
+    return path
+
+
+def _preload(asset, pointers):
+    """Append preload entries as stage_timeline_takes does (once per edit: a saved tree does not read back)."""
+    bundle, = [obj for obj in asset.objects.values() if obj.type.name == "AssetBundle"]
+    tree = bundle.read_typetree(check_read=True)
+    tree["m_PreloadTable"].extend(pointers)
+    tree["m_Container"][0][1]["preloadSize"] = len(tree["m_PreloadTable"])
+    bundle.save_typetree(tree)
+
+
+@unittest.skipUnless(_DONOR, "Set ELICHIKA_TEST_TIMELINE_DONOR to the stock Android so2035 expert bindings Timeline "
+                             "(CAB-2b0f3449..., sha256 b2ccaeed...).")
+class StoredTakeRegistrationTest(unittest.TestCase):
+    """Registration (mv_studio_native_assets._validate_timeline) accepts the override tracks of stored takes exactly
+    as install() writes them, against the stock template, and refuses every near miss."""
+
+    @classmethod
+    def setUpClass(cls):
+        import stage_timeline_transforms as writer
+
+        cls.donor = Path(_DONOR).read_bytes()
+        _, cls.timeline, receipt = install_on_donor(stored_document())
+        cls.receipt = receipt["storedTakeTracks"]
+        cls.tracks = [row["pathId"] for row in cls.receipt["tracks"]]
+        cls.slot = writer.TRACK
+
+    def validate(self, raw):
+        import time
+        import mv_studio_native_assets as native
+
+        native._validate_timeline(raw, self.donor, 13, time.monotonic() + 300)
+
+    def refused(self, change, message="The independent camera objects do not match the selected stage template."):
+        raw = _edit(self.timeline, change)
+        with self.assertRaises(ValueError) as caught:
+            self.validate(raw)
+        self.assertEqual(str(caught.exception), message)
+
+    def playables(self, asset, track):
+        return [row["m_Asset"]["m_PathID"] for row in _tree(asset, track)["m_Clips"]]
+
+    def test_accepts_the_stored_take_tracks_and_still_the_plain_install(self):
+        import UnityPy
+
+        self.assertEqual(len(self.tracks), 2)
+        self.validate(self.timeline)
+        self.validate(install_on_donor({"duration": 8., "curves": stored_document()["curves"]})[1])
+        written, = UnityPy.load(self.timeline).assets
+        self.assertEqual(len(written.objects) - len(UnityPy.load(self.donor).assets[0].objects),
+                         self.receipt["objects"])
+
+    def test_refuses_a_take_track_under_another_track(self):
+        def member_track(asset):
+            target, = [path for path, obj in asset.objects.items() if obj.type.name == "MonoBehaviour"
+                       and _tree(asset, path).get("m_Name") == "Member1" and "m_Clips" in _tree(asset, path)
+                       and _tree(asset, _tree(asset, path)["m_Parent"]["m_PathID"])["m_Name"] == "MemberMotion"]
+            slot, member = _tree(asset, self.slot), _tree(asset, target)
+            member["m_Children"], slot["m_Children"] = slot["m_Children"], []
+            _save(asset, self.slot, slot)
+            _save(asset, target, member)
+            for track in self.tracks:
+                _save(asset, track, {**_tree(asset, track), "m_Parent": _ptr(target)})
+
+        def wrong_parent_field(asset):
+            _save(asset, self.tracks[1], {**_tree(asset, self.tracks[1]), "m_Parent": _ptr(self.tracks[0])})
+
+        def nested(asset):  # the second take track below the first one
+            slot, first = _tree(asset, self.slot), _tree(asset, self.tracks[0])
+            first["m_Children"] = slot["m_Children"][1:]
+            slot["m_Children"] = slot["m_Children"][:1]
+            _save(asset, self.slot, slot)
+            _save(asset, self.tracks[0], first)
+            _save(asset, self.tracks[1], {**_tree(asset, self.tracks[1]), "m_Parent": _ptr(self.tracks[0])})
+
+        for change in (member_track, wrong_parent_field, nested):
+            with self.subTest(change.__name__):
+                self.refused(change)
+
+    def test_refuses_a_take_track_without_the_prefix_or_with_a_binding_row(self):
+        import stage_timeline_transforms as writer
+
+        def rename(asset):
+            _save(asset, self.tracks[0], {**_tree(asset, self.tracks[0]), "m_Name": "Take/swing#0"})
+
+        def bound(asset):
+            tree = _tree(asset, writer.BINDINGS)
+            name = _tree(asset, self.tracks[0])["m_Name"]
+            tree["bindingInfos"].append({**tree["bindingInfos"][-1],
+                                         "playableAssetPath": f"{writer.TRACK_PATH}/{name}"})
+            _save(asset, writer.BINDINGS, tree)
+
+        def muted(asset):
+            _save(asset, self.tracks[0], {**_tree(asset, self.tracks[0]), "m_Muted": 1})
+
+        for change in (rename, bound, muted):
+            with self.subTest(change.__name__):
+                self.refused(change)
+
+    def test_refuses_shared_clips_and_playables(self):
+        def shared_across_tracks(asset):
+            counts = {}
+            for playable in self.playables(asset, self.tracks[1]):
+                counts.setdefault(_tree(asset, playable)["m_Clip"]["m_PathID"], []).append(playable)
+            playable = next(rows for rows in counts.values() if len(rows) > 1)[0]  # its clip stays in use
+            other = _tree(asset, self.playables(asset, self.tracks[0])[0])["m_Clip"]
+            _save(asset, playable, {**_tree(asset, playable), "m_Clip": other})
+
+        def shared_with_a_stock_object(asset):
+            clip = _tree(asset, self.playables(asset, self.tracks[0])[0])["m_Clip"]
+            _save(asset, self.slot, {**_tree(asset, self.slot), "m_AnimClip": clip})
+
+        def playable_twice(asset):
+            tree = _tree(asset, self.tracks[0])
+            tree["m_Clips"][1]["m_Asset"] = tree["m_Clips"][0]["m_Asset"]
+            _save(asset, self.tracks[0], tree)
+
+        def stock_playable(asset):
+            tree = _tree(asset, self.tracks[0])
+            tree["m_Clips"][0]["m_Asset"] = _tree(asset, self.slot)["m_Clips"][0]["m_Asset"]
+            _save(asset, self.tracks[0], tree)
+
+        self.refused(shared_across_tracks)
+        self.refused(shared_with_a_stock_object, "The timeline introduces a reference outside the selected stage "
+                                                 "template.")
+        self.refused(playable_twice)
+        self.refused(stock_playable)
+
+    def test_refuses_unrelated_objects_and_stray_preload_entries(self):
+        def extra_clip(asset):
+            clip = _tree(asset, self.playables(asset, self.tracks[0])[0])["m_Clip"]["m_PathID"]
+            _preload(asset, [_ptr(_clone(asset, clip, {**_tree(asset, clip), "m_Name": "extra"}))])
+
+        def extra_pair(asset):
+            playable = self.playables(asset, self.tracks[0])[0]
+            clip = _clone(asset, _tree(asset, playable)["m_Clip"]["m_PathID"],
+                          _tree(asset, _tree(asset, playable)["m_Clip"]["m_PathID"]))
+            copy = _clone(asset, playable, {**_tree(asset, playable), "m_Clip": _ptr(clip)})
+            _preload(asset, [_ptr(clip), _ptr(copy)])
+
+        def extra_child(asset):
+            track = _clone(asset, self.tracks[0], {**_tree(asset, self.tracks[0]), "m_Clips": []})
+            _save(asset, self.tracks[0], {**_tree(asset, self.tracks[0]), "m_Children": [_ptr(track)]})
+            _preload(asset, [_ptr(track)])
+
+        def stray_entry(asset):
+            _preload(asset, [_ptr(self.slot)])
+
+        def duplicate_entry(asset):
+            _preload(asset, [_ptr(self.tracks[0])])
+
+        def missing_entry(asset):
+            bundle, = [obj for obj in asset.objects.values() if obj.type.name == "AssetBundle"]
+            tree = bundle.read_typetree(check_read=True)
+            tree["m_PreloadTable"].pop()
+            tree["m_Container"][0][1]["preloadSize"] -= 1
+            bundle.save_typetree(tree)
+
+        for change in (extra_clip, extra_child, stray_entry, duplicate_entry, missing_entry):
+            with self.subTest(change.__name__):
+                self.refused(change)
+        # an unreferenced playable and clip pair is left to the camera copy rule, which refuses it as before
+        self.refused(extra_pair, "These camera bindings need their original native key data.")
+
+    def test_refuses_timeline_clips_outside_the_writer_form(self):
+        def edit_row(**values):
+            def change(asset):
+                tree = _tree(asset, self.tracks[0])
+                tree["m_Clips"][-1].update(values)
+                _save(asset, self.tracks[0], tree)
+            return change
+
+        for name, values in (("past the song end", {"m_Start": 9.}), ("loop", {"m_PostExtrapolationMode": 2}),
+                             ("blend", {"m_BlendInDuration": .5}), ("negative clip-in", {"m_ClipIn": -1.}),
+                             ("zero time scale", {"m_TimeScale": 0.}), ("NaN start", {"m_Start": float("nan")}),
+                             ("other parent", {"m_ParentTrack": _ptr(self.tracks[1])})):
+            with self.subTest(name):
+                self.refused(edit_row(**values))
+
+    def test_refuses_take_clips_outside_the_writer_form(self):
+        def edit_clip(change):
+            def apply(asset):
+                path = _tree(asset, self.playables(asset, self.tracks[0])[-1])["m_Clip"]["m_PathID"]
+                tree = _tree(asset, path)
+                change(tree)
+                _save(asset, path, tree)
+            return apply
+
+        def binding(**values):
+            return lambda tree: tree["m_ClipBindingConstant"]["genericBindings"][0].update(values)
+
+        def events(tree):
+            tree["m_Events"] = [{"time": 0., "functionName": "Quit", "data": "", "objectReferenceParameter": _ptr(0),
+                                 "floatParameter": 0., "intParameter": 0, "messageOptions": 0}]
+
+        def looping(tree):
+            tree["m_MuscleClip"]["m_LoopTime"] = True
+
+        def bad_stream(tree):
+            tree["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["data"].pop()
+
+        def curve_count(tree):
+            tree["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["curveCount"] -= 1
+            tree["m_MuscleClip"]["m_ValueArrayDelta"].pop()
+
+        def curve_out_of_range(tree):  # the first record of the first frame (time, count, curve, 4 coefficients)
+            streamed = tree["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]
+            streamed["data"][2] = streamed["curveCount"]
+
+        for change in (binding(typeID=23), binding(path=12345), binding(attribute=4), events, looping, bad_stream,
+                       curve_count, curve_out_of_range):
+            with self.subTest(getattr(change, "__name__", "binding")):
+                self.refused(edit_clip(change))
+
+    def test_budgets_k2_and_k4(self):
+        import UnityPy
+        import mv_studio_native_assets as native
+
+        written, = UnityPy.load(self.timeline).assets
+        clips = {_tree(written, playable)["m_Clip"]["m_PathID"] for track in self.tracks
+                 for playable in self.playables(written, track)}
+        streams = [_tree(written, clip)["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"] for clip in clips]
+        keys = max(native._stream_records(stream) - 3 * stream["curveCount"] for stream in streams)
+        total = self.receipt["K4"]["totalStreamBytes"]
+        self.assertEqual(total, self.receipt["K4"]["mainStreamBytes"] + sum(4 * len(row["data"]) for row in streams))
+        with patch.object(native, "_TAKE_MAX_KEYS", keys), patch.object(native, "_TAKE_MAX_STREAM_BYTES", total):
+            self.validate(self.timeline)
+        for name, value in (("_TAKE_MAX_KEYS", keys - 1), ("_TAKE_MAX_STREAM_BYTES", total - 1)):
+            with self.subTest(name), patch.object(native, name, value), \
+                    self.assertRaisesRegex(ValueError, r"\AThe native timeline exceeds the supported file size\.\Z"):
+                self.validate(self.timeline)
+
+
+_GROUP_RUN = os.environ.get("SIFAC_TEST_GROUP_0220_RUN")
+
+
+@unittest.skipUnless(_GROUP_RUN and Path(_GROUP_RUN, "p7-timeline.unity3d").is_file(),
+                     "Set SIFAC_TEST_GROUP_0220_RUN to a port_song WORK of song 0220 that has finished P7 "
+                     "(cache/timeline.unity3d, p7-timeline.unity3d).")
+class StoredTakeGroupRegistrationTest(unittest.TestCase):
+    def test_camera_copies_and_stored_takes_on_the_0220_group_timeline(self):
+        """The group P7 Timeline (independent camera copies) with stored take tracks under its own stage slot is
+        accepted against its stock template; the take objects come on top of the camera copies."""
+        import time
+        from unittest import mock
+        import UnityPy
+        import mv_studio_native_assets as native
+        from sifac_port_group_timeline import stage_clip_slot
+        import stage_timeline_takes as takes
+        import stage_timeline_transforms as writer
+
+        stock, group = (Path(_GROUP_RUN, name).read_bytes() for name in ("cache/timeline.unity3d",
+                                                                          "p7-timeline.unity3d"))
+        slot = stage_clip_slot(group)
+        with mock.patch.multiple(writer, TIMELINE_CAB=slot["cab"], TRACK=slot["track"], BINDINGS=slot["bindings"],
+                                 TRACK_PATH=slot["trackPath"]), \
+                mock.patch.multiple(takes, TIMELINE_CAB=slot["cab"], TRACK=slot["track"]):
+            _, timeline, receipt = install_on_donor(stored_document(), group)
+        cameras = len(UnityPy.load(group).assets[0].objects) - len(UnityPy.load(stock).assets[0].objects)
+        self.assertGreater(cameras, 0)
+        self.assertEqual(len(UnityPy.load(timeline).assets[0].objects) - len(UnityPy.load(stock).assets[0].objects),
+                         cameras + receipt["storedTakeTracks"]["objects"])
+        native._validate_timeline(group, stock, 13, time.monotonic() + 300)
+        native._validate_timeline(timeline, stock, 13, time.monotonic() + 300)
 
 
 if __name__ == "__main__":
