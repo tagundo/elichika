@@ -159,7 +159,8 @@ def canonical(value):
 
 
 class Run:
-    def __init__(self, config, work, force=(), neighbours=()):
+    def __init__(self, config, work, force=(), neighbours=(), *, bulk_inputs=None):
+        self.bulk_inputs = bulk_inputs
         self.config, self.work, self.force = config, Path(work), set(force)
         self.neighbours = [Path(path).resolve(strict=True) for path in neighbours]  # G-INSTALL neighbour packs
         self.work.mkdir(parents=True, exist_ok=True)
@@ -180,6 +181,8 @@ class Run:
         """Run (or resume) one step. inputs: {label: path or value}; outputs: [paths relative to WORK]."""
         digest_inputs = {key: (file_sha256(value) if isinstance(value, Path) and value.is_file() else
                                str(value)) for key, value in sorted(inputs.items())}
+        if self.bulk_inputs is not None:
+            digest_inputs["bulkInputsSha256"] = self.bulk_inputs
         inputs_sha = sha256(canonical(digest_inputs).encode()).hexdigest()
         receipt_path = self.path("steps", f"{name}.json")
         if name not in self.force and receipt_path.is_file():
@@ -1350,6 +1353,7 @@ def main(argv=None):
     parser.add_argument("--stages", type=Path, help="stage registry (default: the committed sifac_stage_registry.json)")
     parser.add_argument("--revision", type=int, default=1, help="base revision n of the pack name -B<n>")
     parser.add_argument("--until", choices=STEPS)
+    parser.add_argument("--bulk-inputs-sha256", help="build digest from the bulk driver for step resumption")
     parser.add_argument("--force", action="append", choices=STEPS, default=[])
     parser.add_argument("--repro-against", type=Path, metavar="OTHER_WORK",
                         help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
@@ -1372,7 +1376,7 @@ def main(argv=None):
         config, derived = json.loads(args.paths[0].read_text()), None
         work = args.paths[1].resolve()
     # Tools run with cwd=/ (run_trusted), so every path the driver passes on must be absolute.
-    run = Run(config, work, args.force, args.neighbour_pack)
+    run = Run(config, work, args.force, args.neighbour_pack, bulk_inputs=args.bulk_inputs_sha256)
     if derived is not None:
         run._log(derived["step"], derived["start_utc"], derived["end_utc"], derived["seconds"], derived["rc"],
                  derived["inputs_sha"], derived["outputs_sha"])

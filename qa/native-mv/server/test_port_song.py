@@ -34,6 +34,17 @@ import sifac_port_source as source  # noqa: E402
 import sifac_port_stock as stock  # noqa: E402
 
 
+class BulkResume(unittest.TestCase):
+    def test_build_change_invalidates_even_a_step_with_no_file_outputs(self):
+        import port_song
+        with tempfile.TemporaryDirectory() as work:
+            compute = mock.Mock(return_value="ok")
+            for build in (None, "a" * 64, "a" * 64, "b" * 64):
+                run = port_song.Run({"diskFloorBytes": 0}, work, bulk_inputs=build)
+                self.assertEqual(run.step("P0", {}, [], compute), "ok")
+            self.assertEqual(compute.call_count, 3)
+
+
 class LedgerGate(unittest.TestCase):
     def test_clean_ledger_passes(self):
         entries = [ledger.row("a", "k", "converted", handler="h"),

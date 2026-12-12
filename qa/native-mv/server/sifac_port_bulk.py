@@ -16,7 +16,10 @@ off the same work root. Each port_song runs in its own process group (session): 
 (port_song and its Blender, compose or pack children) is stopped (SIGTERM, then SIGKILL after KILL_GRACE seconds)
 before the next song starts, and after every song any process left in the group is killed. port_song resumes inside a
 song from its step receipts, and the driver resumes over the list: a song whose summary status is "ok" on the same
-stage (and the same --until) is skipped unless --redo. After every song the summary is rewritten (atomically) with
+stage and --until can be skipped only for the same build inputs, unless --redo. A legacy row without a build
+digest is checked again. Keep the checkout and sources fixed during a run. The driver hashes the host, registry,
+server scripts, GL databases and configured source archives once before processing the list.
+After every song the summary is rewritten (atomically) with
 each song's status ("ok", "gates-failed", "failed", "timeout"), stage, failing step (PC: the config derive, which holds
 the source and stage refusals), failure message (for a P1 failure, the failing phase of the compose report), the P1
 take storage (the compose report's takeStorage), the authored motion tracks P3 dropped per slot (droppedTracks: bones
@@ -443,6 +446,35 @@ def wait_group(process, timeout, poll=0.2):
     return (None if timed_out else process.returncode), usage.ru_maxrss * 1024
 
 
+def build_digest(args, host):
+    """One key per invocation, saved on each row so a partial rerun cannot bless old rows."""
+    import sifac_port_tools
+    import sifac_stage_registry
+
+    try:
+        revision = sifac_port_tools.tree_head(sifac_port_tools.CHECKOUT)
+    except sifac_port_tools.ToolPinError:
+        revision = None  # source-only snapshot; port_song still checks tool pins when deriving a config
+    files = {PORT_SONG, args.registry or sifac_stage_registry.REGISTRY, args.host}
+    files.update(p for p in HERE.glob("*.py") if not p.name.startswith("test_"))
+    files.update(Path(host[k]) for k in ("songsJson", "liveDatas", "stageDatas", "liveZip", "researchZip",
+                                        "soundPac", "musicAwb") if host.get(k))
+    files.update(Path(p) for p in (host.get("stageEffectShells") or {}).values())
+    if host.get("stock"):
+        gl = Path(host["stock"]) / "assets/db/gl"
+        files.update([gl / "masterdata.db", *gl.glob("asset_a_*.db")])
+    sources = {}
+    for path in sorted(files):
+        if not path.is_file():
+            sources[str(path.resolve())] = None  # port_song diagnoses missing inputs for each affected song
+            continue
+        with path.open("rb") as stream:
+            sources[str(path.resolve())] = hashlib.file_digest(stream, "sha256").hexdigest()
+    inputs = [revision, sources, str(args.work_root), args.python,
+              host.get("stageDataRoot") or os.environ.get(sifac_stage_registry.DATA_ROOT_ENV)]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
 def pack_matches(pack):
     """Match a complete pack receipt, including when a previous run is resumed."""
     if not isinstance(pack, dict) or not isinstance(pack.get("path"), str):
@@ -468,11 +500,12 @@ def reusable(row, stage, until):
     return until not in (None, "P10", "P12", "P11") or pack_matches(row.get("pack"))
 
 
-def neighbour_packs(summary, song, stage, limit=NEIGHBOURS):
+def neighbour_packs(summary, song, stage, limit=NEIGHBOURS, *, build=None):
     """The packs of the latest `limit` other songs whose row is "ok" on `stage` (a full run, not --until), newest
     first, that are still on disk."""
     rows = [(row.get("endUtc") or "", other, row["pack"]["path"]) for other, row in summary["songs"].items()
             if other != song and row.get("status") == "ok" and row.get("stage") == stage and not row.get("until")
+            and (build is None or row.get("buildSha256") == build)
             and isinstance(row.get("pack"), dict) and row["pack"].get("path")]
     chosen = []
     for _, other, path in sorted(rows, reverse=True):
@@ -488,6 +521,7 @@ def run_song(song, stage, args, log, neighbours=()):
     work = args.work_root / song
     command = [args.python, "-I", "-B", str(PORT_SONG), "--song", song, "--stage", stage, "--host", str(args.host),
                *(["--stages", str(args.registry)] if args.registry else []), str(work),
+               "--bulk-inputs-sha256", args.build,
                *(["--until", args.until] if args.until else []),
                *(item for path in neighbours for item in ("--neighbour-pack", str(path)))]
     since = len(timing_rows(work))
@@ -610,6 +644,10 @@ def main(argv=None):
         except BlockingIOError:
             print(f"another driver holds {args.work_root / 'bulk.lock'}", file=sys.stderr)
             return 2
+        try:
+            args.build = build_digest(args, host)
+        except OSError as error:
+            parser.error(f"cannot read bulk build inputs: {error}")
         return run_all(args, order, stages)
 
 
@@ -630,7 +668,7 @@ def run_all(args, order, stages):
             write_summary(args.summary, summary)
             continue
         done = summary["songs"][song]
-        if not args.redo and reusable(done, stages[song], args.until):
+        if not args.redo and done.get("buildSha256") == args.build and reusable(done, stages[song], args.until):
             continue
         short = shortfall(args, args.space_roots)
         if short is not None:
@@ -643,7 +681,7 @@ def run_all(args, order, stages):
         if work.exists() and done.get("status") in ("failed", "timeout") and done.get("pruned"):
             fresh = fresh_work(work, logs, song, reason=f"the previous run {done['status']}; its WORK was pruned",
                                previous=done, keep_work=args.keep_work)
-        neighbours = neighbour_packs(summary, song, stages[song])
+        neighbours = neighbour_packs(summary, song, stages[song], build=args.build)
         row = run_song(song, stages[song], args, log, neighbours)
         if fresh is None and row["status"] == "failed" and STALE_CONFIG in (row.get("error") or ""):
             fresh = fresh_work(work, logs, song, reason=f"port_song refused the WORK: {row['error']}", previous=row,
@@ -651,6 +689,7 @@ def run_all(args, order, stages):
             row = run_song(song, stages[song], args, log, neighbours)
         if fresh is not None:
             row["freshWork"] = fresh
+        row["buildSha256"] = args.build
         cleanup(work, row, args)
         summary["songs"][song] = row
         write_summary(args.summary, summary)

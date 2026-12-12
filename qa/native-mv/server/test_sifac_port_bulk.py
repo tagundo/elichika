@@ -401,6 +401,34 @@ class Driver(unittest.TestCase):
             self.assertEqual(len(self.calls()), count)
             self.assertEqual(pack.read_bytes(), b"pack")
 
+    def test_changed_inputs_invalidate_rows_individually_and_exclude_old_neighbours(self):
+        first = ["--songs", "0001", "--stage", "0001=st011"]
+        second = ["--songs", "1500", "--stage", "1500=st011"]
+        self.assertEqual(self.main(*first)[0], 0)
+        self.assertEqual(self.main(*second)[0], 0)
+        self.assertIn("--neighbour-pack", self.calls()[-1]["args"])
+        self.host.write_text(json.dumps({"buildEpoch": 123}))
+        self.assertEqual(self.main(*first)[0], 0)
+        self.assertNotIn("--neighbour-pack", self.calls()[-1]["args"])
+        self.assertEqual(self.main(*second)[0], 0)
+        self.assertIn("--neighbour-pack", self.calls()[-1]["args"])
+        self.fake.write_text(FAKE_PORT_SONG + "\n# new builder\n")
+        self.assertEqual(self.main(*first)[0], 0)
+        self.assertEqual(self.main(*first)[0], 0)
+        self.assertEqual([c["song"] for c in self.calls()], ["0001", "1500", "0001", "1500", "0001"])
+        command = self.calls()[-1]["args"]
+        row = json.loads(self.summary.read_text())["songs"]["0001"]
+        self.assertEqual(command[command.index("--bulk-inputs-sha256") + 1], row["buildSha256"])
+
+    def test_same_size_replacement_of_source_archive_invalidates_resume(self):
+        args = ["--songs", "0001", "--stage", "0001=st011"]
+        media = self.host.with_name("music.awb")
+        self.host.write_text(json.dumps({"musicAwb": str(media)}))
+        for contents in (b"1111", b"1111", b"2222"):
+            media.write_bytes(contents)
+            self.assertEqual(self.main(*args)[0], 0)
+        self.assertEqual(len(self.calls()), 2)
+
     def test_until_final_step_still_requires_passing_gates(self):
         rc, _ = self.main("--songs", "0002", "--stage", "0002=st011", "--until", "P11")
         self.assertEqual(rc, 1)
