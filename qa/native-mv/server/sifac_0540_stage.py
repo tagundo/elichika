@@ -65,7 +65,12 @@ LASER_ENDING_RULE = (
     "the stage lanes would change a laser lane (laserLanes.unchangedByEnding, the differing lanes) instead of "
     "refusing the song. A unit or static stage builds no laser (stage_static.UNIT_LASER_RULE / STATIC_STAGE_RULE). "
     "No registered stage builds a laser lane today (st011 has no laser gimmick; st101 is a unit stage)")
-REMOVAL_HOLD_FALLBACK = "The removal of a palette-replaced modifier on a loop-mode 1/2 SIFAC cue is not traced"
+# The ModTools compile_native_material_curves refusals that only removal_hold raises (REMOVAL_HOLD_RULE's "not
+# traced" and "refused" cases): a material program refused by one of them compiles without the hold (works first).
+REMOVAL_HOLD_FALLBACK = (
+    "The removal of a palette-replaced modifier on a loop-mode 1/2 SIFAC cue is not traced",
+    "A SIFAC material property loses a holding and a restoring cue at one time",
+    "A loop-mode 2 SIFAC material cue window ends exactly on a take cycle boundary")
 ENGINE_RULES_RULE = (
     "engine rules 'e3' (the approved r18 / r20 engine rule set; user decisions 2026-12-11: r18 (ga) and D01 success "
     "ending; 2026-12-12: E3 for every song, no song table; every value comes from ModTools or the song's own source "
@@ -78,8 +83,9 @@ ENGINE_RULES_RULE = (
     "compiles its lanes with the same rules (stage_static.UNIT_ENGINE_RULE). Material curves: "
     "sifac_stage_material_motion.ENGINE_MATERIAL_OPTIONS (activation_speed, cue_fade_expiry 'dispatch_frame') with "
     "source_lane_ends and removal_hold on (REMOVAL_HOLD_RULE, an eboot rule; REMOVAL_HOLD_SOURCE); a material program "
-    "that the hold refuses (a palette-replaced modifier on a loop-mode 1/2 cue) compiles without it and the receipt "
-    "records it (removalHoldFallback). Transform takes: stage_scene_takes.ENGINE_RULE with its attach order "
+    "that the hold refuses (REMOVAL_HOLD_FALLBACK: a palette-replaced modifier on a loop-mode 1/2 cue, a holding and "
+    "a restoring cue ending at one time, a loop-mode 2 window ending on a cycle boundary) compiles without it and the "
+    "receipt records it (removalHoldFallback). Transform takes: stage_scene_takes.ENGINE_RULE with its attach order "
     "(ATTACH_ORDER_RULE; unrolled, or stored once and replayed: stage_stored_takes.ENGINE_STORED_RULE); constant "
     "takes: sifac_native_stage.SAME_JOINT_RULE (bindings='engine'). Activations no consumer plays: "
     "ENGINE_TAKE_FILTER_RULE. Lasers: LASER_ENDING_RULE. What the build does not carry yet is listed in "
