@@ -155,11 +155,11 @@ class EngineSongTest(unittest.TestCase):
                {"name": "glow.bmarc", "chunks": ["ANMT"], "fps": 30., "endFrame": 15.}]
 
     def run_prepare(self, song="0550", laser_changes=False, data_song=None, identity=None, unit_ops=(), light=False,
-                    unread=None, **options):
+                    unread=None, laser_emitters=(), **options):
         """``data_song`` (default: ``song``) is the ENGINE_SONGS song whose identity the stand-in scene BTL and score
         PAC carry (F69 4608, switch 4610, or ``identity``); ``unit_ops`` adds op 2xx events to the stand-in BTL;
         ``light`` gives the engine take activation KIND3_LIGHT_RULE values; ``unread`` is what the stand-in take
-        reader lists as unread motions."""
+        reader lists as unread motions; ``laser_emitters`` is the stand-in laser schedule's emitters."""
         stage = {"sha256": "0" * 64, "hierarchy": {"nodes": NODES, "materials": []}, "textures": [],
                  "sourceCues": [{"clip": "ray"}, {"clip": None}], "motionTakes": [RAY[0]], "materialTakes": [],
                  "sourceMaterialEmission": {}}
@@ -218,9 +218,9 @@ class EngineSongTest(unittest.TestCase):
             self.material = stub(sifac_stage_material_motion, "compile_native_material_curves", [])
             stub(sifac_stage_material_motion, "source_lane_fades", [])
             stub(sifac_stage_material_motion, "byte_ramp_channels", [])
-            stub(sifac_native_laser, "compile_schedule", {"fps": 60, "presets": {}, "emitters": []})
+            stub(sifac_native_laser, "compile_schedule", {"fps": 60, "presets": {}, "emitters": list(laser_emitters)})
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: (path.name, type_, name))
-            stub(sifac_0540_stage, "replace_sifac_stage", (b"UnityFS\0stage", {"draws": 1}))
+            self.writer = stub(sifac_0540_stage, "replace_sifac_stage", (b"UnityFS\0stage", {"draws": 1}))
             stub(sifac_0540_stage, "describe_effects", {})
             stub(sifac_0540_stage, "check_stage_brightness", 0)
             return prepare_stage(root, root / "stock.unity3d", root / "stage-shader.unity3d",
@@ -275,10 +275,44 @@ class EngineSongTest(unittest.TestCase):
                 self.run_prepare(**{option: value})
         with self.assertRaisesRegex(ValueError, "The engine rules need"):
             self.run_prepare(take_storage="stored")
-        with self.assertRaisesRegex(ValueError, "cracker particles"):
+        for song in ("0510", "0340"):
+            with self.assertRaisesRegex(ValueError, "particles are built for songs 0540 / 0550 only"):
+                self.run_prepare(song, include_cracker_particles=True)
+        with self.assertRaisesRegex(ValueError, "need the effect PAC folder"):
             self.run_prepare(include_cracker_particles=True)
+        with self.assertRaisesRegex(ValueError, "feeds only the engine-song particles"):
+            self.run_prepare(effect_pacs=Path("effect"))
         with self.assertRaisesRegex(ValueError, "The success ending changes a laser lane"):
             self.run_prepare(laser_changes=True)
+
+    def test_the_particles_take_the_kind_4_cues_of_the_success_lanes(self):
+        """ENGINE_PARTICLE_RULE is fed the same success-ending compile_cues lanes as the takes, the gimmick table and
+        the effect PACs; its receipt is engineRules.particles and its carrier goes to the stage writer."""
+        import sifac_0540_particles
+
+        built = {"rule": "r", "effects": [], "refused": [{"cue": "kamihubuki"}]}
+        cracker = {"path": "ElichikaCrackerClock", "windows": [], "anchors": []}
+        with ExitStack() as stack:
+            prepare = stack.enter_context(patch.object(
+                sifac_0540_particles, "prepare_engine_particles",
+                MagicMock(side_effect=lambda stage, *args, **kwargs: (stage, cracker, built))))
+            stack.enter_context(patch.object(sifac_stage_source, "read_model_members",
+                                             MagicMock(return_value={"bml": b"bml"})))
+            stack.enter_context(patch.object(sifac_native_laser, "decode_texture",
+                                             MagicMock(return_value={"sourceSha256": "0" * 64})))
+            stack.enter_context(patch.object(sifac_0540_stage, "add_laser_meshes", MagicMock(
+                side_effect=lambda stage, lasers, texture: (stage, {"emitters": [{}], "fps": 60}))))
+            _, _, receipt = self.run_prepare(include_cracker_particles=True, effect_pacs=Path("effect"),
+                                             laser_emitters=[{}])
+        (stage, lanes, gmk, folder, duration), kwargs = prepare.call_args
+        self.assertEqual((gmk, folder, duration, kwargs), (b"gmk", Path("effect"), 8., {"bml": b"bml"}))
+        engine_calls = [call for call in self.cue_calls if call.get("ending") == "success" and "take_lengths" not in call]
+        self.assertEqual(len(engine_calls), 1)
+        self.assertEqual(lanes[0]["events"][0]["values"]["speed"], SPEED)
+        self.assertIs(receipt["engineRules"]["particles"], built)
+        written = self.writer.call_args.kwargs["cracker"]
+        self.assertEqual({key: written[key] for key in (*cracker, "duration")}, {**cracker, "duration": 8.})
+        self.assertIsInstance(written["existingCurves"], list)
 
     def test_without_engine_song_the_lanes_and_receipt_are_the_previous_ones(self):
         _, _, receipt = self.run_prepare(song=None, laser_changes=True)

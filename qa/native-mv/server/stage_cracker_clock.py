@@ -89,9 +89,27 @@ def cracker_clock_curve(scene, transforms, existing_curves, anchors, windows, du
     return {"path": CLOCK_NODE, "property": "localScale.x", "keys": keys}
 
 
-def registered_cracker_clock_receipt(document):
-    """Describe only the exact held rows that the registered stock clip writes."""
+def _run_matches(keys, cursor, first, start):
+    """Whether the held rows from ``keys[cursor]`` and the rest key after them are a 60 Hz run from ``start``."""
     from stage_timeline_laser import next_stamp
+
+    rows = first
+    while cursor < len(keys) and keys[cursor][1] != 1.:
+        if keys[cursor] != [next_stamp(start + (rows - first) / RATE), 1. + (rows + 1) / ROW_SCALE, 0., 0., True]:
+            return False
+        cursor += 1
+        rows += 1
+    return (rows > first and cursor < len(keys)
+            and keys[cursor] == [next_stamp(start + (rows - first) / RATE), 1., 0., 0., True])
+
+
+def registered_cracker_clock_receipt(document):
+    """Describe only the exact held rows that the registered stock clip writes.
+
+    Each run of held rows must advance one row per 60 Hz tick from one start time and return to rest right after its
+    last row. A run that starts at a registered 0540 fixture cue (``REGISTERED_CUES``) reports that time as
+    ``startSeconds``; any other run (an engine-song particle cue) reports its first key time as ``startStamp``."""
+    import numpy as np
 
     clocks = [row for row in document["curves"] if row["path"] == CLOCK_NODE]
     if not clocks:
@@ -101,19 +119,29 @@ def registered_cracker_clock_receipt(document):
     keys = clocks[0]["keys"]
     require(keys and keys[0] == [0., 1., 0., 0., True], "The registered cracker clock must start at rest.")
     cursor, rows, cues = 1, 0, []
-    for start in REGISTERED_CUES:
+    while cursor < len(keys):
         first = rows
-        while cursor < len(keys) and keys[cursor][1] != 1.:
-            stamp = next_stamp(start + (rows - first) / RATE)
-            expected = [stamp, 1. + (rows + 1) / ROW_SCALE, 0., 0., True]
-            require(keys[cursor] == expected, "The registered cracker clock must advance one exact row per source tick.")
-            cursor += 1
+        while cursor + rows - first < len(keys) and keys[cursor + rows - first][1] != 1.:
             rows += 1
         count = rows - first
-        stop = next_stamp(start + count / RATE)
-        require(count > 0 and cursor < len(keys) and keys[cursor] == [stop, 1., 0., 0., True],
+        require(count > 0 and cursor + count < len(keys),
                 "The registered cracker clock must return to rest at the end of each source cue.")
-        cues.append({"startSeconds": start, "firstRow": first, "rowCount": count})
-        cursor += 1
-    require(cursor == len(keys) and rows <= MAX_ROWS, "The registered cracker clock has unexpected trajectory rows.")
+        stamp = keys[cursor][0]
+        registered = [start for start in REGISTERED_CUES if _run_matches(keys, cursor, first, start)]
+        if registered:
+            cue = {"startSeconds": registered[0]}
+        else:
+            # Stamp k (and the rest stamp, k = count) is the first float32 at or after start + k / 60, so the start
+            # lies in (previous float32 of stamp k - k / 60, stamp k - k / 60] for every k; a start inside all of
+            # them must reproduce the run.
+            stamps = [keys[cursor + k][0] for k in range(count + 1)]
+            low = max(float(np.nextafter(np.float32(value), np.float32(-np.inf))) - k / RATE
+                      for k, value in enumerate(stamps))
+            high = min(value - k / RATE for k, value in enumerate(stamps))
+            require(low < high and _run_matches(keys, cursor, first, (low + high) / 2),
+                    "The registered cracker clock must advance one exact row per source tick.")
+            cue = {"startStamp": stamp}
+        cues.append({**cue, "firstRow": first, "rowCount": count})
+        cursor += count + 1
+    require(cues and rows <= MAX_ROWS, "The registered cracker clock has unexpected trajectory rows.")
     return {"rowRate": RATE, "rowScale": ROW_SCALE, "trajectoryRows": rows, "cues": cues}

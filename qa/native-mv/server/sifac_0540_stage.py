@@ -10,6 +10,7 @@ from pathlib import Path
 import UnityPy
 
 from plan_sifac_stage_effects import describe_effects
+from sifac_0540_particles import ENGINE_PARTICLE_SONGS
 from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage, stage_fog_section
@@ -85,14 +86,12 @@ ENGINE_SONG_DOUBTS = (
 )
 # Approved rebuild items this build does not carry yet (the rebuild ledger; receipt engineRules.gaps).
 ENGINE_SONG_GAPS = (
-    "cracker / kamihubuki particles (user decision 2026-12-11: 0540 crackers eboot-exact with the efx simulator; "
-    "D01: the success ending shows the 0540 and 0550 kamihubuki): refused under engine_song. "
-    "webtools.core.sifac_efx_sim (render=True) is not wired; sifac_0540_particles imports "
-    "webtools.core.sifac_stage_particle_motion, which this ModTools gitlink does not have; and prepare_cracker_stage "
-    "takes two (3, 1) group-5 'fireFlowerF' cues at locate_ef_Fireflower01 (st001 cue names), while the success "
-    "timeline of 0540 on st004 has one (3, 1) group-5 'fireFlower' cue (48 s, locate_ef_Fireflower) and the (3, 2) "
-    "group-4 'kamihubuki' cue (79.2 s, locate_ef_Kamifubuki_001), and 0550 on st001 has one (3, 1) 'fireFlowerF' cue "
-    "(73.28 s) and the (3, 2) group-4 'kamihubuki' cue (87.93 s, no attachment)",
+    "kamihubuki (D01: the success ending shows the 0540 and 0550 kamihubuki): ef_006_kamifubuki is outside "
+    "sifac_efx_sim (emitter shape 3 = box, 0x4d7e52; the emitter's local position slot rec 0x294 is not the identity, "
+    "0x4d24e1; curve group 0 channel 0x0, 0x4cd5b0), so include_cracker_particles lists the (3, 2) group-4 "
+    "'kamihubuki' cue (0540 79.2 s at locate_ef_Kamifubuki_001, 0550 87.93 s without an attachment) under "
+    "engineRules.particles.refused and draws nothing for it; the crackers (ef_005_cracker) are built "
+    "(sifac_0540_particles.ENGINE_PARTICLE_RULE). Particles of 0510 and 0340 stay refused under engine_song",
     "laser blink (r18 (ga) item 2: interval from the preset row value and op210 p[0xc], op299 first fire on): "
     "sifac_native_laser.compile_schedule has no blink at this gitlink; the beams are steady inside their lanes",
     "laser clock: compile_schedule compiles its lanes on the nominal clock with no ending (no BTL fire clock, frame-0 "
@@ -299,7 +298,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
                   skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
                   bc7_reserved="pillow", uv_transform="ignore", env_programs=None, take_storage="unrolled",
-                  engine_song=None):
+                  engine_song=None, effect_pacs=None):
     """Compose the editor stage and its motion document.
 
     Always: the song's stage timeline passes ``sifac_stage_timeline.check_stage_brightness`` (ANALYSIS2 A7): the
@@ -412,11 +411,16 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     takes compile with ``compile_takes(engine=True)``. It needs ``time_varying_takes``, ``restore_rest_on_removal``,
     ``l0_lane_ends``, ``loop2="finish_cycle_hold"``, ``material_lane_ends`` and unrolled takes, a score PAC (for
     F69), and the song's own scene BTL and score PAC (``ENGINE_SONG_IDENTITY_RULE``: their sha256, F69 and switch
-    frame must be the ones recorded in ``ENGINE_SONGS``). It refuses the cracker particles (their cue model is the
-    (3, 1) one), the spotlight shafts, a timeline with an op 201-212 event and a song whose laser lanes the success
-    ending would change (``compile_schedule`` compiles them without an ending). The receipt gains ``engineRules``
-    (song, identity, options, F69, switch frame, removal hold and its source, rule texts, laser lanes, the count of
-    kind-3 activations whose light values nothing uses, doubts and the gaps of ``ENGINE_SONG_GAPS``).
+    frame must be the ones recorded in ``ENGINE_SONGS``). It refuses the spotlight shafts, a timeline with an op 201-212
+    event and a song whose laser lanes the success ending would change (``compile_schedule`` compiles them without an
+    ending). With ``include_cracker_particles`` (songs ``ENGINE_PARTICLE_SONGS`` = 0540 and 0550 only, the others are
+    refused) it needs ``effect_pacs``, the folder of ef.pac, ef2.pac and ef_common.pac, and builds the kind-4 cues of
+    the same success-ending lanes with ``sifac_0540_particles.prepare_engine_particles`` (``ENGINE_PARTICLE_RULE``:
+    sifac_efx_sim trajectories on the StageCracker carrier; an effect the simulator refuses, the kamihubuki, is
+    listed and not drawn). The receipt gains ``engineRules`` (song, identity, options, F69, switch frame, removal hold
+    and its source, rule texts, laser lanes, the count of kind-3 activations whose light values nothing uses, doubts,
+    the gaps of ``ENGINE_SONG_GAPS`` and, with the particles, ``particles``: rule, doubts, the built effects with their
+    anchors, seeds and rows, the refused and not drawn cues, slots, atlas and trajectory sha256).
 
     Always: ``compile_cues`` resolves gimmick clips with ModTools' default engine clip lookup
     (``CLIP_LOOKUP_DEFAULT_RULE``) on the stage's motion archive entries (``read_motion_entries``). A timeline
@@ -453,6 +457,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
     require(uv_transform in ("ignore", "mate"), "Choose a supported source texcoord transform rule.")
     require(env_programs is None or Path(env_programs).is_file(), "Choose the PS4 shader archive sh_custom.pac.")
+    require(effect_pacs is None or engine_song is not None and include_cracker_particles,
+            "The effect PAC folder feeds only the engine-song particles (engine_song with include_cracker_particles).")
     require(take_storage in ("unrolled", "stored") and (take_storage == "unrolled" or time_varying_takes),
             "Stored take storage applies only to time-varying takes.")
     engine_settings = None
@@ -462,9 +468,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                 and material_lane_ends and take_storage == "unrolled",
                 "The engine rules need the time-varying takes with the rest restore, the loop-mode 0 lane ends, "
                 "loop2='finish_cycle_hold', the material lane ends and unrolled takes (ENGINE_SONG_RULE).")
-        require(not include_cracker_particles,
-                "The cracker particles follow the (3, 1) group-5 cues and the old particle model; the success ending "
-                "removes the fail burst and the efx simulator is not wired (ENGINE_SONG_GAPS).")
+        require(not include_cracker_particles or engine_song in ENGINE_PARTICLE_SONGS,
+                f"The engine-song particles are built for songs {' / '.join(ENGINE_PARTICLE_SONGS)} only "
+                "(ENGINE_PARTICLE_RULE); this song's particle cues are not checked against sifac_efx_sim "
+                "(ENGINE_SONG_GAPS).")
+        require(not include_cracker_particles or effect_pacs is not None,
+                "The engine-song particles need the effect PAC folder (ef.pac, ef2.pac, ef_common.pac).")
         require(not (include_spotlight_shafts or standalone_spotlight_shafts),
                 "The spotlight shafts (the kind-3 volume lights) need compile_shaft_windows, which this ModTools "
                 "gitlink does not have, and would use none of the kind-3 light values (KIND3_LIGHT_RULE); the engine "
@@ -604,7 +613,16 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
                "laser_shader": None if empty_lasers else _template(laser_shader, "Shader", "AS/General/Transparent")}
-    if include_cracker_particles:
+    if include_cracker_particles and engine_settings is not None:
+        from sifac_0540_particles import prepare_engine_particles
+
+        # ENGINE_PARTICLE_RULE: the kind-4 cues of the same success-ending lanes (tracks) as every other cue.
+        members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        stage, cracker, engine_receipt["particles"] = prepare_engine_particles(
+            stage, tracks, controls["gimmick_data.gmk"], effect_pacs, duration, bml=members["bml"])
+        if cracker is not None:
+            options["cracker"] = {**cracker, "existingCurves": transforms, "duration": duration}
+    elif include_cracker_particles:
         from sifac_0540_particles import prepare_cracker_stage
 
         effect = source_dir / "effect"
@@ -824,6 +842,9 @@ def main():
     parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
                         help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
                              "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
+    parser.add_argument("--effect-pacs", type=Path,
+                        help="With --engine-song and --include-cracker-particles: the folder of the original ef.pac, "
+                             "ef2.pac and ef_common.pac (ENGINE_PARTICLE_RULE).")
     parser.add_argument("--engine-song", choices=sorted(ENGINE_SONGS),
                         help="Build this rebuild song's stage with the approved r18/r20 engine rules (success ending, "
                              "engine take rate, advance, freeze, kind-3 fade, BTL clock) and its explicit removal "
@@ -869,7 +890,8 @@ def main():
                                              if args.env_programs is not None else {}),
                                           **({"take_storage": args.take_storage}
                                              if args.take_storage != "unrolled" else {}),
-                                          **({"engine_song": args.engine_song} if args.engine_song is not None else {}))
+                                          **({"engine_song": args.engine_song} if args.engine_song is not None else {}),
+                                          **({"effect_pacs": args.effect_pacs} if args.effect_pacs is not None else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
