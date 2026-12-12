@@ -107,7 +107,7 @@ P0_RULE = ("chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.
            "the unit compile check on the stage PAC (stage_static.UNIT_CHECK_RULE), receipt 'unitCheck'")
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
            "sifac-port-formation/1; menu row: the stage registry's picker stage; deck: sifac-port-deck/1 (the "
-           "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/1 (unit, deck "
+           "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/2 (unit, deck "
            "name and credit from the song's cast, not the template); stage key: sifac-port-stage-key/2 (one "
            "mvstage_ key per song); audio: sifac-port-preview/1 (a music_<id>_SABI chorus sheet in main); display: "
            "sifac-port-display/1 (one m_live.display_order per song), donor-cleanup/1")
@@ -1457,6 +1457,7 @@ def step_plan(run):
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d", "p1/compose/report.json"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
+                        "profileLive": c.get("sifasMatchLive"), "title": run.state.get("P0", {}).get("title"),
                         "effects": effects.SHELL_RULE, **effects.shell_inputs(c),
                         **({"slots": slot_plan.RULE} if c["song"] in slot_plan.CASTS else {})},
          lambda: ["p9-fixture/registration.json", "p9-stage-effect.json"], p9_register),

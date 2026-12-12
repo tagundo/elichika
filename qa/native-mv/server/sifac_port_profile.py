@@ -29,16 +29,16 @@ The rule for a port (cast_profile):
     0540 rule); the unit columns still come from the cast;
   - with no match: copyright is the pack's own title key k.elichika_mv_studio_<live> (the one dictionary row a pack
     carries; the SIFAC source has no credit text, and another song's credit is never used), source NULL, and the
-    template's jacket and background stay (no SIFAC jacket image in the port inputs, gap G8b), ledgered "approximated".
+    registered title card and template background stay (no SIFAC jacket image in the port inputs, gap G8b), ledgered "approximated".
 """
 
 from collections import Counter
 
-PROFILE_RULE = ("sifac-port-profile/1: member_group = source group (0->1, 1/2->2); unit and deck from the cast "
+PROFILE_RULE = ("sifac-port-profile/2: member_group = source group (0->1, 1/2->2); unit and deck from the cast "
                 "(unit = its m_member_unit_detail members + the stock deck name of that unit; whole group = NULL + "
                 "group name; solo = NULL + k.m_dic_member_name_<id>; else 99 + group name; a Saint Snow stand-in = "
                 "99 + group name); copyright = a SIFAS match's, else the pack's title key; source = a match's, else "
-                "NULL; jacket/background = a match's, else the template's")
+                "NULL; jacket/background = a match's, else a title card and the template background")
 COLUMNS = ("member_group", "member_unit", "original_deck_name", "copyright", "source", "jacket_asset_path",
            "background_asset_path")
 OTHER_UNIT = 99
@@ -118,7 +118,8 @@ def source_check(case, unit, source_unit):
     return {"field": source_unit, "names": list(named), "agrees": True}
 
 
-def cast_profile(db, *, live_id, cast, base, title_key, slots=None, source_group=None, source_unit=None, match=None):
+def cast_profile(db, *, live_id, cast, base, title_key, slots=None, source_group=None, source_unit=None, match=None,
+                 title_card=False):
     """The seven profile columns of a registered port and how each was decided.
 
     db: the masterdata (sqlite3 connection). cast: SIFAS member ids in slot order. base: the registered m_live columns
@@ -149,6 +150,7 @@ def cast_profile(db, *, live_id, cast, base, title_key, slots=None, source_group
                   "and member_unit 99 (other) stand in; the cast plays SIFAS stand-ins "
                   f"{[STAND_INS[chara]['member'] for chara in stand_ins]}.")
         approximated["original_deck_name"] = approximated["member_unit"] = reason
+    check(not (title_card and match is not None), "A stock match cannot replace an owned title card.")
     if match is not None:
         for column in ("copyright", "source", "jacket_asset_path", "background_asset_path"):
             columns[column] = match[column]
@@ -157,12 +159,13 @@ def cast_profile(db, *, live_id, cast, base, title_key, slots=None, source_group
     else:
         columns.update(copyright=title_key, source=None, jacket_asset_path=base["jacket_asset_path"],
                        background_asset_path=base["background_asset_path"])
-        decided.update(copyright="pack title key", source="none", jacket_asset_path="template",
+        decided.update(copyright="pack title key", source="none", jacket_asset_path="title card" if title_card else "template",
                        background_asset_path="template")
         approximated["copyright"] = ("The SIFAC source has no credit text and a pack carries only its title key, so "
                                      "the credit line shows the song's own title (never another song's credit).")
-        approximated["jacket_asset_path"] = ("PS4 jacket image not supplied (G8b); the template's jacket "
-                                             f"{base['jacket_asset_path']!r} stands in.")
+        approximated["jacket_asset_path"] = (
+            "PS4 jacket image not supplied (G8b). The pack includes its own song number and title card."
+            if title_card else "No owned jacket was registered. The template image remains (G8b).")
     return {"rule": PROFILE_RULE, "case": case, "columns": columns, "decided": decided,
             "sourceUnit": checked, "approximated": approximated,
             "base": {column: base[column] for column in COLUMNS},

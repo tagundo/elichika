@@ -18,7 +18,7 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
         the template's; a SIFAS 2D live of the same song (inventory sifas.matches, matched by title) supplies
         copyright, source, jacket_asset_path and background_asset_path (the 0540 rule: NICO_LIVE 10076; its stock
         jacket is reused as is, gap G8a); without one the copyright is the pack's own title key, source is NULL and
-        the template's jacket stands in (G8b), all ledgered at P12;
+        a per-song title card is registered (G8b), all ledgered at P12;
       * slot k: the template's mapping row at position k (rows keyed by the template's live_member_mapping_id, e.g.
         9999 -> 10001) with the SIFAC slot member and that member's default suit; given the slot list and the source
         X of each slot, card_position = k and is_center / x_2d / y_2d / z_2d come from the template row the slot's
@@ -261,7 +261,8 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
         try:
             profile = profile_rule.cast_profile(
                 db, live_id=live_id, cast=[member for _, member, _ in roster], base=dict(zip(PROFILE_COLUMNS, registered)),
-                title_key=name, slots=slots, source_group=source_group, source_unit=source_unit, match=match)
+                title_key=name, slots=slots, source_group=source_group, source_unit=source_unit, match=match,
+                title_card=bool(song["content"].get("jacket")))
         except profile_rule.ProfileError as error:
             raise RegisterError(str(error)) from error
         display = display_order(profile["columns"]["member_group"], live_id)
@@ -381,6 +382,15 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
     if stage_slot is not None:
         from sifac_port_donor import strip
         timeline, cleanup = strip(timeline, stage_slot)
+    import sifac_port_jacket as jackets
+
+    number = f"{live_id - 93000:04d}"
+    label = title.removesuffix(f" (SIFAC {number})")
+    if profile_live is None:
+        jacket = jackets.title_card(number, label)
+    else:
+        jackets.verify_match(stock / "assets/db/gl", profile_live, label)
+        jacket = None
     sources = copied_catalogs(stock / "assets/db/gl")
     hashes = {path.name: digest(path) for path in sources}
     chart = Path(chart_dir) / f"{template['liveId']}301.json"
@@ -398,13 +408,16 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
             registered = manage.register_mv_song(
                 root, region="gl", live_id=live_id, template_live_id=template["liveId"],
                 template_asset_id=template["assetId"], title=title, timelines={"android": timeline},
-                originals={"android": stock_timeline}, audio=audio)
+                originals={"android": stock_timeline}, audio=audio, jacket=jacket)
             check(registered["liveId"] == live_id, "The song was not registered under its allocated live id.")
             receipt = link_parts(root, live_id, template=template, roster=roster, bodies=bodies, body_keys=body_keys,
                                  stage=stage, stage_stock=stage_stock, picker_stage=picker_stage,
                                  profile_live=profile_live, updated_at=updated_at, slots=slots,
                                  source_x=source_x, source_group=source_group, source_unit=source_unit,
                                  stage_effect=stage_effect)
+        expected = "title card" if jacket is not None else "SIFAS match"
+        check(receipt["profile"]["decided"]["jacket_asset_path"] == expected,
+              "The registered song lost its jacket.")
         check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
         if stage_slot is not None:
             receipt["donorCleanup"] = cleanup

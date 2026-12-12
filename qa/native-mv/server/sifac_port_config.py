@@ -21,7 +21,7 @@ live_datas.bin) or from the source tables; nothing is typed per song:
   not the eboot's key (0290, 1240 differ);
 - title slug: the romaji title's ASCII words, capitalised and joined;
 - SIFAS match: the lowest GL live id of the one SIFAS music the inventory matched (it supplies the audio template sheet
-  and the stock jacket); no match means the template live's;
+  and the stock jacket); without a match use template audio metadata and a song-specific title card;
 - stage: the stage registry entry the caller names, after the series check (stage_datas +0x28 == s_music_datas +0x10),
   resolved by sifac_stage_registry.config_entry: pinned files under the host's stage data root, the song's controller
   palette from the entry's palette rule and its slots, the compose command and its composeArgs.
