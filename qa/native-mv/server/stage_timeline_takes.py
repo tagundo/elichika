@@ -89,6 +89,33 @@ def stream_bytes(motion):
     return len(motion[3]) * 4
 
 
+def clone_object(file, template, path_id, tree):
+    """Add a new object to ``file`` at ``path_id``: ``template``'s serialized type holding ``tree``."""
+    obj = ObjectReader(assets_file=file, reader=template.reader, path_id=path_id, type_id=template.type_id,
+                       serialized_type=template.serialized_type, class_id=template.class_id, type=template.type,
+                       byte_start=template.byte_start, byte_size=template.byte_size,
+                       is_destroyed=template.is_destroyed, is_stripped=template.is_stripped)
+    obj.save_typetree(tree)
+    file.objects[path_id] = obj
+    return obj
+
+
+def whole_preload(bundle_tree):
+    """The one container entry of a Timeline bundle, checked to preload the whole bundle."""
+    (_, entry), = bundle_tree["m_Container"]
+    require(entry["preloadIndex"] == 0 and entry["preloadSize"] == len(bundle_tree["m_PreloadTable"]),
+            "The Timeline container does not preload the whole bundle.")
+    return entry
+
+
+def append_preloads(bundle_tree, path_ids):
+    """Append one local preload entry per new object and grow the container's whole-bundle range with them."""
+    entry = whole_preload(bundle_tree)
+    preload = bundle_tree["m_PreloadTable"]
+    preload.extend(pptr(path_id) for path_id in path_ids)
+    entry["preloadSize"] = len(preload)
+
+
 def _fill_clip(clip, tree, padding, name, motion):
     """``write_timeline``'s clip fill for a cloned AnimationClip tree."""
     duration, bindings, endpoints, words = motion
@@ -130,10 +157,7 @@ def add_take_tracks(raw, tracks, main_motion):
     require(len(bundles) == 1, "The Timeline bundle needs one AssetBundle object.")
     bundle = bundles[0]
     bundle_tree = bundle.read_typetree(check_read=True)
-    preload = bundle_tree["m_PreloadTable"]
-    (_, entry), = bundle_tree["m_Container"]
-    require(entry["preloadIndex"] == 0 and entry["preloadSize"] == len(preload),
-            "The Timeline container does not preload the whole bundle.")
+    whole_preload(bundle_tree)
     next_id = max(file.objects) + 1
     require(next_id + 4096 < 1 << 63, "The Timeline bundle has no free path ids.")
     created = []
@@ -144,12 +168,7 @@ def add_take_tracks(raw, tracks, main_motion):
         return next_id - 1
 
     def clone(template, path_id, tree):
-        obj = ObjectReader(assets_file=file, reader=template.reader, path_id=path_id, type_id=template.type_id,
-                           serialized_type=template.serialized_type, class_id=template.class_id, type=template.type,
-                           byte_start=template.byte_start, byte_size=template.byte_size,
-                           is_destroyed=template.is_destroyed, is_stripped=template.is_stripped)
-        obj.save_typetree(tree)
-        file.objects[path_id] = obj
+        clone_object(file, template, path_id, tree)
         created.append(path_id)
 
     expected = []
@@ -180,8 +199,7 @@ def add_take_tracks(raw, tracks, main_motion):
         track_tree["m_Children"].append(pptr(track_id))
         expected.append((track_id, items, clip_ids, plan))
     track.save_typetree(track_tree)
-    preload.extend(pptr(path_id) for path_id in created)
-    entry["preloadSize"] = len(preload)
+    append_preloads(bundle_tree, created)
     bundle.save_typetree(bundle_tree)
     result = env.file.save(packer="lz4")
     written, = UnityPy.load(result).assets

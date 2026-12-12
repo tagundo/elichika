@@ -38,6 +38,23 @@ _TAKE_MAX_KEYS = 100_000
 _TAKE_MAX_STREAM_BYTES = 2 * (5 << 20)
 _TAKE_CURVES = {1: 3, 2: 4, 3: 3}  # transform binding attribute (localPosition, localRotation, localScale) -> curves
 _NULL = {"m_FileID": 0, "m_PathID": 0}
+# Face clip copies on a /Member<k>/Eye or /Member<k>/Gaze lane (qa/native-mv/server/sifac_port_face.grow_lanes), see
+# _face_copies: lane track class -> (playable class, lane track name) and the playable fields a copy may set.
+_FACE_LANES = {"MemberEyeTrack": ("MemberEyeClip", "Eye"), "MemberGazeTrack": ("MemberGazeClip", "Gaze")}
+_FACE_VALUES = {"MemberEyeClip": ("index", "weight"), "MemberGazeClip": ("target", "weightForDirection")}
+# Clips per grown lane, stock ones included. Stock face lanes hold 2..59 clips and stock lip lanes about 272-281; the
+# SIFAC census (130 songs) peaks at 97 op 10 eye events and 55 op 21 gaze commands per slot.
+_FACE_MAX_CLIPS = 512
+_FACE_MAX_CURVE_KEYS = 1024  # keys per mix curve of a copy (the port writes at most a few dozen)
+_FACE_MEMBER = re.compile(r"Member[1-9][0-9]?\Z")
+# TimelineClip fields of a copy: fixed values, and the fields the writer sets per cue. Every other field equals a stock
+# clip of the same lane (m_ParentTrack, m_AnimationCurves, m_ExposedParameterNames, m_Recordable, m_Version).
+_FACE_FIXED = {"m_ClipIn": 0., "m_TimeScale": 1., "m_PreExtrapolationMode": 0, "m_PostExtrapolationMode": 0,
+               "m_PreExtrapolationTime": 0., "m_PostExtrapolationTime": 0.}
+_FACE_FREE = ("m_Start", "m_Duration", "m_EaseInDuration", "m_EaseOutDuration", "m_BlendInDuration",
+              "m_BlendOutDuration", "m_MixInCurve", "m_MixOutCurve", "m_BlendInCurveMode", "m_BlendOutCurveMode",
+              "m_DisplayName", "m_Asset")
+_FACE_LANE_FIELDS = ("m_GameObject", "m_Script", "m_Name", "m_Parent", "m_Children")
 
 
 def _read(path, suffix, limit):
@@ -246,7 +263,8 @@ def _references(value):
 
 
 def _preloads(additions, stock_container, mod_container):
-    """The container may only append one local preload entry per new object (camera copies, stored stage takes)."""
+    """The container may only append one local preload entry per new object (face clip copies, stored stage takes,
+    camera copies), in any order."""
     from webtools.core.mv_studio_timeline import extend_camera_preloads
 
     expected = stock_container.read_typetree(check_read=True)
@@ -489,6 +507,129 @@ def _stage_takes(stock, mod, additions, deadline):
     return members | set(playables) | set(clips), {slot: {(0, track) for track in takes}}
 
 
+def _finite(value, low):
+    return type(value) in (int, float) and low <= value < math.inf
+
+
+def _face_copies(stock, mod, additions, deadline):
+    """The face clip copies among ``additions`` and the new references they need:
+    ({playable path ids}, {lane path id: {(0, playable path id)}}), or (set(), {}) without face clip copies.
+
+    A lane is a stock MonoBehaviour whose bytes changed and whose m_Clips points at a new object. Accepted exactly
+    (qa/native-mv/server/sifac_port_face.grow_lanes):
+    - the lane's stock class (its stock MonoScript's m_ClassName) is MemberEyeTrack or MemberGazeTrack; a lane of any
+      other class is left to the camera copy rule, which refuses it. It is the stock track /Member<k>/Eye or
+      /Member<k>/Gaze (its name; its stock parent a GroupTrack Member<k> under the TimelineAsset), keeps its stock
+      m_GameObject, m_Script, m_Name, m_Parent and m_Children, and had at least one clip in the stock;
+    - its m_Clips are the stock clips (the same playables, in order) followed by the copies, at most _FACE_MAX_CLIPS
+      in all;
+    - each copy TimelineClip: the keys of a stock clip; every field but _FACE_FREE and _FACE_FIXED, and the mix
+      curves but their keys, equal to a stock clip of the lane (so m_ParentTrack is the lane); _FACE_FIXED exactly;
+      start, duration and eases finite and >= 0, blends finite and >= -1, curve modes 0 or 1, at most
+      _FACE_MAX_CURVE_KEYS finite mix curve keys, a display name of at most 240 characters; its playable a new
+      object that no other clip holds;
+    - each copy playable: a MonoBehaviour of the lane's playable class whose serialized type and tree equal a stock
+      playable of the lane but the _FACE_VALUES fields (so m_Script, m_GameObject and m_Name are pinned and nothing
+      else is referenced); index or target an int >= 0, weight or weightForDirection in [0, 1].
+    The deadline is checked per lane and per copy. Every other new object is left to the stored take and camera copy
+    rules, every other reference to the existing checks."""
+    if not additions:
+        return set(), {}
+    lanes = []
+    for path, old in stock.objects.items():
+        new = mod.objects[path]
+        if new.type.name != "MonoBehaviour" or new.get_raw_data() == old.get_raw_data():
+            continue
+        clips = new.read_typetree(check_read=True).get("m_Clips")
+        if isinstance(clips, list) and any(isinstance(row, dict) and _local(row.get("m_Asset")) in additions
+                                           for row in clips):
+            lanes.append(path)
+    if not lanes:
+        return set(), {}
+    from webtools.core.model_viewer import _remaining
+
+    def stock_tree(path):
+        obj = stock.objects.get(path)
+        return obj.read_typetree(check_read=True) if obj is not None and obj.type.name == "MonoBehaviour" else None
+
+    scripts = {}
+
+    def class_name(tree):
+        path = _local(tree.get("m_Script")) if isinstance(tree, dict) else None
+        if path not in scripts:
+            script = stock.objects.get(path)
+            scripts[path] = (script.read_typetree(check_read=True)["m_ClassName"]
+                             if script is not None and script.type.name == "MonoScript" else None)
+        return scripts[path]
+
+    accepted, references = set(), {}
+    for lane in lanes:
+        _remaining(deadline)
+        before = stock_tree(lane)
+        kind = class_name(before)
+        if kind not in _FACE_LANES:
+            continue  # the camera copy rule decides (and refuses anything but an AnimationTrack)
+        playable_class, lane_name = _FACE_LANES[kind]
+        values = _FACE_VALUES[playable_class]
+        after = mod.objects[lane].read_typetree(check_read=True)
+        parent = stock_tree(_local(before.get("m_Parent")))
+        root = stock_tree(_local(parent.get("m_Parent"))) if parent is not None else None
+        original, clips = before["m_Clips"], after["m_Clips"]
+        if (before.get("m_Name") != lane_name or class_name(parent) != "GroupTrack"
+                or not isinstance(parent.get("m_Name"), str) or not _FACE_MEMBER.match(parent["m_Name"])
+                or class_name(root) != "TimelineAsset"
+                or any(after.get(key) != before.get(key) for key in _FACE_LANE_FIELDS)
+                or not original or not len(original) < len(clips) <= _FACE_MAX_CLIPS
+                or [_local(row.get("m_Asset")) for row in clips[:len(original)]]
+                != [_local(row["m_Asset"]) for row in original]):
+            raise ValueError(_CAMERA_COPIES)
+        shapes, playables = [], []
+        for row in original:
+            shape = _without(row, *_FACE_FREE, *_FACE_FIXED)
+            shape.update({curve: _without(row[curve], "m_Curve") for curve in ("m_MixInCurve", "m_MixOutCurve")})
+            if shape not in shapes:
+                shapes.append(shape)
+            asset = stock.objects.get(_local(row["m_Asset"]))
+            if asset is not None and asset.type.name == "MonoBehaviour":
+                tree = asset.read_typetree(check_read=True)
+                if class_name(tree) == playable_class:
+                    playable = (_schema(asset), _without(tree, *values))
+                    if playable not in playables:
+                        playables.append(playable)
+        copies = set()
+        for row in clips[len(original):]:
+            _remaining(deadline)
+            if not isinstance(row, dict) or row.keys() != original[0].keys():
+                raise ValueError(_CAMERA_COPIES)
+            shape = _without(row, *_FACE_FREE, *_FACE_FIXED)
+            shape.update({curve: _without(row[curve], "m_Curve") for curve in ("m_MixInCurve", "m_MixOutCurve")})
+            curves = [row[curve]["m_Curve"] for curve in ("m_MixInCurve", "m_MixOutCurve")]
+            playable = _local(row["m_Asset"])
+            if (shape not in shapes or any(row[key] != value for key, value in _FACE_FIXED.items())
+                    or not all(_finite(row[key], 0) for key in ("m_Start", "m_Duration", "m_EaseInDuration",
+                                                                  "m_EaseOutDuration"))
+                    or not all(_finite(row[key], -1) for key in ("m_BlendInDuration", "m_BlendOutDuration"))
+                    or row["m_BlendInCurveMode"] not in (0, 1) or row["m_BlendOutCurveMode"] not in (0, 1)
+                    or not isinstance(row["m_DisplayName"], str) or len(row["m_DisplayName"]) > 240
+                    or any(not isinstance(keys, list) or len(keys) > _FACE_MAX_CURVE_KEYS
+                           or not all(isinstance(key, dict) and all(
+                               type(number) in (int, float) and math.isfinite(number) for number in key.values())
+                                      for key in keys) for keys in curves)
+                    or playable not in additions or playable in copies or playable in accepted
+                    or mod.objects[playable].type.name != "MonoBehaviour"):
+                raise ValueError(_CAMERA_COPIES)
+            asset = mod.objects[playable]
+            tree = asset.read_typetree(check_read=True)
+            index, weight = (tree.get(key) for key in values)
+            if ((_schema(asset), _without(tree, *values)) not in playables or type(index) is not int or index < 0
+                    or not _finite(weight, 0) or weight > 1):
+                raise ValueError(_CAMERA_COPIES)
+            copies.add(playable)
+        accepted |= copies
+        references[lane] = {(0, playable) for playable in copies}
+    return accepted, references
+
+
 def _camera_copies(stock, mod, additions):
     """Validate new local camera objects against their stock track and source types."""
     if not additions:
@@ -597,6 +738,10 @@ def _camera_copies(stock, mod, additions):
 
 
 def _validate_timeline(raw, original, platform, deadline):
+    """Validate a native timeline against its stock template. New objects are accepted only as face clip copies
+    (_face_copies), stored stage takes (_stage_takes) or camera copies (_camera_copies), in that order, each rule
+    seeing only what the earlier ones left. Returns {"faces": {lane path id: [copy playable path ids]}, "takes": n,
+    "cameras": n}; raises ValueError with a MESSAGES text."""
     try:
         mod_bundle, mod, mod_container = _timeline(raw, platform, deadline)
         stock_bundle, stock, stock_container = _timeline(original, platform, deadline)
@@ -609,8 +754,13 @@ def _validate_timeline(raw, original, platform, deadline):
             raise ValueError(_CAMERA_COPIES)
         if additions:
             _preloads(additions, stock_container, mod_container)
-        takes, new_refs = _stage_takes(stock, mod, additions, deadline)
-        cameras = additions - takes
+        faces, new_refs = _face_copies(stock, mod, additions, deadline)
+        summary = {"faces": {lane: sorted(path for _, path in refs) for lane, refs in sorted(new_refs.items())}}
+        takes, take_refs = _stage_takes(stock, mod, additions - faces, deadline)
+        for path_id, references in take_refs.items():
+            new_refs.setdefault(path_id, set()).update(references)
+        cameras = additions - takes - faces
+        summary.update(takes=len(takes), cameras=len(cameras))
         if len(cameras) % 2:
             raise ValueError(_CAMERA_COPIES)
         for path_id, references in _camera_copies(stock, mod, cameras).items():
@@ -635,6 +785,7 @@ def _validate_timeline(raw, original, platform, deadline):
                 if (file_id or (target and target not in mod.objects)
                         or (target in additions and (file_id, target) not in new_refs.get(path_id, ()))):
                     raise ValueError("The timeline introduces a reference outside the selected stage template.")
+        return summary
     except (ImportError, ValueError):
         raise
     except Exception as error:
