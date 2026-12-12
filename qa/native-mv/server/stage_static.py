@@ -22,9 +22,11 @@ Aqours / Saint Snow song drives an st101-st112 stage with op 201-212, which ``co
 ledger lane (``stage_lanes``) and returns the stage lanes, which have the ``compile_cues`` shape, for the same takes /
 material / monitor path, with a receipt (``unitStageProgram``: rule, counts per kind, typed outcomes, ledger lane summary, the lane-rule and
 laser differences and the gaps). Works first: the lasers of a unit stage are not built (``UNIT_LASER_RULE``) and the
-op299 lane rules have no unit form (``UNIT_LANE_RULE``); both are counted in the receipt. Without ``unit`` the
-'unit_stage_commands' outcome is raised as before. ``scene_mode`` gives compile_program the stage group of the PAC
-(``SCENE_MODE_RULE``).
+op299 lane rules have no unit form (``UNIT_LANE_RULE``); both are counted in the receipt. A kind-1 activation's
+stage source cue carries its commanded colour code as the material palette selector (``UNIT_PALETTE_RULE``), so the
+material program colours its take from the op 2xx colour and only code 1 reads the controller palette. Without
+``unit`` the 'unit_stage_commands' outcome is raised as before. ``scene_mode`` gives compile_program the stage group
+of the PAC (``SCENE_MODE_RULE``).
 
 The ledger also names two limits (``STATIC_EDITOR_GAP``, ``STATIC_DEVICE_CHECK``). The editor MVSTG packet
 (``stage_scene_motion.encode_motion``) needs at least one curve, so a static stage whose motion document has none
@@ -87,8 +89,9 @@ UNIT_LASER_RULE = (
 UNIT_GAPS = (
     "kind-3 spotlights: kind3 'none' (ModTools outcome kind3_clip_time_fade_driven): their fade-driven clip time and "
     "light values have no consumer, so a kind-3 activation plays no take and no light",
-    "op 2xx colour writes (values colourCode / paletteIndex / rayPaletteIndices) have no consumer; the material "
-    "program colours a take from its record's authored materialPalette rule only",
+    "op 2xx colour writes reach the material program only for kind-1 records (UNIT_PALETTE_RULE); the op 210 ray "
+    "colours (values rayColourCodes / rayPaletteIndices) have no consumer because no laser is built "
+    "(UNIT_LASER_RULE), and the colour of a kind-3 record has none (kind3 'none')",
     "sub-animations (op 210/212 p[2], ModTools outcome sub_animation_unresolved) are not played",
     "takes run at 1x (rate 'unit'): the engine's 2x gimmick rate and take advance belong to the engine rule set, "
     "which no ordinary port applies yet",
@@ -115,6 +118,21 @@ SCENE_MODE_RULE = (
     "21 -> 22). prepare_stage passed 0 for every stage, right for st001-st019 and wrong for st101-st112; it now "
     "passes the group. A PAC whose name is no SIFAC stage id (a stand-in file) keeps 0, the previous value. The "
     "receipt (sceneMode) is written only for a group other than 0, so every group 0 output is unchanged")
+UNIT_PALETTE_RULE = (
+    "unit stage colour (2026-12-12, ModTools COLOUR_RULE / PALETTE_RULE): an op 2xx activation of a kind-1 record "
+    "carries the colour code its op wrote (values.colourCode: the record byte +0x30, obj+0x108, which is also the GMK "
+    "row field that materialPalette.selectorMode is read from; a colour-locked record, values.colourLocked, keeps its "
+    "authored code). The stage lanes therefore carry, for every such activation, a copy of its stageSourceCue whose "
+    "materialPalette.selectorMode is that code (the authored one stays in unitFields.colourCode), so "
+    "sifac_stage_emission.compile_program colours the take from the commanded code: with scene_mode = the stage group "
+    "(SCENE_MODE_RULE) its palette index is values.paletteIndex (PALETTE_RULE: _palette_index is the same mapping), "
+    "and only an activation whose code is 1 (controller member) reads the caller's controller_palette. The receipt "
+    "(unitStageProgram.palette) counts the kind-1 activations, those whose code differs from the authored one, the "
+    "locked ones, the codes, and the activations and cue ids that read the controller (code 1); a consumer that "
+    "judges the controller palette per cue must read the activation's code, not the record's authored selector. "
+    "st101: 1210 commands another code than the authored one in 87 of 111 kind-1 activations (68 of 90 take "
+    "activations) and code 1 in 22 (cues 1, 3, 6, 8, 10); 1900 and 1910 command codes 0 / 20 / 21 only, so none "
+    "reads the controller")
 _MATERIAL_LIMITS = ("exceeds the material segment limit", "exceeds the material key limit")
 # The compile_cues options the unit program shares; any other one (an engine scene option) has no unit form here.
 _UNIT_CUE_OPTIONS = ("audio_lead", "tempos", "source_id", "duration", "take_names", "motion_entries")
@@ -158,10 +176,46 @@ def _counts(rows):
     return dict(sorted(Counter(rows).items()))
 
 
+def unit_palette_lanes(tracks):
+    """(lanes, receipt) of ``UNIT_PALETTE_RULE``: the unit stage lanes with every kind-1 activation's
+    stageSourceCue.materialPalette.selectorMode set to its commanded colour code (a copy; locked records and
+    activations whose code is the authored one are unchanged) and the palette receipt."""
+    lanes, rows = [], []
+    for lane in tracks:
+        events = []
+        for event in lane["events"]:
+            cue, values = event["stageSourceCue"], event["values"]
+            palette = cue.get("materialPalette")
+            if cue.get("kind") != 1 or palette is None:
+                events.append(event)
+                continue
+            authored, locked = palette["selectorMode"], bool(values.get("colourLocked"))
+            code = authored if locked else values["colourCode"]
+            if type(code) is not int:
+                raise ValueError(f"The unit stage activation of gimmick {cue.get('id')} has no colour code "
+                                 "(UNIT_PALETTE_RULE).")
+            rows.append({"cue": cue.get("id"), "authored": authored, "code": code, "locked": locked,
+                         "take": "animationTake" in values})
+            events.append(event if code == authored else {
+                **event, "stageSourceCue": {**cue, "materialPalette": {**palette, "selectorMode": code}}})
+        lanes.append({**lane, "events": events})
+    differs = [row for row in rows if row["code"] != row["authored"]]
+    return lanes, {
+        "rule": UNIT_PALETTE_RULE, "kind1Activations": len(rows), "commandedDiffers": len(differs),
+        "takeActivations": sum(row["take"] for row in rows),
+        "takeActivationsCommandedDiffers": sum(row["take"] for row in differs),
+        "colourLocked": sum(row["locked"] for row in rows),
+        "codes": _counts(str(row["code"]) for row in rows),
+        "authoredController": sum(row["authored"] == 1 for row in rows),
+        "controller": sum(row["code"] == 1 for row in rows),
+        "controllerCues": sorted({row["cue"] for row in rows if row["code"] == 1})}
+
+
 def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audio_lead, tempos, source_id, duration,
                       take_names, motion_entries):
     """(stage lanes, receipt) of ``UNIT_STAGE_RULE``: ModTools ``compile_unit_cues`` on the stage's gimmick table
-    (``gimmicks``: the decoded gimmick_data.gmk; ``lasers``: its laser_data.lsb or None), without the ledger lane."""
+    (``gimmicks``: the decoded gimmick_data.gmk; ``lasers``: its laser_data.lsb or None), without the ledger lane,
+    with the commanded colour codes as the kind-1 palette selectors (``unit_palette_lanes``, ``UNIT_PALETTE_RULE``)."""
     from webtools.core import sifac_stage_cues, sifac_stage_lighting, sifac_stage_unit_program as unit
 
     group = unit.stage_group(stage_id)
@@ -172,7 +226,7 @@ def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audi
     lanes = unit.compile_unit_cues(stage_timeline, unit.unit_cues(gimmicks), audio_lead=audio_lead, tempos=tempos,
                                    source_id=source_id, duration=duration, take_names=take_names,
                                    motion_entries=motion_entries, **options)
-    tracks = unit.stage_lanes(lanes)
+    tracks, palette = unit_palette_lanes(unit.stage_lanes(lanes))  # UNIT_PALETTE_RULE
     ledger = [event for lane in lanes if lane["kind"] == "ledger" for event in lane["events"]]
     activations = [event for lane in tracks for event in lane["events"]]
     takes = [event for event in activations if "animationTake" in event["values"]]
@@ -200,6 +254,7 @@ def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audi
         "lasers": {"rule": UNIT_LASER_RULE, "droppedActivations": len(lasers_dropped),
                    "lanes": sorted({label for label, _ in lasers_dropped}),
                    "presets": sorted({event["values"]["laserIndex"] for _, event in lasers_dropped})},
+        "palette": palette,
         "gaps": list(UNIT_GAPS)}
     return tracks, receipt
 
