@@ -29,6 +29,9 @@ __pycache__/
 # The pinned SIFAC stage library (embedded with go:embed) and its shared Go/Python test cases.
 !/assetdata/sifac_stage_library.json
 !/tests/fixtures/sifac_stage_library_cases.json
+# The shared Go/Python cases of SIFAC song x stage links and their swap fixture.
+!/tests/fixtures/sifac_stage_link_cases.json
+!/tests/fixtures/sifac_stage_link_swap.json
 # The hash-pinned archive.org tool of the SIFAC stage library upload workflow.
 !/ci/sifac_stage_upload.requirements.txt
 # The pinned node-scaling gate data (stock binding tables and suit NodeScaling of 61 scanned suits).

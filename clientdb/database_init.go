@@ -170,4 +170,5 @@ func databaseInit() {
 		log.Printf("JP-to-GL content: %d master rows, %d asset rows, %d dictionary messages, %d package versions updated\n",
 			content.MasterRows, content.AssetRows, content.DictionaryRows, content.PackagesUpdated)
 	}
+	applySIFACStageLinks() // SIFAC MV stage choices (sifac_stage_links.go), last: catalogs are final after it
 }

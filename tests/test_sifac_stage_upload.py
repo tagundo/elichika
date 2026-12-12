@@ -217,6 +217,37 @@ class StageUploadTests(unittest.TestCase):
             self.quiet(job.preflight, checkout / job.MANIFEST_PATH, self.root / "plan4.json",
                        self.environ("1" * 40, data), repo=checkout)
 
+    def test_preflight_plans_song_link_files_next_to_the_stage_files(self):
+        import sifac_stage_links as links
+
+        manifest = json.loads(self.manifest.read_text())
+        stage = manifest["stages"][0]
+        files = [b"pair timeline", b"pair stage bundle"]
+        rows = [[table, key, source, 1000, hashlib.sha256(data).hexdigest(), len(data), []] for (table, key, source), data in zip(
+            (("live_timeline", "12bffe66", "mvstudio_a6cd98219c25264e_33d61e34a347"),
+             ("stage", "mvstage_c3846dfc4003c049", "mvstudio_6d4e4505ec0d48f1_2b5576671960")), files)]
+        stage["link"] = {"format": links.FORMAT, "stage_sha256": stage["sha256"],
+                         "songs": [{"live_id": 93580, "base": "b" * 64, "gates": "c" * 64, "assets": rows}]}
+        data = library.dump_manifest(library.parse_manifest(json.dumps(manifest).encode()))
+        self.manifest.write_bytes(data)
+        _, checkout, commit = self.dispatch_repo(data)
+        plan, _ = self.quiet(job.preflight, checkout / job.MANIFEST_PATH, self.root / "plan.json", self.environ(commit, data),
+                             repo=checkout)
+        linked = links.link_files(library.parse_manifest(data))
+        self.assertEqual([item["file"] for item in plan["stages"]],
+                         [stage["file"] for stage in self.library["stages"]] + [item["file"] for item in linked])
+        for planned, item in zip(plan["stages"][2:], linked):
+            self.assertEqual((planned["size"], planned["sha256"], planned["archive_url"]),
+                             (item["size"], item["sha256"], f"https://archive.org/download/{ITEM}/{item['file']}"))
+        # A link that breaks the rules stops the job before anything is planned.
+        stage["link"]["songs"][0]["assets"].reverse()
+        data = library.dump_manifest(library.parse_manifest(json.dumps(manifest).encode()))
+        bad = self.root / "bad-manifest.json"
+        bad.write_bytes(data)
+        with self.assertRaisesRegex(job.Refused, "rows must be sorted"):
+            job.preflight(bad, self.root / "plan-bad.json", self.environ(commit, data), run=self.no_git)
+        self.assertFalse((self.root / "plan-bad.json").exists())
+
     def test_preflight_refusals_happen_before_git(self):
         data = self.manifest.read_bytes()
         refusals = {

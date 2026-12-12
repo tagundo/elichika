@@ -61,6 +61,7 @@ import database_maintenance
 import mv_song_catalog_delta as catalog_delta
 import mv_song_ledger as ledger
 import mv_studio_manage as manage
+import sifac_stage_links
 
 
 REGION = "gl"
@@ -1232,6 +1233,8 @@ def _plan(db, root, live_id, pack_dirs):
     users = _plan_users(rows, live_id, plan["difficulties"], removed, suit_members, history)
 
     blocked = list(users["blocked"])
+    if sifac_stage_links.applied_stage(db, live_id) is not None:  # the server swapped in a library stage
+        blocked.append(sifac_stage_links.OWN_STAGE_FIRST)
     touched = {(schema, table) for schema, table in rows.keys} | {
         ("userdata", item[0]) for item in users["deletes"] + users["updates"] + users["rewrites"]}
     if any(db.execute(f"SELECT 1 FROM {schema}.sqlite_schema WHERE type='trigger' AND tbl_name=? LIMIT 1",
