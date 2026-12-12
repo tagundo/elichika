@@ -989,11 +989,12 @@ class ResumeRules(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 port_song.Run(run.config, Path(folder) / "work", neighbours=[Path(folder) / "missing.sifasmv"])
             (Path(folder) / "c.json").write_text("{}")
-            calls = []
-            with mock.patch.object(port_song, "Run", side_effect=lambda *a: calls.append(a) or 1 / 0), \
-                    self.assertRaises(ZeroDivisionError):
-                port_song.main([str(Path(folder) / "c.json"), str(Path(folder) / "w"), "--neighbour-pack", str(other)])
-            self.assertEqual(calls[0][3], [other])
+            with mock.patch.object(port_song, "Run", side_effect=RuntimeError("stop at Run")) as start, \
+                    self.assertRaisesRegex(RuntimeError, "stop at Run"):
+                port_song.main([str(Path(folder) / "c.json"), str(Path(folder) / "w"), "--neighbour-pack", str(other),
+                                "--bulk-inputs-sha256", "a" * 64])
+            self.assertEqual(start.call_args.args[3], [other])
+            self.assertEqual(start.call_args.kwargs["bulk_inputs"], "a" * 64)
 
     def test_changed_p10_archive_is_rebuilt_even_with_identical_inputs(self):
         with tempfile.TemporaryDirectory() as folder:
