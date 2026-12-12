@@ -673,6 +673,7 @@ def p12_ledger(run):
     import btl_parse
     import sifac_port_ledger as ledger
     import sifac_port_rows as rows_module
+    from sifac_port_compose_rows import compose_rule_rows
     from sifac_port_rows import donor_rows, timeline_tracks
     from sifac_port_ledger import row
 
@@ -720,6 +721,7 @@ def p12_ledger(run):
                                              stage_ledger_sha256=stage_ledger_sha, cues=report["cues"]["events"],
                                              audio_lead_ms=report["cues"]["audioLead"])
     all_rows += rows_module.stage_library_rows(c["stage"]["id"], stage_ledger, stage_ledger_sha)
+    all_rows += compose_rule_rows(song, report)  # stored takes, near-fade pre-roll (sifac_port_compose_rows)
     formation = p9.get("formation")
     if formation is not None:
         for placed, x in zip(formation["rows"], formation["sourceX"]):
