@@ -108,8 +108,21 @@ def sifas_member(chara):
     return None
 
 
-def refusals(song_id, row, record):
-    """Reasons the base port must refuse this song (empty = may proceed)."""
+UNIT_PROGRAM_RULE = (
+    "gap G4b closed (2026-12-12): the op 201-212 unit stage commands of an Aqours / Saint Snow song (groups 1 and 2) "
+    "compile with ModTools sifac_stage_unit_program.compile_unit_cues, which prepare_stage runs at the stage step "
+    "(stage_static.UNIT_STAGE_RULE) and which refuses the song there when its unit program does not compile on the "
+    "chosen stage. Census 2026-12-12 (PS4 live.zip, st101.pac): all 55 group 1/2 songs with op 2xx commands compile "
+    "on st101 (1130 and 1140 have none and are orphans). refusals refuses a group 1/2 song for G4b only when the "
+    "caller passes the error of a unit program compile that failed (unit_program_error)")
+
+
+def refusals(song_id, row, record, *, unit_program_error=None):
+    """Reasons the base port must refuse this song (empty = may proceed).
+
+    ``unit_program_error`` (default None: not checked here): the error text of compiling the song's unit stage
+    program on its stage; a group 1/2 song is refused with it (``UNIT_PROGRAM_RULE``). Without it the unit program is
+    compiled, and a song refused, by prepare_stage at the stage step."""
     reasons = []
     if song_id in ORPHANS:
         reasons.append("orphan id: no music row, score or audio")
@@ -119,8 +132,8 @@ def refusals(song_id, row, record):
     others = record.get("uses_other_song_timelines") or []
     if others:
         reasons.append(f"uses other songs' timelines {others} without a recorded rule")
-    if row["group"] != 0:
-        reasons.append("the stage cue lane for this series is not decoded (gap G4b: ops 2xx vs GMK unknownIds[2])")
+    if row["group"] != 0 and unit_program_error is not None:
+        reasons.append(f"the song's op 2xx unit stage program does not compile (UNIT_PROGRAM_RULE): {unit_program_error}")
     return reasons
 
 

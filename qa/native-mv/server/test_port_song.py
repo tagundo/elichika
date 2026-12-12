@@ -315,7 +315,12 @@ class SourceRules(unittest.TestCase):
         self.assertEqual(len(source.refusals("1130", ok, {})), 1)
         self.assertEqual(len(source.refusals("0580", {"slots": [21, 22], "group": 0}, {})), 1)
         self.assertEqual(len(source.refusals("0580", ok, {"uses_other_song_timelines": ["0570"]})), 1)
-        self.assertEqual(len(source.refusals("0580", {"slots": [11], "group": 1}, {})), 1)
+        # UNIT_PROGRAM_RULE (G4b closed): an Aqours song is refused only when its unit stage program fails
+        self.assertEqual(source.refusals("1210", {"slots": [11], "group": 1}, {}), [])
+        reasons = source.refusals("1210", {"slots": [11], "group": 1}, {}, unit_program_error="no clip")
+        self.assertEqual(reasons, ["the song's op 2xx unit stage program does not compile (UNIT_PROGRAM_RULE): no clip"])
+        self.assertEqual(source.refusals("0580", ok, {}, unit_program_error="no clip"), [])  # a group 0 song has none
+        self.assertEqual(len(source.refusals("1900", {"slots": [21, 22], "group": 2}, {})), 1)  # Saint Snow: slots
 
     def test_every_pac_entry_gets_exactly_one_row(self):
         entries = ["0580.pac/timeline.pac/scene_stage_0580_00.btlb", "0580.pac/score.pac/score_0580_01_x.scd",
@@ -505,7 +510,8 @@ class DerivedConfig(unittest.TestCase):
             with self.subTest(needle=needle), self.assertRaises(Exception) as caught:
                 self.derive(record, stage)
             self.assertIn(needle, str(caught.exception))
-        with self.assertRaises(Exception):  # Aqours: the stage cue lane is not decoded (G4b)
+        # Aqours: G4b no longer refuses 1470 (UNIT_PROGRAM_RULE); its inventory slots must still match its music row
+        with self.assertRaisesRegex(Exception, r"the inventory slots \[5\] differ from s_music_datas \[11\]"):
             self.derive(inventory_record(id="1470"), "st101", song="1470")
 
     def test_a_stage_without_a_ledger_is_refused_at_derive(self):

@@ -109,6 +109,12 @@ UNREAD_MOTION_RULE = (
     "unreadMotions) instead of refusing the stage; a motion that a cue clip can name is still refused. st001: "
     "001_stageoflive_04kaidan_01 / _05 (ANHD end frame 0, an ANSK block of 3 tracks and 9 channels, no cue names "
     "them). Not traced: whether the engine plays a motion that no record names by any other route")
+DUPLICATE_BINDING_RULE = (
+    "read_take_channels: a joint property bound twice in one take with identical keys (frames, values and flags) is "
+    "read once, because every way the original could resolve two bindings (first, last, mean) gives that same pose; "
+    "two bindings with different keys stay refused (the engine rule for them is not settled). st101 101_kaidan_01: "
+    "LiveStage_root translation, rotation and scale in ANSK tracks 0 and 2, one identical constant key each "
+    "((0, 4.5, 0), identity, (1, 1, 1)); it refused st101 for every song with time-varying takes (2026-12-12)")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}
 _VALUES = {0: Struct("<3f"), 2: Struct("<3f"), 3: Struct("<4f")}
 _BASIS = {name: basis for name, (_, basis) in sifac_native_stage._NATIVE_PROPERTIES.items()}
@@ -131,8 +137,8 @@ def read_take_channels(data):
     """Read every ANSK translation (0), scale (2) and rotation (3) channel with its raw frames and flags.
 
     Key limit (``MAX_CHANNEL_KEYS_RULE``): the original bounds the keys of one channel, not of a take. A joint
-    property bound twice in one take is refused on its own (st101 ``101_kaidan_01``); the engine rule for it is
-    not settled.
+    property bound twice in one take with identical keys is read once (``DUPLICATE_BINDING_RULE``, st101
+    ``101_kaidan_01``); bound twice with different keys it is refused on its own (the engine rule is not settled).
     """
     require(isinstance(data, (bytes, bytearray, memoryview)) and 24 <= len(data) <= bma._MAX_BYTES
             and bytes(data[:8]) == b"ANHD\x0c\0\0\0", "Invalid SIFAC BMA skeletal animation source.")
@@ -157,8 +163,6 @@ def read_take_channels(data):
                 continue
             require(code in _CODES, "SIFAC stage take uses an unsupported skeletal channel code.")
             channel = joint, _CODES[code]
-            require(channel not in channels, f"The SIFAC skeletal take binds the {_CODES[code]} of joint '{joint}' "
-                                             "twice; how the original resolves two bindings is not settled.")
             require(keys <= MAX_CHANNEL_KEYS, f"A SIFAC skeletal channel has {keys} keys, more than the "
                                               f"{MAX_CHANNEL_KEYS} that the original's 16-bit key cursor addresses.")
             frames = bma._payload(source, chunks, frame_offset, keys * bma._FRAME.size)
@@ -173,9 +177,41 @@ def read_take_channels(data):
                         "Invalid SIFAC skeletal key value.")
                 result.append((frame, value, flags))
                 previous = frame
+            # DUPLICATE_BINDING_RULE: a second binding with identical keys resolves to the same pose either way
+            require(channels.get(channel, result) == result,
+                    f"The SIFAC skeletal take binds the {_CODES[code]} of joint '{joint}' twice with different keys; "
+                    "how the original resolves two bindings is not settled.")
             channels[channel] = result
     require(not channel_count, "Invalid SIFAC skeletal animation channel count.")
     return {"fps": fps, "endFrame": end, "channels": channels}
+
+
+def collapse_identical_bindings(takes):
+    """``DUPLICATE_BINDING_RULE`` for the decoder's takes (``load_native`` ``motionTakes``): (takes, {take name:
+    [joint, ...]}), where a later track of a joint whose every bound property repeats the keys an earlier track of
+    that joint binds is dropped from a copy of its take. Any other repeated binding is kept (``build_motion_curves``
+    and ``read_take_channels`` refuse it)."""
+    from copy import copy
+
+    result, collapsed = [], {}
+    for take in takes:
+        seen, kept, dropped = {}, [], []
+        for track in take.tracks:
+            keys = {prop: [(frame, tuple(value)) for frame, value in getattr(track, prop)]
+                    for prop in _BASIS if getattr(track, prop)}
+            earlier = seen.setdefault(track.bone_name, {})
+            if keys and all(earlier.get(prop) == rows for prop, rows in keys.items()):
+                dropped.append(track.bone_name)
+                continue
+            for prop, rows in keys.items():
+                earlier.setdefault(prop, rows)
+            kept.append(track)
+        if dropped:
+            take = copy(take)
+            take.tracks = kept
+            collapsed[take.name] = dropped
+        result.append(take)
+    return result, collapsed
 
 
 def read_take_sources(pac, *, expected_sha256=None, cue_clips=None, unread=None):

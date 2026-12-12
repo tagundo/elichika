@@ -1,17 +1,23 @@
 """Static stages (stage_static, maintainer decision D02 static (a)): a song whose timeline gives the stage no stage
-command installs it without cue movement; cues missing for other reasons stay refused."""
+command installs it without cue movement; cues missing for other reasons stay refused. Unit stage commands
+(UNIT_STAGE_RULE): op 2xx commands compile with the unit stage program and feed the same stage path."""
 
+from contextlib import ExitStack
 from hashlib import sha256
 import os
 from pathlib import Path
+from struct import pack, unpack
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
+import stage_static
 from stage_scene_motion import encode_motion
 from stage_static import (
-    STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, stage_cue_tracks,
-    stage_laser_schedule,
+    STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_GAPS, UNIT_LANE_RULE,
+    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, chart_tempo, stage_cue_program,
+    stage_cue_tracks, stage_laser_schedule, unit_material_curves, unit_stage_tracks,
 )
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
@@ -89,6 +95,193 @@ class StageLaserScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one laser emitter"):
             self.schedule({"reason": "no_op299"}, MagicMock(side_effect=ValueError("The stage needs one laser emitter")))
 
+    def test_a_unit_stage_starts_no_laser(self):
+        """UNIT_LASER_RULE: the laser compile of a unit stage ends with the same 'unit_stage_commands'."""
+        compile_schedule = MagicMock(side_effect=NoStageCues(UNIT_STAGE_REASON, "no cue"))
+        self.assertEqual(self.schedule({"rule": UNIT_STAGE_RULE, "reason": UNIT_STAGE_REASON}, compile_schedule),
+                         {"fps": sifac_native_laser._FPS, "presets": {}, "emitters": []})
+        with self.assertRaisesRegex(NoStageCues, "no cue"):
+            self.schedule({"reason": UNIT_STAGE_REASON}, MagicMock(side_effect=NoStageCues("no_op299", "no cue")))
+
+
+CUE_OPTIONS = {"audio_lead": .5, "tempos": [(0, 500000)], "source_id": "s", "duration": 8., "take_names": {"a"},
+               "motion_entries": ["entry"]}
+UNIT = {"gimmicks": b"gmk", "lasers": b"lsb", "stage_id": "st101", "score": Path("score.pac")}
+
+
+class StageCueProgramTests(unittest.TestCase):
+    """stage_cue_program: compile_cues first; 'unit_stage_commands' compiles the unit program (UNIT_STAGE_RULE)."""
+
+    def program(self, outcome, unit=UNIT, **options):
+        effect = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
+        with patch.object(sifac_stage_program, "compile_cues", **effect) as compile_cues, \
+                patch.object(stage_static, "unit_stage_tracks",
+                             return_value=([{"label": "lane"}], {"rule": UNIT_STAGE_RULE})) as unit_tracks:
+            return stage_cue_program("timeline", ["cue"], unit=unit, **options), compile_cues, unit_tracks
+
+    def test_unit_commands_compile_the_unit_program_from_the_same_options(self):
+        error = NoStageCues(UNIT_STAGE_REASON, "op 2xx", stage="st101", commands=3)
+        (tracks, static, receipt), compile_cues, unit_tracks = self.program(error, **CUE_OPTIONS)
+        compile_cues.assert_called_once_with("timeline", ["cue"], **CUE_OPTIONS)
+        unit_tracks.assert_called_once_with("timeline", **UNIT, **CUE_OPTIONS)
+        self.assertEqual((tracks, static), ([{"label": "lane"}], None))
+        self.assertEqual(receipt, {"rule": UNIT_STAGE_RULE, "noStageCues": {
+            "message": "op 2xx", "details": {"stage": "st101", "commands": 3}}})
+
+    def test_without_unit_inputs_and_for_other_reasons_the_outcome_is_unchanged(self):
+        with self.assertRaisesRegex(NoStageCues, "op 2xx"):
+            self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), unit=None)
+        for reason in ("no_ordinary_track", "no_soundtrack", "bad_duration"):
+            with self.subTest(reason=reason), self.assertRaisesRegex(NoStageCues, "no cue"):
+                self.program(NoStageCues(reason, "no cue"))
+        for reason in STATIC_STAGE_REASONS:
+            with self.subTest(reason=reason):
+                (tracks, static, receipt), _, unit_tracks = self.program(NoStageCues(reason, "no cue"))
+                self.assertEqual((tracks, static["reason"], receipt), ([], reason, None))
+                unit_tracks.assert_not_called()
+        (tracks, static, receipt), _, unit_tracks = self.program([{"id": "lane"}], **CUE_OPTIONS)
+        self.assertEqual((tracks, static, receipt), ([{"id": "lane"}], None, None))
+        unit_tracks.assert_not_called()
+
+    def test_a_compile_cues_option_without_a_unit_form_is_refused(self):
+        """An engine scene option (prepare_stage passes none for a song that is not an engine song) is not dropped."""
+        with self.assertRaisesRegex(ValueError, r"\['ending', 'rate'\] have no unit form"):
+            self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), **CUE_OPTIONS, rate="engine", ending="success")
+
+
+def unit_lanes():
+    def event(kind, loop_mode=1, outcomes=(), **values):
+        return {"stageSourceCue": {"loopMode": loop_mode},
+                "values": {"sourceCueKind": kind, "outcomes": [{"type": row} for row in outcomes], **values}}
+
+    ledger = {"values": {"opcode": 212, "outcome": {"type": "no_stage_target"}}}
+    return [{"kind": "take", "label": "kaidan", "events": [
+                event(1, 0, animationTake="101_kaidan_01"), event(1, 0x100, animationTake="101_five_01"),
+                event(1, 2, ["loop_mode_2_take_lane_only"])]},
+            {"kind": "laser", "label": "laserbeam_01", "events": [event(2, laserIndex=7), event(2, laserIndex=3)]},
+            {"kind": "spot", "label": "spot", "events": [event(3, outcomes=["kind3_clip_time_fade_driven"])]},
+            {"kind": "ledger", "label": "ledger", "events": [
+                ledger, {"values": {"opcode": 201, "outcome": {"type": "branch_not_selected"}}}, ledger]}]
+
+
+class UnitStageTracksTests(unittest.TestCase):
+    def tracks(self, lasers=b"lsb"):
+        from webtools.core import sifac_stage_lighting, sifac_stage_unit_program as unit
+
+        chart = {"ppqn": 480, "rows": [(0, 500000)]}
+        with patch.object(unit, "compile_unit_cues", return_value=unit_lanes()) as compile_unit_cues, \
+                patch.object(unit, "unit_cues", return_value=["unit cue"]) as unit_cues, \
+                patch.object(sifac_stage_lighting, "parse_stage_laser_data",
+                             return_value={"records": [0] * 9}) as laser_data, \
+                patch.object(stage_static, "chart_tempo",
+                             return_value=(chart, "score_1210_00_x_ch1.scd", True)) as tempo:
+            result = unit_stage_tracks("timeline", b"gmk", lasers, stage_id="st101", score="score.pac", **CUE_OPTIONS)
+        unit_cues.assert_called_once_with(b"gmk")
+        tempo.assert_called_once_with(Path("score.pac"))
+        compile_unit_cues.assert_called_once_with(
+            "timeline", ["unit cue"], **CUE_OPTIONS, clip_lookup="engine", stage_group=1,
+            laser_presets=None if lasers is None else 9, chart_tempo_map=chart, tempo_maps_agree=True)
+        self.assertEqual(laser_data.call_count, 0 if lasers is None else 1)
+        return result
+
+    def test_the_stage_lanes_and_the_receipt(self):
+        tracks, receipt = self.tracks()
+        self.assertEqual([lane["label"] for lane in tracks], ["kaidan", "laserbeam_01", "spot"])
+        self.assertEqual(receipt, {
+            "rule": UNIT_STAGE_RULE, "reason": UNIT_STAGE_REASON, "stage": "st101",
+            "options": {"track": "success_latch_off", "rate": "unit", "clip_lookup": "engine", "stage_group": 1,
+                        "laser_presets": 9, "kind3": "none", "sub_animation": "unresolved", "take_advance": "none",
+                        "dispatch_delay_ms": 0, "first_update": "dispatch_frame"},
+            "chartTempo": {"chart": "score_1210_00_x_ch1.scd", "mapsAgree": True, "tempoRows": 1},
+            "lanes": 3, "activations": 6, "activationsByKind": {"1": 3, "2": 2, "3": 1},
+            "takeActivations": 2, "takes": ["101_five_01", "101_kaidan_01"],
+            "outcomes": {"kind3_clip_time_fade_driven": 1, "loop_mode_2_take_lane_only": 1},
+            "ledger": {"rule": receipt["ledger"]["rule"], "events": 3,
+                       "outcomes": {"branch_not_selected": 1, "no_stage_target": 2}, "opcodes": {"201": 1, "212": 2}},
+            "laneRules": {"rule": UNIT_LANE_RULE, "loopMode0TakeActivations": 2, "loopMode2LaneOnly": 1},
+            "lasers": {"rule": UNIT_LASER_RULE, "droppedActivations": 2, "lanes": ["laserbeam_01"], "presets": [3, 7]},
+            "gaps": list(UNIT_GAPS)})
+        from webtools.core.sifac_stage_unit_program import LEDGER_RULE
+
+        self.assertEqual(receipt["ledger"]["rule"], LEDGER_RULE)
+
+    def test_a_stage_without_laser_data_passes_no_preset_count(self):
+        self.assertIsNone(self.tracks(lasers=None)[1]["options"]["laser_presets"])
+
+
+class ChartTempoTests(unittest.TestCase):
+    def test_a_chart_channel_1_scd_is_read_as_given_and_other_scores_give_none(self):
+        from webtools.core import sifac_stage_unit_program as unit
+
+        with TemporaryDirectory() as folder, \
+                patch.object(unit, "read_chart_tempo_map", side_effect=lambda data: {"rows": [data]}):
+            root = Path(folder)
+            for name in ("score_1210_00_natunotobira_ch1.scd", "score_1210_00_natunotobira_ch2.scd", "x.btlb"):
+                (root / name).write_bytes(b"scd")
+            self.assertEqual(chart_tempo(root / "score_1210_00_natunotobira_ch1.scd"),
+                             ({"rows": [b"scd"]}, "score_1210_00_natunotobira_ch1.scd", None))
+            for name in ("score_1210_00_natunotobira_ch2.scd", "x.btlb"):
+                self.assertEqual(chart_tempo(root / name), (None, None, None), name)
+
+    def test_a_score_pac_gives_chart_00_and_whether_the_charts_agree(self):
+        from webtools.core import sifac_stage_source, sifac_stage_unit_program as unit
+
+        def run(members):
+            with TemporaryDirectory() as folder, \
+                    patch.object(sifac_stage_source, "decoder_modules", return_value=[None]), \
+                    patch.object(sifac_stage_source, "_arc", return_value=members), \
+                    patch.object(unit, "read_chart_tempo_map", side_effect=lambda data: {"rows": [data[:1]]}):
+                (Path(folder) / "score.pac").write_bytes(b"pac")
+                return chart_tempo(Path(folder) / "score.pac")
+
+        members = {"score_1210_01_a_ch1.scd": b"A1", "score_1210_00_a_ch1.scd": b"A0",
+                   "score_1210_00_a_ch2.scd": b"B", "score_1210_lyrics_a.btlb": b"C"}
+        self.assertEqual(run(members), ({"rows": [b"A"]}, "score_1210_00_a_ch1.scd", True))
+        self.assertEqual(run({**members, "score_1210_02_a_ch1.scd": b"D"})[2], False)
+        self.assertEqual(run({"score_1210_01_a_ch1.scd": b"A"}), (None, None, None))
+
+
+class UnitMaterialBudgetTests(unittest.TestCase):
+    """UNIT_MATERIAL_BUDGET_RULE with a stand-in compile: take a has 5 keys, b 60, c 30."""
+
+    KEYS = {"a": 5, "b": 60, "c": 30}
+    SURFACE = {"takes": {"a": {"bindings": {"m1": 0}}, "b": {"bindings": {"m3": 0, "m2": 0}},
+                         "c": {"bindings": {"m4": 0}}},
+               "events": [{"take": "a"}, {"take": "b"}, {"take": "b"}, {"take": "c"}], "other": 1}
+
+    def compile(self, limit):
+        def compile_curves(surface, **options):
+            self.assertEqual(options, {"duration": 8.})
+            self.assertEqual({event["take"] for event in surface["events"]}, set(surface["takes"]))
+            keys = sum(self.KEYS[name] for name in surface["takes"])
+            if keys > limit:
+                raise ValueError("The native stage exceeds the material key limit.")
+            return [{"material": name, "keys": [[0.]] * self.KEYS[name]} for name in sorted(surface["takes"])]
+
+        return compile_curves
+
+    def test_a_program_within_the_limits_is_unchanged(self):
+        surface, curves, budget = unit_material_curves(self.SURFACE, self.compile(95), duration=8.)
+        self.assertIs(surface, self.SURFACE)
+        self.assertEqual((len(curves), budget), (3, None))
+
+    def test_the_largest_takes_are_left_out_until_the_program_fits(self):
+        surface, curves, budget = unit_material_curves(self.SURFACE, self.compile(50), duration=8.)
+        self.assertEqual((sorted(surface["takes"]), [event["take"] for event in surface["events"]], surface["other"]),
+                         (["a", "c"], ["a", "c"], 1))
+        self.assertEqual(budget, {"rule": UNIT_MATERIAL_BUDGET_RULE, "materialKeys": 35, "dropped": [
+            {"take": "b", "keys": None, "events": 2, "materials": ["m2", "m3"]}]})  # b is over the limit alone
+        _, _, budget = unit_material_curves(self.SURFACE, self.compile(20), duration=8.)
+        self.assertEqual(([row["take"] for row in budget["dropped"]], budget["materialKeys"]), (["b", "c"], 5))
+        _, _, budget = unit_material_curves(self.SURFACE, self.compile(70), duration=8.)
+        self.assertEqual(budget["dropped"], [{"take": "b", "keys": 60, "events": 2, "materials": ["m2", "m3"]}])
+
+    def test_other_errors_and_a_program_that_never_fits_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "other"):
+            unit_material_curves(self.SURFACE, MagicMock(side_effect=ValueError("other")), duration=8.)
+        with self.assertRaisesRegex(ValueError, "every take left out"):
+            unit_material_curves(self.SURFACE, self.compile(-1), duration=8.)
+
 
 class StaticInstallInputTests(unittest.TestCase):
     def test_a_static_stage_streams_an_empty_clip(self):
@@ -158,6 +351,172 @@ class StaticInstallTest(unittest.TestCase):
         self.assertEqual(clip["m_ClipBindingConstant"]["genericBindings"], [])
         with self.assertRaisesRegex(ValueError, "Choose the typed source and generated transform curves"):
             self.install({})
+
+
+class UnitPrepareStageTest(unittest.TestCase):
+    """prepare_stage on a unit stage, with stand-ins for the source decoders and the Unity writer: the unit lanes feed
+    the takes (no lane-rule recompile, no l0_lane_ends), the material budget and an empty laser schedule."""
+
+    DURATION = 108.169021  # 1210: float32(duration) > duration (MATERIAL_END_KEY_RULE)
+
+    def run_prepare(self, **options):
+        import sifac_0540_stage
+        import stage_scene_takes
+        from sifac_0540_stage import prepare_stage
+        from webtools.core import sifac_native_stage, sifac_stage_emission, sifac_stage_material_motion
+        from webtools.core import sifac_stage_source
+
+        edge = unpack("<f", pack("<f", self.DURATION))[0]
+        stage = {"sha256": "0" * 64, "hierarchy": {"nodes": [], "materials": []}, "textures": [],
+                 "sourceCues": [{"clip": None}], "motionTakes": [], "materialTakes": [], "sourceMaterialEmission": {}}
+        surface = {"takes": {"big": {"bindings": {"floor": 0}}, "small": {"bindings": {"lamp": 0}}},
+                   "events": [{"take": "big"}, {"take": "small"}]}
+        unit_error = NoStageCues(UNIT_STAGE_REASON, "op 2xx", stage="st101", commands=2)
+
+        def materials(program, **kwargs):
+            if "big" in program["takes"]:
+                raise ValueError("The native stage exceeds the material key limit.")
+            return [{"material": "lamp", "property": "_EmissiveColor.r", "keys": [[0., 1., 0., 0.], [edge, 1., 0., 0.]]}]
+
+        with TemporaryDirectory() as folder, ExitStack() as stack:
+            root = Path(folder)
+            (root / "common").mkdir()
+            for name in ("common/character_params.bin", "common/laserbeam1.btx", "stage.btlb", "stock.unity3d"):
+                (root / name).write_bytes(name.encode())
+
+            def stub(owner, name, value=None, **kwargs):
+                return stack.enter_context(patch.object(owner, name, MagicMock(return_value=value, **kwargs)))
+
+            stub(sifac_stage_source, "load_native", stage)
+            stub(sifac_stage_source, "_read_pac", (b"", None))
+            stub(sifac_stage_source, "decoder_modules", [None])
+            stub(sifac_stage_source, "_arc", {"data.pac": b"", "gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"})
+            stub(sifac_stage_source, "read_motion_entries", ["entry"])
+            stub(sifac_stage_program, "score_clock", (3750, []))
+            self.compile_cues = stub(sifac_stage_program, "compile_cues", side_effect=unit_error)
+            self.unit_tracks = stub(stage_static, "unit_stage_tracks",
+                                    ([{"label": "lane", "events": []}], {"rule": UNIT_STAGE_RULE,
+                                                                         "reason": UNIT_STAGE_REASON}))
+            stub(sifac_stage_emission, "parse_image_color_palette", [])
+            stub(sifac_stage_emission, "compile_program", surface)
+            stub(stage_scene_takes, "read_take_sources", {})
+            self.takes = stub(stage_scene_takes, "compile_takes", ([], {"activations": []}))
+            stub(sifac_native_stage, "build_motion_curves", [])
+            self.materials = stub(sifac_stage_material_motion, "compile_native_material_curves", side_effect=materials)
+            stub(sifac_native_laser, "compile_schedule", side_effect=unit_error)
+            stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: (path.name, type_, name))
+            stub(sifac_0540_stage, "replace_sifac_stage", (b"UnityFS\0stage", {"draws": 1}))
+            stub(sifac_0540_stage, "describe_effects", {})
+            stub(sifac_0540_stage, "check_stage_brightness", 0)
+            self.root = root
+            return prepare_stage(root, root / "stock.unity3d", root / "stage-shader.unity3d",
+                                 root / "stock-cube.unity3d", root / "laser-shader.unity3d",
+                                 stage_pac=root / "st101.pac", stage_timeline_path=root / "stage.btlb",
+                                 score_path=root / "score.pac", duration=self.DURATION, skip_empty_laser_rig=True,
+                                 **options)
+
+    def test_the_unit_lanes_build_the_stage(self):
+        from sifac_0540_stage import MATERIAL_END_KEY_RULE
+
+        _, motion, receipt = self.run_prepare(time_varying_takes=True, l0_lane_ends=True, loop2="finish_cycle_hold")
+        self.compile_cues.assert_called_once()  # no lane-rule recompile (UNIT_LANE_RULE)
+        self.unit_tracks.assert_called_once_with(
+            b"stage.btlb", gimmicks=b"gmk", lasers=b"lsb", stage_id="st101", score=self.root / "score.pac",
+            audio_lead=3750, tempos=[], source_id="sifac-stage", duration=self.DURATION, take_names=set(),
+            motion_entries=["entry"])
+        tracks, _ = self.takes.call_args.args[1:3]
+        self.assertEqual(tracks, [{"label": "lane", "events": []}])
+        self.assertNotIn("l0_lane_ends", self.takes.call_args.kwargs)
+        unit = receipt["unitStageProgram"]
+        self.assertEqual((unit["rule"], unit["noStageCues"]),
+                         (UNIT_STAGE_RULE, {"message": "op 2xx", "details": {"stage": "st101", "commands": 2}}))
+        self.assertEqual(unit["materialBudget"]["dropped"],
+                         [{"take": "big", "keys": None, "events": 1, "materials": ["floor"]}])
+        self.assertNotIn("staticStage", receipt)
+        self.assertEqual((receipt["laserEmitters"], receipt["laserRigSkipped"]), (0, True))
+        curve, = motion["materialCurves"]
+        self.assertEqual(curve["keys"][-1][0], self.DURATION)
+        self.assertEqual(receipt["materialEndKeys"], {"rule": MATERIAL_END_KEY_RULE, "moved": 1})
+
+    def test_an_engine_song_never_compiles_the_unit_program(self):
+        """op 201-212 refuse an engine song before its cue compile (test_stage_take_engine_lanes); its cue compile
+        gets no unit inputs, so a 'unit_stage_commands' outcome is raised."""
+        from sifac_0540_stage import ENGINE_SONGS
+
+        with patch.object(stage_static, "unit_stage_tracks") as unit_tracks, \
+                patch("sifac_0540_stage._engine_scene", return_value=({}, {})), \
+                patch.dict(ENGINE_SONGS, {"0550": {**ENGINE_SONGS["0550"]}}), \
+                self.assertRaisesRegex(NoStageCues, "op 2xx"):
+            self.run_prepare(engine_song="0550", time_varying_takes=True, restore_rest_on_removal=True,
+                             l0_lane_ends=True, loop2="finish_cycle_hold", material_lane_ends=True,
+                             byte_quantized_ramps=True, take_storage="stored")
+        unit_tracks.assert_not_called()
+
+    def test_end_keys_move_only_when_the_duration_rounds_up_in_float32(self):
+        from sifac_0540_stage import _clamp_end_keys
+
+        edge = unpack("<f", pack("<f", self.DURATION))[0]
+        curves = [{"keys": [[0., 1.], [edge, 2.]]}, {"keys": [[edge, 3.]]}]
+        self.assertEqual(_clamp_end_keys(curves, self.DURATION), 2)
+        self.assertEqual(curves, [{"keys": [[0., 1.], [self.DURATION, 2.]]}, {"keys": [[self.DURATION, 3.]]}])
+        self.assertEqual(pack("<f", self.DURATION), pack("<f", edge))  # the stored time is unchanged
+        curves = [{"keys": [[97.5, 1.]]}]
+        self.assertEqual((_clamp_end_keys(curves, 97.5), curves), (0, [{"keys": [[97.5, 1.]]}]))
+
+
+_LIVE_ZIP = os.environ.get("SIFAC_TEST_LIVE_ZIP")
+_PACS = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
+_TOOLS = os.environ.get("SIFAC_TOOLS_DIR")
+
+
+@unittest.skipUnless(_LIVE_ZIP and _PACS and _TOOLS,
+                     "Set SIFAC_TEST_LIVE_ZIP (the PS4 live.zip), SIFAC_TEST_STAGE_PAC_DIR and SIFAC_TOOLS_DIR.")
+class UnitStageSourceTest(unittest.TestCase):
+    """1210 (Aqours) on st101 through stage_cue_program with prepare_stage's inputs (proof 2026-12-12)."""
+
+    def test_1210_on_st101(self):
+        import zipfile
+        from webtools.core import sifac_stage_source as source
+
+        native = source.decoder_modules()[0]
+        pac = Path(_PACS) / "st101.pac"
+        stage = source.load_native(pac)
+        packed, _ = source._read_pac(pac, stage["sha256"])
+        controls = source._arc(source._arc(packed, native)["data.pac"], native)
+        with TemporaryDirectory() as folder, zipfile.ZipFile(_LIVE_ZIP) as archive:
+            live = source._arc(archive.read("live/1210/1210.pac"), native)
+            timeline = source._arc(live["timeline.pac"], native)["scene_stage_1210_00.btlb"]
+            if timeline.startswith(b"cmp\0"):
+                timeline = source._decompress(timeline, native)
+            score = Path(folder) / "score.pac"
+            score.write_bytes(live["score.pac"])
+            lead, tempos = sifac_stage_program.score_clock(score)
+            options = {"audio_lead": lead, "tempos": tempos, "source_id": "sifac-stage", "duration": 108.169021,
+                       "take_names": {take.name for take in stage["motionTakes"]} |
+                       {take["name"] for take in stage["materialTakes"]},
+                       "motion_entries": source.read_motion_entries(pac, expected_sha256=stage["sha256"])}
+            with self.assertRaisesRegex(NoStageCues, "") as caught:
+                stage_cue_tracks(timeline, stage["sourceCues"], **options)
+            self.assertEqual(caught.exception.reason, UNIT_STAGE_REASON)
+            tracks, static, receipt = stage_cue_program(
+                timeline, stage["sourceCues"], unit={"gimmicks": controls["gimmick_data.gmk"],
+                                                     "lasers": controls.get("laser_data.lsb"), "stage_id": "st101",
+                                                     "score": score}, **options)
+        self.assertIsNone(static)
+        self.assertEqual(len(tracks), receipt["lanes"])
+        self.assertEqual(receipt["chartTempo"], {"chart": "score_1210_00_natunotobira_ch1.scd", "mapsAgree": True,
+                                                 "tempoRows": 1})
+        self.assertEqual((receipt["lanes"], receipt["activations"], receipt["activationsByKind"],
+                          receipt["takeActivations"]),
+                         (25, 350, {"1": 111, "2": 12, "3": 215, "4": 5, "6": 7}, 90))
+        self.assertEqual(receipt["takes"], ["101_Lightbar", "101_colorLine_01", "101_five_01", "101_kaidan_01",
+                                            "101_s_spot_side_01", "101_spotside"])
+        self.assertEqual(receipt["outcomes"], {"kind3_clip_time_fade_driven": 215, "loop_mode_2_take_lane_only": 21,
+                                               "sub_animation_unresolved": 28})
+        self.assertEqual((receipt["ledger"]["events"], receipt["ledger"]["outcomes"], receipt["ledger"]["opcodes"]),
+                         (225, {"branch_not_selected": 103, "no_stage_target": 122},
+                          {"201": 91, "207": 6, "210": 3, "212": 125}))
+        self.assertEqual((receipt["lasers"]["droppedActivations"], receipt["lasers"]["presets"]), (12, [3, 4, 7, 8]))
 
 
 if __name__ == "__main__":
