@@ -9,10 +9,12 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
     position 1 and the template's other deck stages after it, every row on the song's 3D asset. A one-row deck
     installs but the stock client's MV screen loads forever (bulk 0690 B1, 2026-12-12);
   - m_live profile and m_live_member_mapping:
-      * a SIFAS 2D live of the same song (inventory sifas.matches, matched by title) supplies member_group,
-        member_unit, original_deck_name, copyright, source, jacket_asset_path and background_asset_path (the 0540
-        rule: NICO_LIVE 10076). Its stock jacket is reused as is (no re-encode, gap G8a);
-      * otherwise the template's values stay and the ledger records "input-missing: PS4 jacket / SIFAS credit";
+      * the profile columns follow sifac_port_profile (PROFILE_RULE): member_group, member_unit and
+        original_deck_name from the song's own cast and source group (a unit, the whole group, a solo, else 99), never
+        the template's; a SIFAS 2D live of the same song (inventory sifas.matches, matched by title) supplies
+        copyright, source, jacket_asset_path and background_asset_path (the 0540 rule: NICO_LIVE 10076; its stock
+        jacket is reused as is, gap G8a); without one the copyright is the pack's own title key, source is NULL and
+        the template's jacket stands in (G8b), all ledgered at P12;
       * slot k: the template's mapping row at position k (rows keyed by the template's live_member_mapping_id, e.g.
         9999 -> 10001) with the SIFAC slot member and that member's default suit; given the slot list and the source
         X of each slot, card_position = k and is_center / x_2d / y_2d / z_2d come from the template row the slot's
@@ -97,10 +99,12 @@ def stage_master_id(live_id):
 
 
 def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, stage_stock, picker_stage,
-               profile_live=None, updated_at=None, slots=None, source_x=None):
+               profile_live=None, updated_at=None, slots=None, source_x=None, source_group=None, source_unit=None):
     """Link bodies, stage, roster and profile into the registered song (one transaction). slots (SIFAC chara ids in
-    s_music_datas order) and source_x (median X per slot) turn on the source formation rule."""
+    s_music_datas order) and source_x (median X per slot) turn on the source formation rule; slots, source_group and
+    source_unit (s_music_datas +0x10 / +0x14) feed the profile rule (sifac_port_profile)."""
     import sifac_port_formation as formation_rule
+    import sifac_port_profile as profile_rule
 
     part = scene_identity(stage)
     baseline = scene_identity(stage_stock)
@@ -162,15 +166,22 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                            suit_master_id=suit, **placed)
         mapped = [dict(item) for item in db.execute(
             "SELECT * FROM m_live_member_mapping WHERE mapping_id=? ORDER BY position", (live_id,)).fetchall()]
-        profile = None
+        name, *registered = db.execute(f"SELECT name,{','.join(PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
+                                       (live_id,)).fetchone()
+        match = None
         if profile_live is not None:
-            profile = db.execute(f"SELECT {','.join(PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
-                                 (profile_live,)).fetchone()
-            check(profile is not None, f"The SIFAS profile live {profile_live} is missing.")
-            db.execute(f"UPDATE m_live SET live_member_mapping_id=?,{','.join(c + '=?' for c in PROFILE_COLUMNS)} "
-                       "WHERE live_id=?", (live_id, *profile, live_id))
-        else:
-            db.execute("UPDATE m_live SET live_member_mapping_id=? WHERE live_id=?", (live_id, live_id))
+            row = db.execute(f"SELECT {','.join(PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
+                             (profile_live,)).fetchone()
+            check(row is not None, f"The SIFAS profile live {profile_live} is missing.")
+            match = dict(zip(PROFILE_COLUMNS, row))
+        try:
+            profile = profile_rule.cast_profile(
+                db, live_id=live_id, cast=[member for _, member, _ in roster], base=dict(zip(PROFILE_COLUMNS, registered)),
+                title_key=name, slots=slots, source_group=source_group, source_unit=source_unit, match=match)
+        except profile_rule.ProfileError as error:
+            raise RegisterError(str(error)) from error
+        db.execute(f"UPDATE m_live SET live_member_mapping_id=?,{','.join(c + '=?' for c in PROFILE_COLUMNS)} "
+                   "WHERE live_id=?", (live_id, *(profile["columns"][column] for column in PROFILE_COLUMNS), live_id))
         live_package = f"live:{asset_id}"
         picker_package = f"live:{picker_stage}"
         for schema in manage._asset_schemas("gl"):
@@ -222,8 +233,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
                 "menuStage": {"template": menu_from, "song": picker_stage},
                 "deck": {"rule": DECK_RULE, "templateDeck": template_deck, "stages": deck},
-                "profileLive": profile_live,
-                "profile": None if profile is None else dict(zip(PROFILE_COLUMNS, profile))}
+                "profileLive": profile_live, "profile": profile}
 
 
 def preflight(root, live_id, receipt):
@@ -258,7 +268,7 @@ def song_live_id(sifac_music_id):
 
 def build_fixture(stock, chart_dir, output, *, live_id, title, template, timeline, stock_timeline, audio, roster,
                   bodies, body_keys, stage, stage_stock, picker_stage, profile_live=None, updated_at=None,
-                  seed=None, slots=None, source_x=None):
+                  seed=None, slots=None, source_x=None, source_group=None, source_unit=None):
     """A fresh disposable GL fixture root holding exactly one newly registered song (the 0540 fixture procedure).
 
     stock: an unchanged data root (assets/db/gl). chart_dir: the server chart folder that holds the template's
@@ -287,7 +297,7 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
             receipt = link_parts(root, live_id, template=template, roster=roster, bodies=bodies, body_keys=body_keys,
                                  stage=stage, stage_stock=stage_stock, picker_stage=picker_stage,
                                  profile_live=profile_live, updated_at=updated_at, slots=slots,
-                                 source_x=source_x)
+                                 source_x=source_x, source_group=source_group, source_unit=source_unit)
         check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
         receipt.update(liveId=live_id, title=title, templateLive=template["liveId"],
                        templateAsset=template["assetId"], chartSha256=digest(chart),

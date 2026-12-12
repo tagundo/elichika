@@ -81,7 +81,8 @@ P0_RULE = ("chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.
            "the unit compile check on the stage PAC (stage_static.UNIT_CHECK_RULE), receipt 'unitCheck'")
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
            "sifac-port-formation/1; menu row: the stage registry's picker stage; deck: sifac-port-deck/1 (the "
-           "template's three-row stock m_live_mv deck, picker first)")
+           "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/1 (unit, deck "
+           "name and credit from the song's cast, not the template)")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them
@@ -750,7 +751,8 @@ def p9_register(run):
         stage_stock=Path(c["stage"]["stockStage"]).read_bytes(), picker_stage=c["stage"]["pickerStage"],
         profile_live=c.get("sifasMatchLive"), updated_at=int(c["buildEpoch"]),
         seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest(),
-        slots=p0["music"]["slots"], source_x=source_x(run))
+        slots=p0["music"]["slots"], source_x=source_x(run), source_group=p0["music"]["group"],
+        source_unit=p0["music"].get("unit"))
     return receipt
 
 
@@ -796,6 +798,34 @@ def _dense_frames(path):
     clip, = [obj for obj in asset.objects.values() if obj.type.name == "AnimationClip"]
     dense = clip.read_typetree()["m_MuscleClip"]["m_Clip"]["data"]["m_DenseClip"]
     return dense["m_FrameCount"]
+
+
+def profile_records(song):
+    """The record identities profile_rows writes."""
+    return (f"song:{song}/jacket", f"song:{song}/profile/unit", f"song:{song}/profile/credit")
+
+
+def profile_rows(song, p9):
+    """P12 rows of the m_live profile P9 wrote (sifac_port_profile): the jacket, the unit / deck name, the credit."""
+    from sifac_port_ledger import row
+
+    profile = p9.get("profile")
+    check(isinstance(profile, dict) and "columns" in profile,
+          f"{song}: the P9 receipt predates the profile rule; rerun P9 (--force P9).")
+    columns, approximated, decided = profile["columns"], profile["approximated"], profile["decided"]
+
+    def entry(record, kind, column, target):
+        if column in approximated:
+            return row(record, kind, "approximated", reason=approximated[column], target=target)
+        return row(record, kind, "converted", handler=f"sifac_port_profile ({decided[column]})", target=target)
+
+    jacket, unit, credit = profile_records(song)
+    return [entry(jacket, "jacket", "jacket_asset_path",
+                  {key: columns[key] for key in ("jacket_asset_path", "background_asset_path")}),
+            entry(unit, "live.unit", "member_unit",
+                  {**{key: columns[key] for key in ("member_group", "member_unit", "original_deck_name")},
+                   "case": profile["case"], "sourceUnit": profile["sourceUnit"]["field"]}),
+            entry(credit, "live.credit", "copyright", {key: columns[key] for key in ("copyright", "source")})]
 
 
 def p12_ledger(run):
@@ -868,11 +898,7 @@ def p12_ledger(run):
         all_rows.append(row(f"song:{song}/slot{position}/costume", "member.costume", "approximated",
                             reason=f"SIFAS has no SIFAC arcade costume; the member's default 3D suit {suit} "
                                    "(highest m_suit display_order) plays, and any owned suit can be chosen in the deck."))
-    profile = p9.get("profile")
-    all_rows.append(row(f"song:{song}/jacket", "jacket", "approximated" if profile else "input-missing",
-                        reason=(f"The SIFAS stock jacket {profile['jacket_asset_path']!r} of the same song (live "
-                                f"{p9['profileLive']}) is reused as is (G8a)." if profile else
-                                "PS4 jacket image not supplied (G8b); the template's jacket stands in.")))
+    all_rows += profile_rows(song, p9)
     if group is None:
         lip = p7["solo"].get("lipCalibration")
         all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
@@ -891,7 +917,7 @@ def p12_ledger(run):
                         {f"song:{song}/slot{position}/costume" for position, _, _ in p2["roster"]} |
                         ({f"song:{song}/slot{position}/formation" for position, _, _ in p2["roster"]}
                          if formation is not None else set()) |
-                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
+                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"} | set(profile_records(song)))
     import sifac_port_motion_rows  # the authored motion tracks P3 dropped (rows and their record identities)
     motion_rows, motion_records = sifac_port_motion_rows.dropped_track_rows(song, run.state["P3"])
     all_rows += motion_rows
