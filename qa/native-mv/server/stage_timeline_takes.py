@@ -6,8 +6,8 @@
 AnimationTrack (an override layer of the same Animator output; no new Animator and no new binding row). The child
 track holds:
 
-- one non-looping AnimationClip per take of the group (``take_clip_curves``: every stored key once, on take seconds
-  [0, L]) and one rest clip (the group's rest pose, one key per axis);
+- one non-looping AnimationClip per referenced take (``take_clip_curves``: every stored key once, on take seconds
+  [0, L]) and, when needed, one rest clip (the group's rest pose, one key per axis);
 - one TimelineClip per ``_windows`` window: m_Start = window start, m_ClipIn = the window's take time, m_TimeScale =
   rate (1.0), and explicit rest clips before the first segment and after a segment that restores rest
   (``stage_stored_takes.timeline_plan``); every clip holds with Hold pre/post extrapolation, with the
@@ -33,7 +33,7 @@ from stage_timeline_transforms import RATE, TIMELINE_CAB, TRACK, f32, muscle_siz
 
 
 RULE = ("storedTakes -> one override AnimationTrack per stored group under the stock stage track (no binding row, "
-        "no Animator); one non-looping AnimationClip per take (stored keys once, take seconds) and one rest clip; "
+        "no Animator); one non-looping AnimationClip per used take and a rest clip only when referenced; "
         "one TimelineClip per lane window (m_Start = window start, m_ClipIn = take time, m_TimeScale = rate) and "
         "explicit rest clips, all Hold pre/post extrapolation with CalculateExtrapolationTimes times; the main clip "
         "binds every stored property to its rest value")
@@ -131,11 +131,20 @@ def _fill_clip(clip, tree, padding, name, motion):
     return tree
 
 
+def _used_clips(plan):
+    """Keep original take indices and emit a rest clip only for an explicit rest window."""
+    used = {window["clip"] for window in plan["rows"]}
+    clips = {i: clip for i, clip in enumerate(plan["clips"]) if i in used}
+    if None in used:
+        clips[None] = plan["rest"]
+    return clips
+
+
 def add_take_tracks(raw, tracks, main_motion):
     """Add the planned child tracks to a ``write_timeline`` output and verify the written bundle. Returns (bundle,
     receipt)."""
     total = stream_bytes(main_motion) + sum(stream_bytes(clip["motion"]) for track in tracks
-                                            for clip in (*track["clips"], track["rest"]))
+                                            for clip in _used_clips(track).values())
     require(total <= MAX_BYTES * 2, f"The main and stored take streams need {total} bytes, over the packed clip "
                                     f"limit {MAX_BYTES * 2} (K4).")
     env = UnityPy.load(raw)
@@ -174,15 +183,15 @@ def add_take_tracks(raw, tracks, main_motion):
     expected = []
     for plan in tracks:
         track_id = allocate()
-        clip_ids = []
-        for row in (*plan["clips"], plan["rest"]):
+        clip_ids = {}
+        for index, row in _used_clips(plan).items():
             clip_id = allocate()
             clone(clip, clip_id, _fill_clip(clip, deepcopy(clip_tree), padding, row["name"], row["motion"]))
-            clip_ids.append(clip_id)
+            clip_ids[index] = clip_id
         items = []
         for row in plan["rows"]:
             playable_id = allocate()
-            target = clip_ids[-1] if row["clip"] is None else clip_ids[row["clip"]]
+            target = clip_ids[row["clip"]]
             clone(playable, playable_id, {**deepcopy(playable_tree), "m_Clip": pptr(target), "m_Name": PLAYABLE_NAME})
             items.append({**deepcopy(item), "m_Start": row["start"], "m_ClipIn": row["clipIn"],
                           "m_Asset": pptr(playable_id), "m_Duration": row["duration"], "m_TimeScale": row["timeScale"],
@@ -214,10 +223,11 @@ def add_take_tracks(raw, tracks, main_motion):
         child = written.objects[track_id].read_typetree(check_read=True)
         require(child["m_Parent"] == pptr(TRACK) and child["m_Clips"] == items and child["m_Children"] == [],
                 "A stored take track did not round-trip.")
-        for row in child["m_Clips"]:
+        for row, window in zip(child["m_Clips"], plan["rows"]):
             asset = written.objects[row["m_Asset"]["m_PathID"]].read_typetree(check_read=True)
-            require(asset["m_Clip"]["m_PathID"] in clip_ids, "A stored take playable lost its clip.")
-        for clip_id, row in zip(clip_ids, (*plan["clips"], plan["rest"])):
+            require(asset["m_Clip"] == pptr(clip_ids[window["clip"]]), "A stored take playable lost its clip.")
+        for index, row in _used_clips(plan).items():
+            clip_id = clip_ids[index]
             rec = written.objects[clip_id].read_typetree(check_read=True)
             require(rec["m_Name"] == row["name"]
                     and rec["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["data"] == row["motion"][3]
@@ -226,7 +236,7 @@ def add_take_tracks(raw, tracks, main_motion):
                     and rec["m_MuscleClip"]["m_LoopTime"] is False, "A stored take clip did not round-trip.")
     receipt = {"rule": RULE, "tracks": [{"name": plan["name"], "pathId": track_id, "timelineClips": len(items),
                                          "clips": len(clip_ids), "streamBytes": [stream_bytes(row["motion"]) for row in
-                                                                                 (*plan["clips"], plan["rest"])]}
+                                                                                 _used_clips(plan).values()]}
                                         for track_id, items, clip_ids, plan in expected],
                "objects": len(created), "K4": {"mainStreamBytes": stream_bytes(main_motion), "totalStreamBytes": total,
                                                "maxBytes": MAX_BYTES * 2}}

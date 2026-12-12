@@ -76,13 +76,13 @@ class NativeStageTimelineTest(unittest.TestCase):
             stream_motion(doc, tree, generated_curves=generated)
 
 
-def stored_document():
+def stored_document(swing_start=.5):
     """A synthetic stage with two stored groups (a repeat take with a 34 ms window, a clip_end one-shot that
     restores rest) and one main curve that is not stored."""
     from stage_scene_takes import compile_takes
     from test_stage_scene_takes import NODES, RAY, SWING, clip_end, event, stage_of
 
-    lanes = [{"id": "swing", "events": [event("swing", .5, 2.2, order=1, mode=1),
+    lanes = [{"id": "swing", "events": [event("swing", swing_start, 2.2, order=1, mode=1),
                                         event("swing", 3.2, .034, order=2, mode=1, clip_in=2.2)]},
              {"id": "ray", "events": [clip_end(event("ray", 1., 3.5, order=3), 4.5)]}]
     main = [{"path": "root", "property": "localScale.y", "keys": [[0., 1., 0., 0., True], [2., 2., 0., 0., True]]}]
@@ -171,6 +171,24 @@ class StoredTakeTimelineTest(unittest.TestCase):
 
     def install(self, document):
         return install_on_donor(document)
+
+    def test_no_orphan_rest_clip_when_a_lane_starts_at_zero_and_holds(self):
+        import UnityPy
+
+        _, timeline, receipt = self.install(stored_document(swing_start=0.))
+        written, = UnityPy.load(timeline).assets
+        tracks = receipt["storedTakeTracks"]["tracks"]
+        self.assertEqual(sorted(track["clips"] for track in tracks), [1, 2])
+        used = set()
+        for track in tracks:
+            child = written.objects[track["pathId"]].read_typetree(check_read=True)
+            for row in child["m_Clips"]:
+                playable = written.objects[row["m_Asset"]["m_PathID"]].read_typetree(check_read=True)
+                used.add(playable["m_Clip"]["m_PathID"])
+        emitted = {obj.path_id for obj in written.objects.values() if obj.type.name == "AnimationClip"
+                   and obj.read_typetree(check_read=True)["m_Name"].startswith("ElichikaTake/")}
+        self.assertEqual(len(used), 3)
+        self.assertEqual(emitted, used)
 
     def test_install_adds_override_tracks_without_binding_rows(self):
         import UnityPy

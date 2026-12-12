@@ -674,7 +674,8 @@ class StoredVsUnrolledSongTest(unittest.TestCase):
         rigs = base.transforms_of(stage["hierarchy"]["nodes"])
         motion = {"duration": duration, "curves": curves, "storedTakes": document}
         rest, tracks = prepare_take_tracks(motion, rigs, (curves,))
-        total = sum(stream_bytes(clip["motion"]) for track in tracks for clip in (*track["clips"], track["rest"]))
+        total = sum(stream_bytes((track["rest"] if i is None else track["clips"][i])["motion"])
+                    for track in tracks for i in {row["clip"] for row in track["rows"]})
         donor = os.environ.get("ELICHIKA_TEST_TIMELINE_DONOR")
         if donor:
             main = stream_motion(motion, rigs, generated_curves=(rest,))
