@@ -468,7 +468,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     take, material and monitor path; the op299 lane rules (``l0_lane_ends``, ``loop2``) have no unit form and the
     lasers are not built (``UNIT_LANE_RULE``, ``UNIT_LASER_RULE``: no laser starts); the receipt gains
     ``unitStageProgram`` (rule, counts per kind, typed outcomes, ledger lane summary, lane rule and laser counts,
-    gaps); a material take whose unrolled curves exceed the material program's limits is left out
+    palette counts, gaps); a kind-1 activation's material palette is selected by its commanded colour code
+    (``stage_static.UNIT_PALETTE_RULE``: only code 1 reads ``controller_palette``); a material take whose unrolled curves exceed the material program's limits is left out
     (``UNIT_MATERIAL_BUDGET_RULE``, receipt ``materialBudget``). An engine song keeps refusing op 201-212. A joint
     property a take binds twice with identical keys is read once (``stage_scene_takes.DUPLICATE_BINDING_RULE``,
     st101 ``101_kaidan_01``; receipt ``duplicateBindings``). The material program's scene mode is the stage group of
@@ -598,7 +599,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         take_tracks = sifac_stage_program.compile_cues(stage_timeline, stage["sourceCues"], **cue_options,
                                                        take_lengths=_take_lengths(stage), **lane_rules)
     stage_group, scene_receipt = scene_mode(pac)  # stage_static.SCENE_MODE_RULE: the stage group (0 for st001-st019)
-    surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"],
+    # A unit stage's kind-1 activations select their palette by the commanded colour code (UNIT_PALETTE_RULE: the
+    # lanes of stage_cue_tracks carry it as materialPalette.selectorMode), so only code 1 reads controller_palette.
+    surface =sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"],
                                                   take_tracks if material_lane_ends else tracks,
                                                   palette=palette, controller_palette=list(controller_palette),
                                                   scene_mode=stage_group)

@@ -16,8 +16,9 @@ import stage_static
 from stage_scene_motion import encode_motion
 from stage_static import (
     STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_GAPS, UNIT_LANE_RULE,
-    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, SCENE_MODE_RULE, chart_tempo,
-    scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs, unit_material_curves, unit_stage_tracks,
+    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_PALETTE_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, SCENE_MODE_RULE,
+    chart_tempo, scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs, unit_material_curves,
+    unit_palette_lanes, unit_stage_tracks,
 )
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
@@ -180,14 +181,16 @@ class SceneModeTests(unittest.TestCase):
                 self.assertEqual(scene_mode(Path(name)), (0, None))
 
 def unit_lanes():
-    def event(kind, loop_mode=1, outcomes=(), **values):
-        return {"stageSourceCue": {"loopMode": loop_mode},
+    def event(kind, loop_mode=1, outcomes=(), authored=None, cue=0, **values):
+        palette = {} if authored is None else {"materialPalette": {"selectorMode": authored, "applyMode": 2}}
+        return {"stageSourceCue": {"id": cue, "kind": kind, "loopMode": loop_mode, **palette},
                 "values": {"sourceCueKind": kind, "outcomes": [{"type": row} for row in outcomes], **values}}
 
     ledger = {"values": {"opcode": 212, "outcome": {"type": "no_stage_target"}}}
     return [{"kind": "take", "label": "kaidan", "events": [
-                event(1, 0, animationTake="101_kaidan_01"), event(1, 0x100, animationTake="101_five_01"),
-                event(1, 2, ["loop_mode_2_take_lane_only"])]},
+                event(1, 0, authored=1, cue=1, colourCode=12, animationTake="101_kaidan_01"),
+                event(1, 0x100, authored=1, cue=3, colourCode=1, animationTake="101_five_01"),
+                event(1, 2, ["loop_mode_2_take_lane_only"], authored=15, cue=4, colourCode=15, colourLocked=True)]},
             {"kind": "laser", "label": "laserbeam_01", "events": [event(2, laserIndex=7), event(2, laserIndex=3)]},
             {"kind": "spot", "label": "spot", "events": [event(3, outcomes=["kind3_clip_time_fade_driven"])]},
             {"kind": "ledger", "label": "ledger", "events": [
@@ -217,6 +220,9 @@ class UnitStageTracksTests(unittest.TestCase):
     def test_the_stage_lanes_and_the_receipt(self):
         tracks, receipt = self.tracks()
         self.assertEqual([lane["label"] for lane in tracks], ["kaidan", "laserbeam_01", "spot"])
+        # UNIT_PALETTE_RULE: the commanded code is the kind-1 palette selector of the lanes
+        self.assertEqual([event["stageSourceCue"]["materialPalette"]["selectorMode"] for event in tracks[0]["events"]],
+                         [12, 1, 15])
         self.assertEqual(receipt, {
             "rule": UNIT_STAGE_RULE, "reason": UNIT_STAGE_REASON, "stage": "st101",
             "options": {"track": "success_latch_off", "rate": "unit", "clip_lookup": "engine", "stage_group": 1,
@@ -230,6 +236,9 @@ class UnitStageTracksTests(unittest.TestCase):
                        "outcomes": {"branch_not_selected": 1, "no_stage_target": 2}, "opcodes": {"201": 1, "212": 2}},
             "laneRules": {"rule": UNIT_LANE_RULE, "loopMode0TakeActivations": 2, "loopMode2LaneOnly": 1},
             "lasers": {"rule": UNIT_LASER_RULE, "droppedActivations": 2, "lanes": ["laserbeam_01"], "presets": [3, 7]},
+            "palette": {"rule": UNIT_PALETTE_RULE, "kind1Activations": 3, "commandedDiffers": 1, "takeActivations": 2,
+                        "takeActivationsCommandedDiffers": 1, "colourLocked": 1, "codes": {"1": 1, "12": 1, "15": 1},
+                        "authoredController": 2, "controller": 1, "controllerCues": [3]},
             "gaps": list(UNIT_GAPS)})
         from webtools.core.sifac_stage_unit_program import LEDGER_RULE
 
@@ -237,6 +246,65 @@ class UnitStageTracksTests(unittest.TestCase):
 
     def test_a_stage_without_laser_data_passes_no_preset_count(self):
         self.assertIsNone(self.tracks(lasers=None)[1]["options"]["laser_presets"])
+
+
+class UnitPaletteTests(unittest.TestCase):
+    """UNIT_PALETTE_RULE: compile_program colours a unit activation's take from its commanded colour code; only code
+    1 reads controller_palette, and a locked record keeps its authored code."""
+
+    @staticmethod
+    def lanes():
+        from webtools.core import sifac_stage_unit_program as unit
+
+        def event(index, authored, code, locked=False, slot=0):
+            cue = {"id": index, "kind": 1, "loopMode": 1, "unknownIds": [slot, 0, 17],
+                   "materialPalette": {"selectorMode": authored, "applyMode": 2},
+                   "unitFields": {"colourCode": authored}}
+            values = {"sourceCueKind": 1, "animationTake": "take", "clipIn": 0., "repeat": True, "colourCode": code,
+                      "paletteIndex": unit.palette_index(code, 1), "outcomes": []}
+            return {"id": index, "start": float(index), "duration": 1., "stageSourceCue": cue,
+                    "values": {**values, **({"colourLocked": True} if locked else {})}}
+
+        return [{"kind": "take", "label": "lamp", "events": [
+                    event(0, 1, 12), event(1, 1, 1, slot=1), event(2, 15, 15, locked=True), event(3, 1, 20),
+                    event(4, 1, 0)]},
+                {"kind": "spot", "label": "spot", "events": [
+                    {"stageSourceCue": {"id": 9, "kind": 3}, "values": {"sourceCueKind": 3, "colourCode": 12}}]}]
+
+    def test_the_commanded_code_selects_the_palette_and_only_code_1_reads_the_controller(self):
+        from webtools.core import sifac_stage_emission
+
+        source = self.lanes()
+        lanes, receipt = unit_palette_lanes(source)
+        self.assertEqual(self.lanes(), source)  # the input lanes are not changed
+        self.assertIs(lanes[0]["events"][1], source[0]["events"][1])  # code == authored: the same event
+        self.assertIs(lanes[1]["events"][0], source[1]["events"][0])  # not a kind-1 record
+        self.assertEqual(lanes[0]["events"][0]["stageSourceCue"]["unitFields"], {"colourCode": 1})
+        self.assertEqual(receipt, {"rule": UNIT_PALETTE_RULE, "kind1Activations": 5, "commandedDiffers": 3,
+                                   "takeActivations": 5, "takeActivationsCommandedDiffers": 3, "colourLocked": 1,
+                                   "codes": {"0": 1, "1": 1, "12": 1, "15": 1, "20": 1}, "authoredController": 4,
+                                   "controller": 1, "controllerCues": [1]})
+        materials = {"lamp": {"bmlRecords": [0]}}
+        takes = [{"name": "take", "fps": 30., "endFrame": 30., "tracks": [
+            {"material": "lamp", "channels": [{"code": 10, "frames": [[0, 1., 1., 1.]]}]}]}]
+        palette = [[index / 32, 0., 0., 1.] for index in range(23)]
+        program = sifac_stage_emission.compile_program(materials, takes, lanes, palette=palette,
+                                                       controller_palette=[5, 6], scene_mode=1)
+        events = {event["id"]: event for event in program["events"]}
+        self.assertEqual({key: (event["paletteSelectorMode"], event["paletteControllerSlot"], event["paletteIndex"])
+                          for key, event in events.items()},
+                         {0: (12, None, 12), 1: (1, 1, 6), 2: (15, None, 15), 3: (20, None, 21), 4: (0, None, 0)})
+        for event in lanes[0]["events"]:  # PALETTE_RULE: the same mapping as the activation's paletteIndex
+            expected = event["values"]["paletteIndex"]
+            if expected != "controller" and not event["values"].get("colourLocked"):
+                self.assertEqual(events[event["id"]]["paletteIndex"], expected)
+        self.assertEqual(events[0]["paletteRgba"], palette[12])
+
+    def test_an_activation_without_a_colour_code_is_refused(self):
+        lanes = self.lanes()
+        lanes[0]["events"][0]["values"]["colourCode"] = None
+        with self.assertRaisesRegex(ValueError, "gimmick 0 has no colour code"):
+            unit_palette_lanes(lanes)
 
 
 class ChartTempoTests(unittest.TestCase):
@@ -468,6 +536,8 @@ class UnitPrepareStageTest(unittest.TestCase):
         self.assertEqual(curve["keys"][-1][0], self.DURATION)
         self.assertEqual(receipt["materialEndKeys"], {"rule": MATERIAL_END_KEY_RULE, "moved": 1})
         self.assertEqual(self.program.call_args.kwargs["scene_mode"], 1)  # SCENE_MODE_RULE: st101 is group 1
+        # UNIT_PALETTE_RULE: compile_program gets the unit lanes, which carry the commanded colour codes
+        self.assertEqual(self.program.call_args.args[2], [{"label": "lane", "events": []}])
         self.assertEqual(receipt["sceneMode"], {"rule": SCENE_MODE_RULE, "stage": "st101", "sceneMode": 1})
 
     def test_an_engine_song_never_compiles_the_unit_program(self):
@@ -549,6 +619,18 @@ class UnitStageSourceTest(unittest.TestCase):
                          (225, {"branch_not_selected": 103, "no_stage_target": 122},
                           {"201": 91, "207": 6, "210": 3, "212": 125}))
         self.assertEqual((receipt["lasers"]["droppedActivations"], receipt["lasers"]["presets"]), (12, [3, 4, 7, 8]))
+        # UNIT_PALETTE_RULE: 68 of the 90 take activations get a commanded code other than the authored one; 109 of the
+        # 111 kind-1 activations hit records authored with code 1, of which 22 (cues 1, 3, 6, 8, 10) still command 1
+        self.assertEqual({key: value for key, value in receipt["palette"].items() if key != "rule"}, {
+            "kind1Activations": 111, "commandedDiffers": 87, "takeActivations": 90,
+            "takeActivationsCommandedDiffers": 68, "colourLocked": 0,
+            "codes": {"0": 8, "1": 22, "11": 15, "12": 20, "15": 3, "17": 23, "18": 20}, "authoredController": 109,
+            "controller": 22, "controllerCues": [1, 3, 6, 8, 10]})
+        for lane in tracks:
+            for event in lane["events"]:
+                palette = event["stageSourceCue"].get("materialPalette")
+                if palette is not None:
+                    self.assertEqual(palette["selectorMode"], event["values"]["colourCode"])
 
 
 if __name__ == "__main__":
