@@ -1,5 +1,6 @@
 """The unit stage route of port_song (Aqours / Saint Snow songs on st101): the P0 unit compile check, the P1
-controller palette reads by commanded colour code and the P12 unit rows (sifac_port_unit_rows). Synthetic data only."""
+controller palette reads by commanded colour code, the P12 unit rows (sifac_port_unit_rows) and the unit stage ledger
+generator (sifac_stage_unit_ledger). Synthetic data only."""
 
 from hashlib import sha256
 import json
@@ -11,6 +12,10 @@ from unittest import mock
 import port_song
 import sifac_port_ledger as ledger
 import sifac_port_unit_rows as unit_rows
+import sifac_stage_unit_ledger as unit_ledger
+
+HERE = Path(__file__).resolve().parent
+DECISIONS = HERE / "data/sifac_stage_ledger_decisions_st101.json"
 
 
 def stage(palette=(18, 18), ledger_path=None):
@@ -155,6 +160,129 @@ class UnitRows(unittest.TestCase):
         cues["stageLedger"]["ledger"]["commands"] = []
         rows = unit_rows.unit_event_rows("1210", btlb()["events"], btlb()["tracks"], cues, "st101")
         self.assertEqual(sorted(entry["state"] for entry in rows.values()), ["approximated", "unread", "unread"])
+
+
+def gimmick(record_id, name, kind, unit_type, *, clip=None, loop_mode=1, efx=0, attachment=None):
+    return {"id": record_id, "name": name, "kind": kind, "clip": clip, "attachment": attachment, "loopMode": loop_mode,
+            "unknownIds": [0, -1, unit_type], "materialPalette": {"selectorMode": 1, "applyMode": 2},
+            "unitFields": {"unitType": unit_type, "colourCode": 1, "laserPreset": 2 if kind == 2 else -1,
+                           "efxId": efx}}
+
+
+def compose_report():
+    material = {"realization": "emission", "queue": 2000, "blendPreset": 1, "notes": []}
+    return {
+        "cues": {"stageLedger": {"kind": "unit", "activations": 2, "ledger": {"commands": [
+            {"event": 1, "track": [3, 1], "opcode": 212, "frame": 100, "unitType": 27, "outcome": "no_stage_target"},
+            {"event": 2, "track": [3, 2], "opcode": 201, "frame": 200, "unitType": 5,
+             "outcome": "branch_not_selected"}]}},
+                 "events": [unit_event(1, mode=1, order=(0, 0), take="101_kaidan_01"),
+                            unit_event(15, kind=2, order=(0, 1))]},
+        "diffusion": {"applied": True, "lgtSha256": "0123456789"},
+        "prepareStage": {
+            "sourceStageLights": 1, "sourceFog": {"unrealized": {}},
+            "sourceEffectPlan": {"effectsRequiringAnAdapter": [{"kind": 4, "effect": "fireFlower01", "triggers": 1}]},
+            "sourceRenderStates": {"materials": {
+                "a_mt": material, "b_mt": {**material, "notes": ["unlit"]},
+                "c_mt": {**material, "realization": "unresolved", "reasons": ["blend"]},
+                "d_mt": {**material, "realization": "absent", "reasons": ["no draw"]}}}}}
+
+
+def stage_inputs():
+    cues = [gimmick(1, "kaidan_color", 1, 6, clip="101_kaidan_01", loop_mode=3),
+            gimmick(2, "five_02", 1, -1, clip="101_five_02"),
+            gimmick(4, "Starglow01", 1, 0, clip="101_starglow", loop_mode=2),
+            gimmick(15, "laserbeam_01", 2, 19, clip="101_laser_04_", attachment="locate"),
+            gimmick(16, "spot", 3, 25, clip="101_spotlight_03_"),
+            gimmick(47, "fireFlower01", 4, 12, efx=5), gimmick(48, "fireFlowerSkill", 4, -1, efx=5),
+            gimmick(59, "logo", 6, -1, efx=188)]
+    lights = {"records": [
+        {"index": 0, "light": {"kind": "ambient", "groupMask": 1}},
+        {"index": 1, "light": {"kind": "directional", "groupMask": 2}}],
+        "sections": {"fogData": {"near": 1000.0, "far": 2000.0, "intensity": 0.5},
+                     "colorCorrectionData": {"values": [1.0] * 5, "enabled": False},
+                     "diffusionData": {"words": [1]},
+                     "dofData": {"farStart": 15.0, "farEnd": 60.0, "farRate": 1.0}}}
+    tracks = [{"index": 0, "kind": 3, "id": 1, "events": [
+        {"index": 0, "opcode": 201, "sourceFrame": 0, "sourceDuration": 10, "payload": "00"},
+        {"index": 1, "opcode": 212, "sourceFrame": 100, "sourceDuration": 10, "payload": "01"}]},
+              {"index": 1, "kind": 3, "id": 2, "events": [
+                  {"index": 2, "opcode": 201, "sourceFrame": 200, "sourceDuration": 10, "payload": "02"}]},
+              {"index": 2, "kind": 16, "id": 1, "events": [
+                  {"index": 3, "opcode": 70, "sourceFrame": 508, "sourceDuration": 812, "payload": "ffff0000"}]}]
+    entries = ["101_kaidan_01.bmarc", "101_five_02.bmarc", "101_starglow_01.bmarc", "101_laser_04_01.bmarc",
+               "101_laser_04_02.bmarc", "101_spotlight_03_04.bmarc", "101_other.bmarc"]
+    return {"cues": cues, "lasers": {"records": [{"index": 0, "words": [1]}]}, "lights": lights,
+            "motion_entries": entries, "tracks": tracks}
+
+
+class UnitStageLedger(unittest.TestCase):
+    """sifac_stage_unit_ledger.build_ledger with the committed st101 decisions."""
+
+    def build(self, **changes):
+        inputs = {**stage_inputs(), **changes}
+        return unit_ledger.build_ledger(stage="st101", song="1210", report=compose_report(),
+                                        decisions=json.loads(DECISIONS.read_text()), identities={},
+                                        btlb_name="scene_stage_1210_00.btlb", **inputs)
+
+    def test_every_record_is_classified(self):
+        document, unclassified = self.build()
+        self.assertEqual(unclassified, [])
+        status = {record["key"]: record["status"] for record in document["records"]}
+        self.assertEqual({key: value for key, value in status.items() if key.startswith(("btlb/", "gmk/", "bma/"))}, {
+            "btlb/stage/t3.1/ev0": "realized-partly", "btlb/stage/t3.1/ev1": "dropped",
+            "btlb/stage/t3.2/ev2": "missing", "btlb/stage/t16.1/ev3": "missing",
+            "gmk/00:kaidan_color": "realized-partly", "gmk/01:five_02": "dropped", "gmk/02:Starglow01": "missing",
+            "gmk/03:laserbeam_01": "missing", "gmk/04:spot": "missing", "gmk/05:fireFlower01": "missing",
+            "gmk/06:fireFlowerSkill": "dropped", "gmk/07:logo": "dropped",
+            "bma/101_kaidan_01.bmarc": "realized-partly", "bma/101_five_02.bmarc": "dropped",
+            "bma/101_starglow_01.bmarc": "missing", "bma/101_laser_04_01.bmarc": "missing",
+            "bma/101_laser_04_02.bmarc": "missing", "bma/101_spotlight_03_04.bmarc": "missing",
+            "bma/101_other.bmarc": "dropped"})
+        self.assertEqual((status["efx/ef_005"], status["efx/ef_188"]), ("missing", "dropped"))
+        self.assertEqual([status[f"mad/{name}"] for name in ("a_mt", "b_mt", "c_mt", "d_mt")],
+                         ["realized", "realized-partly", "realized-partly", "dropped"])
+        self.assertEqual([status[f"lgt/{name}"] for name in ("light0", "light1", "fogData", "colorCorrectionData",
+                                                             "diffusionData", "dofData")],
+                         ["realized", "realized", "realized", "realized", "realized", "missing"])
+        self.assertEqual((status["lsb/0"], status["layer/R9-performer-carrier"], status["check/device-unit-stage"]),
+                         ("missing", "realized", "missing"))
+        self.assertTrue(document["crossChecks"]["effectsRequiringAnAdapter"]["match"])
+        self.assertEqual(set(document["gaps"]), {gap for record in document["records"] for gap in record["gaps"]})
+        laser = next(record for record in document["records"] if record["key"] == "btlb/stage/t3.1/ev0")
+        self.assertIn("U-LASER", laser["gaps"])  # its kind-2 activation is not realized
+
+    def test_p12_reads_it(self):
+        """sifac_port_rows: the library rows of every non-btlb record and one uniform carried state per (op, track)
+        for the ops the unit rows do not replace."""
+        import sifac_port_rows as rows
+
+        document, _ = self.build()
+        library = rows.stage_library_rows("st101", document, "0" * 64)
+        self.assertEqual(len(library), sum(not record["key"].startswith("btlb/") for record in document["records"]))
+        self.assertEqual(rows._carried(document)[(70, (16, 1), None)], {("missing", document["records"][3]["reason"])})
+
+    def test_an_unknown_record_class_is_unclassified(self):
+        tracks = stage_inputs()["tracks"]
+        tracks[2]["events"][0]["opcode"] = 71
+        lights = stage_inputs()["lights"]
+        lights["records"][0]["light"]["groupMask"] = 4
+        _, unclassified = self.build(tracks=tracks, lights=lights)
+        self.assertEqual([row["key"] for row in unclassified], ["btlb/stage/t16.1/ev3", "lgt/light0"])
+
+    def test_a_played_take_must_be_realized(self):
+        report = compose_report()
+        report["cues"]["events"].append(unit_event(16, kind=3, order=(0, 2), take="101_spotlight_03_04"))
+        _, unclassified = unit_ledger.build_ledger(
+            stage="st101", song="1210", report=report, decisions=json.loads(DECISIONS.read_text()), identities={},
+            btlb_name="b", **stage_inputs())
+        self.assertEqual([row["key"] for row in unclassified], ["bma/101_spotlight_03_04.bmarc"])
+
+    def test_the_decisions_must_be_for_the_stage(self):
+        with self.assertRaisesRegex(ValueError, "decisions are for st101, not st102"):
+            unit_ledger.build_ledger(stage="st102", song="1210", report=compose_report(),
+                                     decisions=json.loads(DECISIONS.read_text()), identities={}, btlb_name="b",
+                                     **stage_inputs())
 
 
 if __name__ == "__main__":

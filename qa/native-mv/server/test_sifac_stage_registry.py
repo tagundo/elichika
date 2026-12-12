@@ -70,8 +70,11 @@ class CommittedRegistry(unittest.TestCase):
                          "86ff80119d8a655ad9ff725fb2d1802477ef16903511461d5a7bdd34cdff5dd7")
         self.assertEqual(stages["st011"]["ledger"]["sha256"],
                          "6f686207d37353c1354215f954614f3d9c2f90cb43852d6b5a648d4a1076e94a")
-        self.assertIsNone(stages["st101"]["ledger"])
-        self.assertTrue(stages["st101"]["ledgerMissing"])
+        # the st101 unit stage ledger (sifac_stage_unit_ledger.py, song 1210)
+        self.assertEqual(stages["st101"]["ledger"]["path"], "ledgers/st101/ledger.json")
+        self.assertEqual(stages["st101"]["ledger"]["sha256"],
+                         "28a80878adc13f5289867e416167b3804cdaa451198ba7a68bc88edc110cf201")
+        self.assertNotIn("ledgerMissing", stages["st101"])
         for stage in stages.values():
             self.assertEqual(stage["pickerStage"], 1000601)
             self.assertEqual(stage["palette"], "centre-member")

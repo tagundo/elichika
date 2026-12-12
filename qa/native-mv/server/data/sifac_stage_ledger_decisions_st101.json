@@ -1,0 +1,84 @@
+{
+ "schema": "sifac-unit-stage-ledger-decisions/1",
+ "stage": "st101",
+ "date": "2026-12-12",
+ "note": "Decisions of the st101 stage library ledger (sifac_stage_unit_ledger.py). Works first: every record the port does not realize is ledgered with its gap, never left out. Song-level detail (which activations a song plays, which take its material budget leaves out) is in each port's own P12 rows (sifac_port_unit_rows); this ledger is stage-level.",
+ "gaps": {
+  "U-RATE": "Takes run at 1x (compile_unit_cues rate 'unit'): the engine's 2x gimmick rate and take advance belong to the engine rule set, which no ordinary port applies yet (stage_static.UNIT_STAGE_RULE).",
+  "U-LASER": "Lasers are not built on a unit stage (stage_static.UNIT_LASER_RULE): the unit laser activations change the preset inside a lane (op 210), the gimmick speed, the ray count, the per-ray colours and the interval, none of which sifac_native_laser.compile_schedule takes; the laser rig is skipped.",
+  "U-KIND3": "Kind-3 spotlights are not played (compile_unit_cues kind3 'none', outcome kind3_clip_time_fade_driven): their clip time follows the fade value g+0x238, which has no consumer, so an activation carries its window only.",
+  "U-SUBANIM": "Sub-animations (op 210 / 212 p[2], outcome sub_animation_unresolved) are not played: the '<clip>0N' takes of kind-2 / kind-3 records have no consumer.",
+  "U-COLOUR": "Colour writes without a consumer: the op 210 ray colours (no laser is built) and the colour code of a kind-3 record (not played). Kind-1 colours reach the material program (stage_static.UNIT_PALETTE_RULE).",
+  "U-BUDGET": "Material budget (stage_static.UNIT_MATERIAL_BUDGET_RULE): when a song's unit material program exceeds the material program limits, the material take with the most keys is left out and its materials keep their rest values; 101_colorLine_01 (9 floor_line materials) is left out on 1210, 1900 and 1910. Per song in P12 (materialBudget rows).",
+  "U-EFX": "Kind-4 / kind-6 records (fireworks, confetti, fog machine, monitors, psyllium) have no adapter in the port (prepare_stage sourceEffectPlan effectsRequiringAnAdapter, as for op 299 songs).",
+  "U-BRANCH": "The success branch: track (3, 1) plays for the whole song (success latch off); the (3, 2) commands are ledgered branch_not_selected.",
+  "U-LANE": "The op 299 lane rules have no unit form (stage_static.UNIT_LANE_RULE): a loop-mode 2 take gets no take values (outcome loop_mode_2_take_lane_only) and a loop-mode 0 take plays to its take or window end with no end-frame hold.",
+  "U-UNLIT": "Unlit ll3model route: the render flag clears variant key bit 4, whose variants read vAmbientColor and no light; the port withholds the point lights but keeps the StageEmission mapping with its directional terms. How the unlit variant applies vAmbientColor is not traced (approximate).",
+  "U-RENDER": "A render state the stage emission shader cannot apply (a blend preset on a programmed material, a depth state other than test + write): the material draws with the emission default state (prepare_stage sourceRenderStates realization 'unresolved').",
+  "U-DOF": "Depth of field: the LGT dofData has no consumer in the port (no DoF object in the stage bundle).",
+  "U-OP70": "Track kind 16 op 70: its handler is not decoded (song inventory gap 'stage kind16 not decoded'); nothing in the port plays it.",
+  "U-DEVICE": "No device has played a unit stage yet: the batched device check takes one Aqours song on st101 (the takes move, the MV plays to its end, no laser).",
+  "U-CONTROLLER": "Colour code 1 reads the gameplay controller member, which a SIFAS MV does not have: it reads the centre member's palette (slot 1 for an even member count), a stand-in (sifac_stage_registry.CONTROLLER_STAND_IN_RULE)."
+ },
+ "opcodes": {
+  "50": {"status": "dropped", "gaps": [], "reason": "op50 (track 6:1): the stage gimmick listener ignores it (0x9979e cmp eax,0x46; 0x997a1 jne -> epilogue). It is not a gimmick op (st011 DECISIONS 6; the listener is the engine's, not the stage's). Payload (u16 slot, u16 mode)."},
+  "60": {"status": "realized", "gaps": [], "reason": "op60 (track 7:1) value 100: level (V-1)/99 = 1.0 from frame 0 (0xc0ead). The port draws the stage at brightness 1, and port_song P1 refuses a song whose op 60 events do not all hold 100 (check_stage_brightness, ANALYSIS2 2.1 / A7)."},
+  "70": {"status": "missing", "gaps": ["U-OP70"], "reason": "op70 (track 16:1): the handler of track kind 16 is not decoded, so its effect (payload u32, here ffff0000) is unknown and nothing in the port plays it."}
+ },
+ "unitActivations": {
+  "kind1": {"status": "realized-partly", "gaps": ["U-RATE"], "reason": "op {opcode} on track {track}: the unit stage program (stage_static.UNIT_STAGE_RULE) plays its kind-1 activations ({activations}) as takes / material colours at 1x; the others ({other}) are ledgered with their record kinds."},
+  "other": {"status": "missing", "gaps": [], "reason": "op {opcode} on track {track}: compiled by the unit stage program ({activations} activations of record kinds {kinds}), but none is realized: {missing}."}
+ },
+ "unitOutcomes": {
+  "no_stage_target": {"status": "dropped", "gaps": [], "reason": "op {opcode} on track {track}: no record of st101 has unit type {unitType}, so the command has no target on this stage and the original plays nothing for it."},
+  "branch_not_selected": {"status": "missing", "gaps": ["U-BRANCH"], "reason": "op {opcode} on the success-branch track {track}: the port replays (3, 1) for the whole song (success latch off), so the branch the gameplay latch selects is not played."},
+  "listener_no_op": {"status": "dropped", "gaps": [], "reason": "op {opcode}: the stage listener does nothing for it (0x99dc1)."},
+  "type_out_of_range": {"status": "dropped", "gaps": [], "reason": "op {opcode}: the handler exits on an out-of-range type field, so nothing is selected."},
+  "after_soundtrack_end": {"status": "dropped", "gaps": [], "reason": "op {opcode}: the onset is at or after the soundtrack end."},
+  "not_a_stage_branch_track": {"status": "dropped", "gaps": [], "reason": "op {opcode} on track {track}: a command on a track other than (3, 1) / (3, 2) never runs."},
+  "no_member_selected": {"status": "realized", "gaps": [], "reason": "op {opcode}: every record of type {unitType} fails the selector, so the running ones stop (their lanes end here) and none restarts; the unit stage program plays this."}
+ },
+ "gmk": {
+  "noUnitType": {"status": "dropped", "gaps": [], "reason": "{name} (kind {kind}): unit type -1 (unknownIds[2]) and group -1 (unknownIds[1]), so neither an op 2xx command (selects by type) nor an op 299 command (selects by group) can address it; its trigger, if it has one, is outside the stage timeline (not traced). No song plays it."},
+  "kind1": {"status": "realized-partly", "gaps": ["U-RATE", "U-BUDGET"], "reason": "{name} (kind 1, unit type {unitType}, loop mode {loopMode}, clip {clip}): the unit stage program plays its take and its commanded material colour (colour code {colourCode} authored; code 1 = controller member, U-CONTROLLER) at 1x; a material take can be left out for the material budget per song."},
+  "kind1LoopMode2": {"status": "missing", "gaps": ["U-LANE"], "reason": "{name} (kind 1, unit type {unitType}, loop mode 2, clip {clip}): a loop-mode 2 take gets no take values (outcome loop_mode_2_take_lane_only), so its activations play their lane only."},
+  "kind2": {"status": "missing", "gaps": ["U-LASER", "U-COLOUR", "U-SUBANIM"], "reason": "{name} (kind 2 laser, unit type {unitType}, attachment {attachment}, preset {laserPreset}): no laser is built on a unit stage."},
+  "kind3": {"status": "missing", "gaps": ["U-KIND3", "U-COLOUR", "U-SUBANIM"], "reason": "{name} (kind 3 spotlight, unit type {unitType}, clip {clip}, attachment {attachment}): kind-3 spotlights are not played (kind3 'none')."},
+  "kind4": {"status": "missing", "gaps": ["U-EFX"], "reason": "{name} (kind 4 effect, unit type {unitType}, ef_{efxId:03d}, attachment {attachment}): no kind-4 3D effect adapter."},
+  "kind6": {"status": "missing", "gaps": ["U-EFX"], "reason": "{name} (kind 6, unit type {unitType}, ef_{efxId:03d}, attachment {attachment}): no kind-6 adapter (monitor / psyllium / particle)."}
+ },
+ "efx": {
+  "played": {"status": "missing", "gaps": ["U-EFX"], "reason": "ef_{efx:03d}: the effect of {records}; no adapter carries a kind-4 / kind-6 effect."},
+  "unplayed": {"status": "dropped", "gaps": [], "reason": "ef_{efx:03d}: only named by {records}, which no stage command can address (unit type -1)."}
+ },
+ "bma": {
+  "played": {"status": "realized-partly", "gaps": ["U-RATE", "U-BUDGET"], "reason": "Take of {records}: played by the unit stage program at 1x; a material take can be left out for the material budget per song."},
+  "loopMode2": {"status": "missing", "gaps": ["U-LANE"], "reason": "Take of {records}: loop mode 2, so it gets no take values (lane only)."},
+  "laser": {"status": "missing", "gaps": ["U-LASER", "U-SUBANIM"], "reason": "Take of the laser record(s) {records}: no laser is built on a unit stage ('_02' and later are sub-animation takes)."},
+  "kind3": {"status": "missing", "gaps": ["U-KIND3", "U-SUBANIM"], "reason": "Take of the kind-3 record(s) {records}: kind-3 spotlights are not played ('_02' and later are sub-animation takes)."},
+  "unaddressed": {"status": "dropped", "gaps": [], "reason": "Take of {records} only, which no stage command can address (unit type -1)."},
+  "unnamed": {"status": "dropped", "gaps": [], "reason": "No st101 GMK record names this take, so no cue can play it."}
+ },
+ "lsb": {"status": "missing", "gaps": ["U-LASER"], "reason": "Laser preset {index}: no laser is built on a unit stage (the op 210 commands choose the preset per activation; the rig is skipped)."},
+ "lgt": {
+  "group1": {"status": "realized", "gaps": [], "reason": "Group-1 stage light ({kind}): baked into the stage emission programs (prepare_stage sourceStageLights {sourceStageLights}); a point light reaches the lit prepass draws only (sourcePointLights, unlit materials withheld)."},
+  "group2": {"status": "realized", "gaps": [], "reason": "Group-2 member light ({kind}): the performer lighting carrier (sourcePerformerLighting, embedded at pack time from this LGT)."},
+  "fogData": {"status": "realized", "gaps": [], "reason": "Fog (near {near}, far {far}, intensity {intensity}): prepare_stage sourceFog fogs every stage emission material; {unrealized}."},
+  "colorCorrectionData": {"status": "realized", "gaps": [], "reason": "Colour correction values {values}, enabled {enabled}: identity, nothing to apply."},
+  "colorCorrectionActive": {"status": "missing", "gaps": [], "reason": "Colour correction values {values}, enabled {enabled}: not identity and the port has no colour correction consumer."},
+  "diffusionData": {"status": "realized", "gaps": [], "reason": "Diffusion: the compose applies the stage diffusion overlay with this LGT (report diffusion, lgt {lgt})."},
+  "dofData": {"status": "missing", "gaps": ["U-DOF"], "reason": "Depth of field (far {farStart}-{farEnd}, rate {farRate}): no DoF consumer in the port."}
+ },
+ "mad": {
+  "emission": {"status": "realized", "gaps": [], "reason": "Stage emission material ({realization}, queue {queue}, blend preset {blendPreset}); decoded render state applied."},
+  "emissionNoted": {"status": "realized-partly", "gaps": ["U-UNLIT"], "reason": "Stage emission material ({realization}, queue {queue}); not traced: {notes}"},
+  "unresolved": {"status": "realized-partly", "gaps": ["U-RENDER", "U-UNLIT"], "reason": "Stage emission material whose render state is not applied: {reasons}."},
+  "absent": {"status": "dropped", "gaps": [], "reason": "No stage draw uses this source material: {reasons}."}
+ },
+ "records": {
+  "layer/R9-performer-carrier": {"status": "realized", "gaps": [], "reason": "The performer lighting carrier is embedded at pack time from the stage PAC's own LGT (build_mv_song_pack --shared-directional)."},
+  "layer/R17-timeline-edit": {"status": "realized", "gaps": [], "reason": "Each song's own Timeline (source camera, lips and duration; MemberScale detached)."},
+  "check/device-unit-stage": {"status": "missing", "gaps": ["U-DEVICE"], "reason": "No device has played a unit stage yet; the batched device check takes one Aqours song on st101."},
+  "check/controller-palette": {"status": "realized-partly", "gaps": ["U-CONTROLLER"], "reason": "Colour code 1 (controller member) reads the centre member's palette, a stand-in recorded per song in P12 (song:<id>/stage/controllerPalette)."}
+ }
+}
