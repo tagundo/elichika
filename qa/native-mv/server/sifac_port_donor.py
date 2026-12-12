@@ -5,6 +5,7 @@ from collections import Counter
 
 from sifac_port_group_timeline import _binding_rows, _graph
 
+RIM_PLAYABLES = {"LiveRimlightClip", "LivePropRimlightClip"}
 FACE = {"MemberEyeTrack", "MemberGazeTrack", "MemberLipSyncTrack"}
 
 
@@ -52,7 +53,7 @@ def strip(raw, slot):
     # Object IDs and types must match stock. Neutralize even orphan rim playables.
     rim = 0
     for pid, kind in names.items():
-        if kind == "LiveRimlightClip":
+        if kind in RIM_PLAYABLES:
             tree = trees[pid]
             if not {"intensity", "color", "direction", "sharpness"} <= tree.keys():
                 raise ValueError("Unexpected rim playable layout.")
@@ -91,5 +92,5 @@ def findings(names, trees, tracks, reachable, paths, slot):
         if path in gone:
             yield f"Template binding remains on {path}"
     for pid, name in names.items():
-        if name == "LiveRimlightClip" and trees[pid].get("intensity") != 0.0:
+        if name in RIM_PLAYABLES and trees[pid].get("intensity") != 0.0:
             yield f"Rim playable {pid} still has intensity"

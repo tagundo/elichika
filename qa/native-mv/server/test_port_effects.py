@@ -146,6 +146,8 @@ class TemplateRules(unittest.TestCase):
         self.assertGreater(stats["neutralRim"], 0)
         self.assertGreater(stats["removedClips"]["LiveRimlightTrack"], 0)
         self.assertGreater(stats["removedBindings"], 0)
+        self.assertEqual(stats["neutralRim"], sum(stats["removedClips"].get(k, 0)
+                                                 for k in ("LiveRimlightTrack", "LivePropRimlightTrack")))
         _, _, names, trees, tracks, reachable, paths = _graph(clean)
         self.assertEqual(list(findings(names, trees, tracks, reachable, paths, slot)), [])
         rim = next(pid for pid, kind in names.items() if kind == "LiveRimlightClip")
