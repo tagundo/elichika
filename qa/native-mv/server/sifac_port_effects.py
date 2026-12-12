@@ -202,7 +202,7 @@ def stage_effect_key(shells, live_id):
 
 # ---- ledger and gate
 
-def ledger_rows(song, *, p7, p9, flare_events):
+def ledger_rows(song, *, p7, p9, flare_events, overlay=None):
     """P12 rows of the rules above (records song:<id>/effects/...)."""
     from sifac_port_ledger import row
 
@@ -225,6 +225,15 @@ def ledger_rows(song, *, p7, p9, flare_events):
                         "packs": shell["packs"], "shellSha256": {p: shell["shells"][p]["sha256"] for p in CATALOGS}}),
             row(f"song:{song}/effects/flare", "stage.flare", "deferred", adapter="D22 SIFAC lens flare",
                 reason=FLARE_RULE, target={"op100Events": flare_events})]
+    overlay = overlay or {}
+    if flares := overlay.get("flares"):
+        rows[-1] = row(f"song:{song}/effects/flare", "stage.flare", "approximated",
+                       target={"op100Events": len(flares), "events": flares},
+                       reason="Default scene op 100 geometry, blend, tint and intensity in the diffusion pass. "
+                              "The soft alpha profile approximates texture 2.")
+    if depth := overlay.get("depth"):
+        rows.append(row(f"song:{song}/effects/depth", "stage.depth", "approximated", target=depth,
+                        reason="Stage LGT ranges in the native live and export passes. No member autofocus."))
     return rows
 
 

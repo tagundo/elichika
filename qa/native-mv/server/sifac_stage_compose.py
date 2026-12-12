@@ -531,6 +531,7 @@ def compose(args):
             return {"source": "prepare_stage", "audioLead": lead, "lanes": [lane.get("label") for lane in tracks],
                     "events": cue_rows(tracks, unit=(ledger or {}).get("kind") == "unit"),
                     "controllerPaletteReads": reads,
+                    **({"performanceFx": receipt["performanceFx"]} if "performanceFx" in receipt else {}),
                     **({"staticStage": static} if static else {}), **({"stageLedger": ledger} if ledger else {})}
         report["cues"] = phase("cue_table", cue_table)
         del compiled["tracks"]
@@ -570,7 +571,7 @@ def compose(args):
         installed = {"bytes": len(stage_bytes), "sha256": sha256(stage_bytes).hexdigest()}
 
         def diffusion():
-            from sifac_stage_diffusion import apply_stage_overlay, read_diffusion
+            from sifac_stage_diffusion import apply_stage_overlay, read_diffusion, scene_flares
             from webtools.core.sifac_stage_lighting import parse_stage_light_data
 
             lgt = read_stage_lgt(pac, pac_sha)
@@ -579,7 +580,9 @@ def compose(args):
             source = read_diffusion(lgt)
             if not source["mix"] > 0:
                 return stage_bytes, {"applied": False, "reason": "the stage LGT diffusion mix is 0", **source}
-            data, overlay = apply_stage_overlay(stage_bytes, files["stockLaserShader"].read_bytes(), lgt)
+            data, overlay = apply_stage_overlay(stage_bytes, files["stockLaserShader"].read_bytes(), lgt,
+                                                flares=scene_flares(args.btlb, args.stage),
+                                                depth=args.stage in ("st011", "st101"))
             return data, {"applied": True, "rule": "sifac_stage_diffusion.apply_stage_overlay (sharedAssets passes)",
                           **overlay}
         final, report["diffusion"] = phase("diffusion", diffusion)

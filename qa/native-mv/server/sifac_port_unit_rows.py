@@ -111,6 +111,7 @@ def unit_event_rows(song, events, tracks, cues, stage):
     ledger = cues["stageLedger"]
     rate = ledger.get("options", {}).get("rate", "unit")
     budget = {item["take"] for item in (ledger.get("materialBudget") or {}).get("dropped", ())}
+    realized = {tuple(key) for key in cues.get("performanceFx", {}).get("orders", ())}
     activations = {}
     for event in cues["events"]:
         if "sourceCueOrder" in event:
@@ -136,11 +137,19 @@ def unit_event_rows(song, events, tracks, cues, stage):
             target = {**base, "activations": len(played), "kinds": {str(k): n for k, n in sorted(kinds.items())},
                       "cues": sorted({item["cue.id"] for item in played}), **({"takes": takes} if takes else {}),
                       "colourCodes": sorted({item["colourCode"] for item in played if "colourCode" in item})}
+            rendered = Counter(item["sourceCueKind"] for item in played
+                               if tuple(item["sourceCueOrder"]) in realized)
             gaps = [f"{n} kind-{kind} activation(s): {KIND_GAPS[kind][0]} not realized ({KIND_GAPS[kind][1]})"
-                    for kind, n in sorted(kinds.items()) if kind in KIND_GAPS]
+                    for kind, n in sorted((kinds - rendered).items()) if kind in KIND_GAPS]
             gaps += [f"{n} x {name}" for name, n in sorted(outcomes.items())]
             gaps += [f"material take {take} left out for the material budget" for take in takes if take in budget]
-            if kinds.get(1):
+            if rendered:
+                target["performanceFx"] = {str(k): n for k, n in sorted(rendered.items())}
+                rows[record] = row(record, f"stage.op{op}", "approximated", target=target,
+                                   reason="Native stage effects, see the song performanceFx row."
+                                          + (" Also plays the kind-1 stage take." if kinds[1] else "")
+                                          + (" Remaining gaps: " + "; ".join(gaps) if gaps else ""))
+            elif kinds.get(1):
                 rows[record] = row(record, f"stage.op{op}", "approximated", target=target,
                                    reason="Compiled by the unit stage program (stage_static.UNIT_STAGE_RULE): its "
                                           "kind-1 records play their take / material colour "
@@ -199,6 +208,17 @@ def unit_gap_rows(song, cues):
         "laneRules": {"count": ledger["laneRules"]["loopMode2LaneOnly"]},
     }
     rows = []
+    fx = cues.get("performanceFx")
+    if fx:
+        orders = {tuple(key) for key in fx["orders"]}
+        left = [e for e in events if tuple(e.get("sourceCueOrder", ())) not in orders]
+        remaining = Counter(e["sourceCueKind"] for e in left)
+        counts["colourWrites"].update(count=remaining[2] + remaining[3], lasers=remaining[2], kind3=remaining[3])
+        counts["kind3Fade"]["count"] = remaining[3] if engine else 0
+        counts["efx"]["count"] = remaining[4] + remaining[6]
+        counts["subAnimationTakes"]["count"] -= fx["subAnimations"]
+        if counts["subAnimationTakes"]["count"] < 0 or len(events)-len(left) != len(orders):
+            raise ValueError("Stage performance coverage does not match the compiled cues")
     for name, (state, text, adapter) in UNIT_GAP_ROWS.items():
         values = counts[name]
         if not values["count"]:
@@ -207,7 +227,11 @@ def unit_gap_rows(song, cues):
         reason = text.format(**values)
         rows.append(row(record, "stage.unit", state, target=values, reason=reason,
                         **({"adapter": adapter} if adapter else {})))
-    for item in (ledger.get("materialBudget") or {}).get("dropped", ()):
+    budget = ledger.get("materialBudget") or {}
+    if "tolerance" in budget:
+        rows.append(row(f"song:{song}/stage/unit/materialFit", "stage.unit", "approximated",
+                        reason=budget["rule"], target=budget))
+    for item in budget.get("dropped", ()):
         state, text, adapter = BUDGET_ROW
         rows.append(row(f"song:{song}/stage/unit/materialBudget/{item['take']}", "stage.unit", state,
                         target={k: item[k] for k in ("take", "keys", "events", "materials")}, adapter=adapter,
@@ -251,6 +275,12 @@ def apply(rows, *, song, btlb, cues, stage, controller=None, stand_ins=()):
         rows = [replaced.get(entry["record"], entry) for entry in rows]
         rows += [entry for record, entry in replaced.items() if record not in present]
         rows += unit_gap_rows(song, cues)
+    if fx := cues.get("performanceFx"):
+        rows.append(row(f"song:{song}/stage/performanceFx", "stage.performance", "approximated",
+                        target={k: v for k, v in fx.items() if k != "orders"},
+                        reason="Native transform curves drive beam fans (reference spread), shaft width, "
+                               "batched particles and audience lights. Wide spot banks use white. "
+                               "Monitor cuts fade stage artwork without EFX movie frames."))
     extra = controller_row(song, controller)
     if extra is not None:
         rows.append(extra)

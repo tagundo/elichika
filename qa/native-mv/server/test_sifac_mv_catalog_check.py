@@ -208,6 +208,14 @@ class CatalogCheck(unittest.TestCase):
                         db.commit()
                 self.assertNotIn("unit", self.checks())
 
+    def test_unregistered_language_without_asset_catalog(self):
+        add_song(self.gl)
+        with closing(sqlite3.connect(self.gl / "dictionary_th_k.db")) as db:
+            db.execute("CREATE TABLE m_dictionary (id TEXT PRIMARY KEY, message TEXT)")
+        self.assertEqual(self.checks(), [])
+        (self.gl / "asset_i_th.db").touch()
+        self.assertIn("text", self.checks())
+
     def test_an_unknown_dictionary_key_fails(self):
         add_song(self.gl, copyright="k.song_copyright_so9999")
         self.assertEqual(self.checks(), ["text", "text"])  # en and ko

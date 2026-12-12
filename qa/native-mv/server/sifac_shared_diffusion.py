@@ -31,8 +31,8 @@ def _local(file, ref, klass):
     return obj
 
 
-def _carrier(env):
-    marker = _named(env.objects, "GameObject", MARKER)
+def _carrier(env, marker_name=MARKER):
+    marker = _named(env.objects, "GameObject", marker_name)
     file = marker.assets_file
     game = marker.read_typetree(check_read=True)
     require(game["m_IsActive"] and len(game["m_Component"]) == 2,
@@ -113,21 +113,21 @@ def _non_null_pointers(value):
             yield from _non_null_pointers(child)
 
 
-def _shader_pass(obj, name):
+def _shader_pass(obj, name, prefix=SHADER_PREFIX):
     shader = obj.read_typetree(check_read=True)
     parsed = shader["m_ParsedForm"]
     subshader, = parsed["m_SubShaders"]
     render_pass, = subshader["m_Passes"]
-    require(parsed["m_Name"] == SHADER_PREFIX + name and shader["platforms"] == [9]
+    require(parsed["m_Name"] == prefix + name and shader["platforms"] == [9]
             and render_pass["m_State"]["m_Name"] == name and not list(_non_null_pointers(shader)),
             "An original camera shader pass lost the expected self-contained Android ABI.")
     return shader
 
 
-def _material_tree(obj, name):
+def _material_tree(obj, name, marker_name=MARKER):
     material = obj.read_typetree(check_read=True)
     shader_ref = material["m_Shader"]
-    require(material["m_Name"] == MARKER + "_" + name and material["m_ShaderKeywords"] == _KEYWORD
+    require(material["m_Name"] == marker_name + "_" + name and material["m_ShaderKeywords"] == _KEYWORD
             and list(_non_null_pointers(material)) == [shader_ref],
             "The source camera material is not a self-contained shader and authored controls.")
     return material

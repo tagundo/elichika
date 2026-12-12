@@ -16,7 +16,7 @@ Checks (all against the installed catalogs):
               stock lives) or a suit of that member that has a model
   unit        member_unit is NULL, 99 (stock "other") or a unit whose m_member_unit_detail members are the cast
   text        every dictionary key of m_live (name, pronunciation, original_deck_name, copyright, source) resolves in
-              each language's dictionary of that prefix
+              each supported language's dictionary of that prefix
   assets      in every Android asset catalog: the timeline, its dependencies, the stage model and its dependencies,
               the stage effect and the prop skeleton (when named) resolve, and their packs are in live:<asset> or main;
               the bgm and chorus cue sheets resolve with their packs in music:<live> or main; the jacket resolves with
@@ -255,12 +255,22 @@ def findings(root, live_id, *, region="gl", decks=None, catalogs=None):
                 add("unit", f"member_unit {unit} has members {sorted(members)}, the cast is "
                             f"{sorted({row['member_master_id'] for row in mapping})}")
 
+        from mv_studio_manage import REGIONS
+
         for column in TEXT_COLUMNS:
             value = live[column]
             if value is None:
                 continue
             prefix, _, key = value.partition(".")
-            dictionaries = sorted(directory.glob(f"dictionary_*_{prefix}.db"))
+            dictionaries = []
+            for path in sorted(directory.glob(f"dictionary_*_{prefix}.db")):
+                language = path.name.split("_")[1]
+                if (region in REGIONS and language not in REGIONS[region]
+                        and not (directory / f"asset_a_{language}.db").exists()
+                        and not (directory / f"asset_i_{language}.db").exists()):
+                    note("text", f"{path.name} has no supported MV catalog in {region}")
+                    continue
+                dictionaries.append(path)
             if not key or not dictionaries:
                 add("text", f"m_live.{column} {value!r} names no dictionary of this region")
             for path in dictionaries:

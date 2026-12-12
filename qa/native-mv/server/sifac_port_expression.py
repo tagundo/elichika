@@ -10,8 +10,8 @@ once by build_sifac_face_map.py from the 1211i research facial map): the member'
 EXPRESSION_RULE (per op 10 row whose preset holds an eye layer other than 1100):
   layer     the eye component with a carrier and the largest weight (ties: the lower id); the other eye components
             of the row are counted (extraEyeComponents), its brow and mouth components are counted by sifac_port_face
-  checks    controlId 100 (the eye control every row in the data uses), playbackRate > 0, 0 < weight <= 1 and a
-            positive duration; any other row is counted unmapped with its reason
+  checks    controlId 100 (or opt-in 99/101 approximations), playbackRate > 0, 0 < weight <= 1 and a
+            positive duration (or opt-in release-only tail); any other row is counted unmapped with its reason
   timing    start on the row's 60 Hz frame (score lead + frame / 60); the end fires 180 ms early (eboot R9, ModTools
             SOURCE_END_ADVANCE_FRAMES = 10.8 frames), then the layer fades out over transitionOut frames (none for a
             layer with flag 0x4); fade-in over transitionIn frames (none with flag 0x8); one 60 Hz frame per timer
@@ -209,7 +209,7 @@ def _eye_rows(timeline, presets):
             yield row, components
 
 
-def expression_cues(timeline, presets, layers, animations, member_carriers, *, audio_lead, duration):
+def expression_cues(timeline, presets, layers, animations, member_carriers, *, audio_lead, duration, allow_variants=False):
     """(cues, coverage) of one performer: one Eye cue per bound op 10 expression row (EXPRESSION_RULE).
 
     animations: {component id: read_motion(...)} of the member's mapped motions."""
@@ -235,11 +235,15 @@ def expression_cues(timeline, presets, layers, animations, member_carriers, *, a
         coverage["extraEyeComponents"] += len(components) - 1
         values = row["values"]
         rate, span = values["playbackRate"], row["sourceDuration"]
-        if values["controlId"] != EYE_CONTROL:
+        variant = values["controlId"] != EYE_CONTROL
+        if variant and not (allow_variants and values["controlId"] in (99, 101)):
             unmapped["controlId"] += 1
             unmapped_ids[str(1000 + chosen["facialId"])] += 1
             continue
-        if not (rate > 0 and 0 < chosen["weight"] <= 1 and span > 0):
+        # No hold on a zero-length cue. Only keep an actual, non-suppressed release.
+        tail = (allow_variants and span == 0 and values["transitionIn"] == 0 and values["transitionOut"] > 0
+                and not layers[1000 + chosen["facialId"]]["flags"] & 4)
+        if not (rate > 0 and 0 < chosen["weight"] <= 1 and (span > 0 or tail)):
             unmapped["values"] += 1
             unmapped_ids[str(1000 + chosen["facialId"])] += 1
             continue
@@ -271,6 +275,10 @@ def expression_cues(timeline, presets, layers, animations, member_carriers, *, a
         cues.append({"sourceEvent": row["index"], "sourceFacialId": 1000 + facial, "start": start,
                      "stop": start + length / FPS, "weight": min(1., chosen["weight"] * carrier["weight"]),
                      "index": carrier["index"], "curve": curve, **({"standIn": True} if carrier["standIn"] else {})})
+        if variant:
+            coverage[f"approximateControl{values['controlId']}"] += 1
+        if tail:
+            coverage["releaseOnly"] += 1
         coverage["boundExpressions"] += 1
         bound_ids[f"{1000 + facial}->{carrier['index']}"] += 1
     return cues, {**coverage, "unmapped": dict(unmapped), "boundIds": dict(sorted(bound_ids.items())),

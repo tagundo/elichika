@@ -361,7 +361,8 @@ def slot_cues(options, *, song, slot, chara, cast, btlb, presets_raw, layers_raw
         carriers = expression.carriers(face_map, chara)
         animations = {int(component): expression.read_motion(raw) for component, raw in (motions or {}).items()}
         held, coverage["expressions"] = expression.expression_cues(timeline, presets, layers, animations, carriers,
-                                                                   audio_lead=lead, duration=duration)
+                                                                   audio_lead=lead, duration=duration,
+                                                                   allow_variants=True)
         coverage["expressions"]["standIn"] = any(item.get("standIn") for item in carriers.values())
     gaze = []
     if options["gaze"]:
@@ -900,7 +901,7 @@ def anchoring(entry, timeline, presets, morph, *, lead, duration, options, layer
                 findings.append(f"expression {position}: index {cue['index']} is not the carrier of "
                                 f"{cue['sourceFacialId']}")
             fade = 0. if layers and layers[cue["sourceFacialId"]]["flags"] & 4 else row["values"]["transitionOut"]
-            limit = row["sourceDuration"] - expression.END_ADVANCE_FRAMES + max(0., fade)
+            limit = max(0., row["sourceDuration"] - expression.END_ADVANCE_FRAMES) + max(0., fade)
             if frame(cue["stop"]) - row["sourceFrame"] > max(limit, 0.) + FRAME_TOLERANCE and not (
                     abs(cue["stop"] - duration) <= TIME_TOLERANCE):
                 findings.append(f"expression {position}: ends after its row's early end and fade-out")

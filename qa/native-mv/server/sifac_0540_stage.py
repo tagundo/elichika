@@ -164,6 +164,12 @@ def _transform_curves(stage, tracks, duration, take_options):
         return sifac_native_stage.build_motion_curves(stage, tracks, duration), None
     from stage_scene_takes import compile_takes
 
+    if take_options.get("unit_lanes") and take_options.get("performance_fx"):
+        from stage_performance_fx import fixture_motion
+
+        take_options = dict(take_options)
+        del take_options["performance_fx"]
+        return fixture_motion(stage, tracks, duration, take_options, compile_takes)
     return compile_takes(stage, tracks, duration, **take_options)
 
 
@@ -663,6 +669,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   palette=palette, controller_palette=list(controller_palette),
                                                   scene_mode=stage_group)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
+    native_fx = (engine_receipt is not None and static_stage is None and skip_empty_laser_rig
+                 and Path(pac).stem in ("st011", "st101"))
     take_options = None
     unread = {}
     if time_varying_takes and static_stage is None:  # a static stage plays no take, so no take source is read
@@ -676,7 +684,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                         **({"l0_lane_ends": True} if l0_lane_ends and unit_stage is None else {}),
                         **({"take_storage": take_storage} if take_storage != "unrolled" else {}),
                         **({"engine": True} if engine_receipt is not None else {}),
-                        **({"unit_lanes": True} if engine_receipt is not None and unit_stage is not None else {})}
+                        **({"unit_lanes": True, **({"performance_fx": True} if native_fx else {})} if engine_receipt is not None and unit_stage is not None else {})}
     transforms, takes_receipt, *stored = _transform_curves(stage if include_spotlight_shafts else ordinary_stage,
                                                            take_tracks, duration, take_options)
     stored = stored[0] if stored else None
@@ -693,7 +701,27 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         if unit_stage is None:
             return surface, sifac_stage_material_motion.compile_native_material_curves(surface, **options), None
         # stage_static.UNIT_MATERIAL_BUDGET_RULE
-        return unit_material_curves(surface, sifac_stage_material_motion.compile_native_material_curves, **options)
+        compile_curves = sifac_stage_material_motion.compile_native_material_curves
+        if native_fx:
+            from stage_material_fit import compile_lanes, compress
+            from stage_static import _over_limit
+
+            try:
+                whole = compile_curves(surface, **options)
+                if sum(len(c["keys"]) for c in whole) <= 70000:
+                    return surface, whole, None
+            except ValueError as error:
+                if not _over_limit(error):
+                    raise
+                try:
+                    whole = compile_lanes(surface, compile_curves, options)
+                except ValueError as lane_error:
+                    if not _over_limit(lane_error):
+                        raise
+                    whole = None
+            if whole and (fitted := compress(whole)):
+                return surface, *fitted
+        return unit_material_curves(surface, compile_curves, **options)
     try:
         surface, materials, material_budget = material_curves(material_options)
     except ValueError as error:
@@ -740,8 +768,36 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             _laser_lanes(stage_timeline, controls["gimmick_data.gmk"], lead, tempos, duration, scene)
             if static_stage is None and unit_stage is None
             else {"rule": LASER_ENDING_RULE, "built": False, "stage": (static_stage or unit_stage)["reason"]})
+    fx_receipt = None
+    if native_fx:
+        from stage_performance_fx import build, auxiliary_lanes, monitor_tints
+
+        stage, extra_curves, fx_receipt = build(
+            stage, tracks, controls, (source_dir / "common/character_params.bin").read_bytes(), palette,
+            controller_palette, duration, Path(pac).stem, len(stage["hierarchy"]["materials"]))
+        if unit_stage:
+            tints, orders = monitor_tints(stage, tracks, materials, duration)
+            if tints:
+                materials = sorted(materials + tints, key=lambda curve: (curve["material"], curve["property"]))
+                fx_receipt["orders"].extend(orders)
+                fx_receipt["activations"]["monitorFade"] = len(orders)
+                fx_receipt["curves"] += len(tints)
+                fx_receipt["keys"] += sum(len(c["keys"]) for c in tints)
+            lasers_info = unit_stage["lasers"]
+            played = fx_receipt["activations"].get("laser", 0)
+            if played:
+                lasers_info.update(rule=fx_receipt["rule"], realizedActivations=played,
+                                   droppedActivations=lasers_info["droppedActivations"] - played)
+            unit_stage["compilerGaps"] = unit_stage.pop("gaps")
+            unit_stage["gaps"] = [g for g in unit_stage["compilerGaps"]
+                                  if not g.startswith(("kind-3 spotlights:", "op 2xx colour writes", "sub-animations ("))]
+            unit_stage["gaps"].append("Performance FX use approximate geometry, timing and colours. "
+                                      "Monitor cuts fade the stage artwork without EFX movie frames.")
+        transforms = [*transforms, *extra_curves]
+        fx_receipt["subAnimations"] = sum(len(l["events"]) for l in auxiliary_lanes(tracks)) if unit_stage else 0
+    extra_draws = fx_receipt and fx_receipt["draws"]
     empty_lasers = skip_empty_laser_rig and not lasers["emitters"]
-    if empty_lasers:
+    if empty_lasers and not extra_draws:
         require(not (include_spotlight_shafts or standalone_spotlight_shafts or include_cracker_particles),
                 "Spotlight shafts and particles reuse the laser rig's transparent template, so it cannot be skipped.")
         texture = None
@@ -751,7 +807,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     stock = stock_stage.read_bytes()
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
-               "laser_shader": None if empty_lasers else _template(laser_shader, "Shader", "AS/General/Transparent")}
+               "laser_shader": None if empty_lasers and not extra_draws else _template(laser_shader, "Shader", "AS/General/Transparent")}
     if include_cracker_particles:
         from sifac_0540_particles import prepare_cracker_stage
 
@@ -892,10 +948,15 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         from stage_stored_takes import stored_take_budget
 
         takes_receipt["storedBudget"]["K3"] = stored_take_budget(motion)
+    effect_plan = describe_effects(stage_timeline, tracks)
+    if fx_receipt:
+        effect_plan["beforePerformanceFx"] = effect_plan.pop("effectsRequiringAnAdapter", [])
+        effect_plan["performanceActivations"] = fx_receipt["activations"]
+        receipt["performanceFx"] = fx_receipt
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]),
                           "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
-                          "sourceEffectPlan": describe_effects(stage_timeline, tracks),
+                          "sourceEffectPlan": effect_plan,
                           "stageBrightnessEvents": brightness_events,
                           **({"laserRigSkipped": True} if empty_lasers else {}),
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),

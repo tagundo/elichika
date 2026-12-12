@@ -67,6 +67,17 @@ class Cues(unittest.TestCase):
         return ex.expression_cues({"events": events}, PRESETS, LAYERS, ANIMATIONS, CARRIERS, audio_lead=LEAD,
                                   duration=duration)
 
+    def test_control_variants_and_release_only(self):
+        events = [row(0, 0, 45, 1, control=101), row(1, 60, 55, 2, control=99),
+                  row(2, 160, 0, 1), row(3, 200, 0, 1, t_out=0), row(4, 300, 20, 1, control=98)]
+        cues, coverage = ex.expression_cues({"events": events}, PRESETS, LAYERS, ANIMATIONS, CARRIERS,
+                                             audio_lead=LEAD, duration=60., allow_variants=True)
+        self.assertEqual([c["sourceEvent"] for c in cues], [0, 1, 2])
+        self.assertEqual(coverage["unmapped"], {"values": 1, "controlId": 1})
+        self.assertEqual(coverage["releaseOnly"], 1)
+        self.assertAlmostEqual(cues[-1]["stop"] - cues[-1]["start"], 7 / 60)
+        self.assertGreater(max(w for _, w in cues[-1]["curve"]), 0)
+
     def test_timing_weight_and_index(self):
         cues, coverage = self.cues([row(0, 60, 100, 1), row(1, 300, 60, 2, t_out=14)])
         first, second = cues
