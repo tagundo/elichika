@@ -10,7 +10,9 @@ apply() takes the rows sifac_port_rows assembled and returns them with:
   of the stage ledger's source song;
 - the unit stage gaps of the song (UNIT_GAP_ROWS: lasers not built, kind-3 spotlights not played, sub-animations,
   colour writes without a consumer, takes at 1x, material takes left out for the budget, the efx / particle
-  records, the op 299 lane rules), each only when the song has an activation it applies to;
+  records, the op 299 lane rules; with the engine rules, stage_static.UNIT_ENGINE_RULE: the nominal lane onsets, the
+  kind-3 fade clips, the sub-animation takes and the speed-0 takes instead of the 1x / kind-3 / sub-animation rows),
+  each only when the song has an activation it applies to;
 - the controller palette stand-in (port_song CONTROLLER_RULE) when the song's cues read the controller palette;
 - the member stand-ins of the P2 roster (sifac_port_stock.STAND_IN_RULE).
 
@@ -31,6 +33,13 @@ LEDGER_STATES = {
                                         "selects is not played.",
                             "SIFAC op 2xx success latch (listener +0x1d, 0xbc310..0xbc371; compile_unit_cues "
                             "track 'success_latch_on')"),
+    "skipped_after_latch": ("dropped", "A (3, 1) command at or after the success latch frame: track 1 runs only while "
+                                       "the latch is off (compile_unit_cues track 'success_latch_on', "
+                                       "stage_static.UNIT_ENGINE_RULE; ENDING_RULE), so the original plays nothing for "
+                                       "it in the success ending.", None),
+    "branch_before_latch": ("dropped", "A (3, 2) command before the success latch frame: track 2 runs only once the "
+                                       "latch is set (compile_unit_cues track 'success_latch_on', "
+                                       "stage_static.UNIT_ENGINE_RULE; ENDING_RULE), so it never runs.", None),
     "listener_no_op": ("dropped", "op 209 / 211: the stage listener does nothing for it (0x99dc1).", None),
     "type_out_of_range": ("dropped", "The handler exits on an out-of-range type field, so nothing is selected.", None),
     "after_soundtrack_end": ("dropped", "The onset is at or after the soundtrack end.", None),
@@ -57,11 +66,25 @@ UNIT_GAP_ROWS = {
                       "sub-animation '<clip>0N' takes (ModTools compile_unit_cues sub_animation 'engine')"),
     "colourWrites": ("deferred", "Colour writes without a consumer: the op 210 ray colours of {lasers} laser "
                                  "activations (no laser is built) and the colour codes of {kind3} kind-3 activations "
-                                 "(not played). Kind-1 colours reach the material program (UNIT_PALETTE_RULE).",
+                                 "(no kind-3 colour consumer). Kind-1 colours reach the material program (UNIT_PALETTE_RULE).",
                      "the unit laser schedule and the kind-3 spotlight consumer"),
     "takeRate": ("approximated", "Takes run at 1x (rate 'unit'): the engine's 2x gimmick rate and take advance "
                                  "belong to the engine rule set, which no ordinary port applies yet; {count} take "
                                  "activations.", None),
+    "engineClock": ("approximated", "The engine rule set (stage_static.UNIT_ENGINE_RULE): {count} take activations "
+                                    "run at the engine 2x rate with the take advance, but their lane onsets stay on "
+                                    "the nominal frame time (compile_unit_cues has no BTL fire clock or frame-0 "
+                                    "window; dispatch delay 0, the ~2-frame phase drift is not corrected).", None),
+    "kind3Fade": ("deferred", "kind-3 spotlights (kind3 'fade_driven'): {count} activations; {played} ANSK-only clips "
+                              "play their run-then-fade take, {notPlayed} ANMT clips (their time is the fade value) "
+                              "play no take (ENGINE_TAKE_FILTER_RULE), and no kind-3 light value is played.",
+                  KIND_GAPS[3][1]),
+    "subAnimationTakes": ("deferred", "Sub-animations (op 210 / 212 p[2], SUB_ANIMATION_RULE): {count} activations "
+                                      "carry their resolved '<clip>0N' take (values.subAnimationTake), which no "
+                                      "consumer plays.", "a sub-animation take consumer"),
+    "speedZero": ("approximated", "{count} take activations at engine speed 0 (gimmickSpeed 0: the engine shows the "
+                                  "clip at clipIn) play no take (ENGINE_TAKE_FILTER_RULE): their joints and materials "
+                                  "keep what the lanes before them left.", None),
     "efx": ("deferred", "Kind-4 / kind-6 records (efx, particles) have no adapter: {count} activations.",
             "EFX kind-4 3D adapter / particle kind-6 adapter"),
     "laneRules": ("approximated", "The op 299 lane rules have no unit form (stage_static.UNIT_LANE_RULE): {count} "
@@ -86,6 +109,7 @@ def unit_event_rows(song, events, tracks, cues, stage):
     from sifac_port_rows import event_tracks
 
     ledger = cues["stageLedger"]
+    rate = ledger.get("options", {}).get("rate", "unit")
     budget = {item["take"] for item in (ledger.get("materialBudget") or {}).get("dropped", ())}
     activations = {}
     for event in cues["events"]:
@@ -119,7 +143,9 @@ def unit_event_rows(song, events, tracks, cues, stage):
             if kinds.get(1):
                 rows[record] = row(record, f"stage.op{op}", "approximated", target=target,
                                    reason="Compiled by the unit stage program (stage_static.UNIT_STAGE_RULE): its "
-                                          "kind-1 records play their take / material colour at 1x (rate 'unit')"
+                                          "kind-1 records play their take / material colour "
+                                          + ("at 1x (rate 'unit')" if rate == "unit" else
+                                             "at the engine 2x rate on the nominal onsets (UNIT_ENGINE_RULE)")
                                           + ("; not realized: " + "; ".join(gaps) if gaps else "") + ".")
             else:
                 rows[record] = row(record, f"stage.op{op}", "deferred", target=target,
@@ -151,16 +177,24 @@ def unit_gap_rows(song, cues):
     """The song-level unit stage gap rows (UNIT_GAP_ROWS, BUDGET_ROW) of a unit stage's compose cue table."""
     ledger = cues["stageLedger"]
     events = cues["events"]
+    engine = ledger.get("options", {}).get("rate", "unit") != "unit"
     kinds = Counter(event["sourceCueKind"] for event in events)
     outcomes = Counter(name for event in events for name in event.get("outcomes", ()))
+    not_played = Counter((event.get("takeNotPlayed") or {}).get("reason") for event in events)
     counts = {
         "lasers": {"count": ledger["lasers"]["droppedActivations"], "lanes": ledger["lasers"]["lanes"],
                    "presets": ledger["lasers"]["presets"]},
-        "kind3": {"count": kinds.get(3, 0)},
+        "kind3": {"count": 0 if engine else kinds.get(3, 0)},
         "subAnimations": {"count": outcomes.get("sub_animation_unresolved", 0)},
         "colourWrites": {"count": kinds.get(2, 0) + kinds.get(3, 0), "lasers": kinds.get(2, 0),
                          "kind3": kinds.get(3, 0)},
-        "takeRate": {"count": sum(1 for event in events if "animationTake" in event)},
+        "takeRate": {"count": 0 if engine else sum(1 for event in events if "animationTake" in event)},
+        "engineClock": {"count": sum(1 for event in events if "animationTake" in event) if engine else 0},
+        "kind3Fade": {"count": kinds.get(3, 0) if engine else 0,
+                      "played": sum(1 for event in events if event["sourceCueKind"] == 3 and "animationTake" in event),
+                      "notPlayed": not_played.get("kind3_anmt_fade_clip", 0)},
+        "subAnimationTakes": {"count": sum(1 for event in events if "subAnimationTake" in event)},
+        "speedZero": {"count": not_played.get("engine_speed_0", 0)},
         "efx": {"count": kinds.get(4, 0) + kinds.get(6, 0)},
         "laneRules": {"count": ledger["laneRules"]["loopMode2LaneOnly"]},
     }

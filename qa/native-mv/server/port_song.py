@@ -110,7 +110,8 @@ P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives ex
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them
 # when P12 runs again. A song whose compose took neither decision gets the same ledger bytes, so its P11 resumes.
 P12_RULE = ("rows: sifac_port_compose_rows (song:<id>/stage/takeStorage when the takes were stored, "
-            "song:<id>/stage/nearFade/<node>/preroll per PREROLL_RULE node)")
+            "song:<id>/stage/nearFade/<node>/preroll per PREROLL_RULE node, song:<id>/stage/engine/* engine rule "
+            "rows); sifac_port_rows SUCCESS_ENDING_ROWS; sifac_port_unit_rows engine latch states and gap rows")
 # The chorus (preview) sheet. Every stock MV live and every device-proven pack (0540 R29, 0550 R6, Susume R19, Daring
 # R18c) has chorus_bgm_path = '<sheet>_SABI' with its packs in main; the first port_song packs had chorus_bgm_path =
 # bgm_path, whose packs are only in music:<live> (not downloaded when the MV screen opens).

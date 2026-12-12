@@ -66,7 +66,7 @@ L2_FINISH_RULE = ("loop mode 2 lanes of compile_cues(loop2='finish_cycle_hold') 
                   "cycle-end pose (take-local time = take length) until the next activation (relay hold, no rest)")
 ENGINE_RULE = (
     "engine take lanes (compile_takes(engine=True), the compile_cues lanes of the approved r18/r20 engine set, "
-    "sifac_0540_stage.prepare_stage(engine_song=...)); every value is read from the lane, none is computed here: "
+    "sifac_0540_stage.prepare_stage(engine_rules='e3')); every value is read from the lane, none is computed here: "
     "a take activation plays its take at values.speed take seconds per soundtrack second from values.clipIn, which "
     "already holds the ModTools take advance (values.takeAdvance, sifac_stage_engine_rules.ENGINE_TAKE_ADVANCE_RULE, "
     "2 clip frames on the dispatch frame) and the carried phase; the source key times are divided by the speed "
@@ -84,13 +84,22 @@ ENGINE_RULE = (
     "with an ANMT block rests (restore_rest_on_removal is required), loop modes 1/2 and loop mode 3 without an ANMT "
     "block keep their pose (a frozen one its frozen pose, TAKE_FREEZE_RULE). SAME_JOINT_RULE averages the "
     "translation / scale of two attached bindings and keeps a frozen binding attached after its lane; the one-winner "
-    "segments (the later sourceCueOrder wins) equal it only when the bindings all detach at their lane end and "
-    "overlapping lanes attach in sourceCueOrder order, for a rotation or for a translation / scale whose overlapping "
-    "takes hold one and the same source value, so a joint channel of several cue lanes is refused otherwise "
-    "(_check_shared_channel; research r20 lists the same-joint overlap rule and the order of cues within one frame "
-    "as unverified). Stored takes (take_storage='stored'): each take is stored once on its own clock and every "
+    "segments (the last attached binding wins, ATTACH_ORDER_RULE) equal it only when the bindings all detach at their "
+    "lane end, for a rotation or for a translation / scale whose overlapping takes hold one and the same source "
+    "value, so a joint channel of several cue lanes is refused otherwise (_check_shared_channel; research r20 lists "
+    "the same-joint overlap rule and the order of cues within one frame as unverified). Unit stage lanes "
+    "(unit_lanes, stage_static.UNIT_LANE_RULE) have no clip_end form, so they compile without l0_lane_ends. Stored "
+    "takes (take_storage='stored'): each take is stored once on its own clock and every "
     "window, freeze and fade piece above becomes one lane row at the take speed (stage_stored_takes."
     "ENGINE_STORED_RULE)")
+ATTACH_ORDER_RULE = (
+    "attach order of a shared joint channel (engine take lanes, 2026-12-12): SAME_JOINT_RULE gives a rotation to the "
+    "most recently attached binding, so the segment winner is the activation attached last, by its start (the lane "
+    "onset) and, at one start, by the later sourceCueOrder (the timeline order of cues dispatched in one frame, r20 "
+    "unverified); while it detaches the one attached before it wins again. Before this rule the winner was the later "
+    "sourceCueOrder and a channel whose later attached lane had the earlier source cue order was refused (st011 0230 "
+    "and 0360 Bone001 rotation); on every channel that compiled before, the two winners are the same. The receipt "
+    "(attachOrder) lists the channels where the start decided against the source cue order")
 MAX_CHANNEL_KEYS = 1 << 16
 MAX_CHANNEL_KEYS_RULE = ("the original's key locator (eboot 0x4f0090) keeps its left/right key cursors as 16-bit "
                          "indices (0x4f0128 movzx eax, word [rdi+0x22]; 0x4f0136 movzx esi, cx; 0x4f015b/0x4f019c/"
@@ -422,7 +431,7 @@ def _segments(spans):
         active = [span for span in spans if span["start"] <= first and last <= span["stop"]]
         if not active:
             continue
-        winner = max(active, key=lambda span: span["order"])
+        winner = max(active, key=lambda span: span.get("rank", span["order"]))  # ATTACH_ORDER_RULE: engine "rank"
         if result and result[-1]["span"] is winner and result[-1]["stop"] == first:
             result[-1]["stop"] = last
         else:
@@ -518,14 +527,17 @@ def _check_shared_channel(joint, prop, channel_spans, sources):
     wins while its lane is active, the last pose holds after it) equal that only when every binding detaches at its
     lane end and overlapping lanes attach in ``sourceCueOrder`` order, for a rotation, or for a translation / scale
     whose overlapping takes all hold one and the same source value (the mean of equal values is that value; st011
-    flagmove_max / flagmove_min); anything else is refused."""
+    flagmove_max / flagmove_min); anything else is refused. Overlapping lanes that attach against their source cue
+    order are not refused: the winner is the last attached one (``ATTACH_ORDER_RULE``); they are returned as
+    [{"joint", "property", "earlier", "later"}] (event ids) for the receipt."""
     if len({span["lane"] for span in channel_spans}) < 2:
-        return
+        return []
     where = f"The {prop} of stage joint '{joint}' is bound by the takes of several cue lanes"
     require(not any(span["attached"] for span in channel_spans),
             f"{where}, one of them a loop-mode 1/3 take without an ANMT block that stays attached after its lane "
             "(SAME_JOINT_RULE), which the engine take lanes do not model (ENGINE_RULE).")
     ordered = sorted(channel_spans, key=lambda span: (span["start"], span["order"]))
+    against = []
     for index, first in enumerate(ordered):
         for second in ordered[index + 1:]:
             if second["start"] >= first["stop"]:
@@ -536,12 +548,13 @@ def _check_shared_channel(joint, prop, channel_spans, sources):
             require(prop == "rotation" or len(same) == 1,
                     f"{where} at once; SAME_JOINT_RULE averages their {prop}, which the engine take lanes do not model "
                     "(ENGINE_RULE).")
-            require(second["order"] > first["order"],
-                    f"{where} at once, the later attached one with the earlier source cue order (ENGINE_RULE).")
+            if second["order"] < first["order"]:  # ATTACH_ORDER_RULE: the later attached one wins
+                against.append({"joint": joint, "property": prop, "earlier": first["event"], "later": second["event"]})
+    return against
 
 
 def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False,
-                  l0_lane_ends=False, take_storage="unrolled", engine=False):
+                  l0_lane_ends=False, take_storage="unrolled", engine=False, unit_lanes=False):
     """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves.
 
     ``l0_lane_ends`` (default off = the previous behaviour, which ends a one-shot activation with its take):
@@ -559,14 +572,20 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     it needs ``l0_lane_ends`` and ``restore_rest_on_removal`` and calls ``base`` with ``bindings="engine"``
     (``sifac_native_stage.SAME_JOINT_RULE``). The receipt gains ``engineRule``. With ``take_storage="stored"`` each
     take is still stored once and every activation plays it at the take speed (``stage_stored_takes.
-    ENGINE_STORED_RULE``: one lane row per window, one held instant per freeze / fade piece).
+    ENGINE_STORED_RULE``: one lane row per window, one held instant per freeze / fade piece). Overlapping cue lanes
+    of one joint channel: the last attached one wins (``ATTACH_ORDER_RULE``; receipt ``attachOrder``).
+
+    ``unit_lanes`` (engine only): the lanes are a unit stage's (``stage_static.UNIT_LANE_RULE``), which have no
+    loop-mode 0 clip_end form, so the engine rules take them without ``l0_lane_ends``.
     """
     require(take_storage in TAKE_STORAGES, "Choose a supported stage take storage.")
     require(type(duration) in (int, float) and isfinite(duration) and 0 < duration <= 900,
             "Choose a native stage playback duration up to 900 seconds.")
-    require(not engine or (l0_lane_ends and restore_rest_on_removal),
+    require(not engine or ((l0_lane_ends or unit_lanes) and restore_rest_on_removal),
             "Engine take lanes need the loop-mode 0 lane ends and the rest restore of loop-mode 3 ANMT takes "
             "(ENGINE_RULE).")
+    require(not unit_lanes or (engine and not l0_lane_ends),
+            "Unit stage lanes have no loop-mode 0 lane end form; they take the engine rules without l0_lane_ends.")
     if base is None:
         base = sifac_native_stage.build_motion_curves
     if engine:
@@ -665,15 +684,18 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                     spans[channel].append({"start": start, "stop": stop, "phase": phase / speed, "repeat": repeat,
                                            "take": name, "length": length / speed, "speed": speed,
                                            "restore": restore, "order": tuple(values["sourceCueOrder"]),
+                                           # ATTACH_ORDER_RULE: the segment winner is the last attached activation
+                                           **({"rank": (start, tuple(values["sourceCueOrder"]))} if engine else {}),
                                            "event": event["id"], "lane": lane["id"],
                                            "runEnd": run_end, "holds": holds,
                                            # SAME_JOINT_RULE: a loop-mode 1/3 main without an ANMT block stays
                                            # attached (frozen) after its lane end
                                            "attached": mode in (1, 3) and name not in material_takes,
                                            **({"finished": True} if finished else {})})
+    attach_order = []
     if engine:
         for (joint, prop), channel_spans in sorted(spans.items()):
-            _check_shared_channel(joint, prop, channel_spans, sources)
+            attach_order += _check_shared_channel(joint, prop, channel_spans, sources)
 
     authored, channels, overrides, pops = [], [], [], []
     stored_channels = []
@@ -750,6 +772,8 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     require(total <= MAX_KEYS, f"The stage transform curves need {total} keys, over MAX_KEYS {MAX_KEYS}. "
                                "Keys are never decimated.")
     receipt = {"rule": RULE, **({"engineRule": ENGINE_RULE} if engine else {}),
+               **({"unitLaneRule": "stage_static.UNIT_LANE_RULE"} if unit_lanes else {}),
+               **({"attachOrder": {"rule": ATTACH_ORDER_RULE, "pairs": attach_order}} if attach_order else {}),
                **({"restoreRule": RESTORE_RULE} if restore_rest_on_removal else {}),
                **({"l0LaneRule": L0_LANE_RULE} if l0_lane_ends else {}),
                **({"l2FinishRule": L2_FINISH_RULE} if any("loop2" in row for row in lanes) else {}),

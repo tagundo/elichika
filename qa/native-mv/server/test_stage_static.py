@@ -15,10 +15,11 @@ from unittest.mock import MagicMock, patch
 import stage_static
 from stage_scene_motion import encode_motion
 from stage_static import (
-    STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_GAPS, UNIT_LANE_RULE,
-    UNIT_CHECK_RULE, UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_PALETTE_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE,
-    SCENE_MODE_RULE, chart_tempo, scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs,
-    unit_material_curves, unit_palette_lanes, unit_program_check, unit_stage_tracks,
+    STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_ENGINE_GAPS, UNIT_ENGINE_RULE,
+    UNIT_GAPS, UNIT_LANE_RULE, UNIT_CHECK_RULE, UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_PALETTE_RULE,
+    UNIT_STAGE_REASON, UNIT_STAGE_RULE, SCENE_MODE_RULE, chart_tempo, scene_mode, stage_cue_tracks,
+    stage_laser_schedule, unit_engine_options, unit_inputs, unit_material_curves, unit_palette_lanes,
+    unit_program_check, unit_stage_tracks,
 )
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
@@ -108,6 +109,12 @@ class StageLaserScheduleTests(unittest.TestCase):
 
 CUE_OPTIONS = {"audio_lead": .5, "tempos": [(0, 500000)], "source_id": "s", "duration": 8., "take_names": {"a"},
                "motion_entries": ["entry"]}
+ENGINE_KIND3 = {"kind3": "fade_driven", "anmt_takes": ["glow"], "take_fps": {"glow": 30.},
+                "take_end_frames": {"glow": 15.}}
+# UNIT_ENGINE_RULE: the compile_unit_cues options of the engine set (without the track of the ending)
+UNIT_ENGINE = {"rate": "engine_double", "take_advance": "engine", "first_update": "dispatch_frame",
+               "kind3": "fade_driven", "anmt_takes": ["glow"], "take_fps": {"glow": 30.},
+               "take_end_frames": {"glow": 15.}, "sub_animation": "engine"}
 UNIT = {"gimmicks": b"gmk", "lasers": b"lsb", "stage_id": "st101", "score": Path("score.pac")}
 
 
@@ -147,9 +154,38 @@ class StageCueUnitTests(unittest.TestCase):
         unit_tracks.assert_not_called()
 
     def test_a_compile_cues_option_without_a_unit_form_is_refused(self):
-        """An engine scene option (prepare_stage passes none for a song that is not an engine song) is not dropped."""
-        with self.assertRaisesRegex(ValueError, r"\['ending', 'rate'\] have no unit form"):
+        """A lane rule option has no unit form, and the engine scene options map only as the whole rule set
+        (UNIT_ENGINE_RULE); neither is dropped."""
+        with self.assertRaisesRegex(ValueError, r"\['loop0'\] have no unit form"):
+            self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), **CUE_OPTIONS, loop0="clip_end")
+        with self.assertRaisesRegex(ValueError, "the whole engine rule set"):
             self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), **CUE_OPTIONS, rate="engine", ending="success")
+
+    def test_the_engine_scene_options_compile_the_unit_program_with_the_unit_engine_options(self):
+        """UNIT_ENGINE_RULE: the whole engine set maps to compile_unit_cues' options with the latch frame of the
+        ending."""
+        scene = {**sifac_stage_program.ENGINE_SCENE_OPTIONS, **ENGINE_KIND3, "ending": "success", "appeal_frame": 5070}
+        with patch.object(sifac_stage_program, "ending_switch_frame", return_value=5071) as switch:
+            _, _, unit_tracks = self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), **CUE_OPTIONS, **scene)
+        switch.assert_called_once_with("timeline", 5070)
+        unit_tracks.assert_called_once_with("timeline", **UNIT, **CUE_OPTIONS, engine=(
+            {**UNIT_ENGINE, "track": "success_latch_on", "latch_frame": 5071},
+            {"rule": UNIT_ENGINE_RULE, "ending": "success", "appealFrame": 5070, "latchFrame": 5071,
+             "track": "success_latch_on"}))
+
+    def test_without_a_switch_frame_or_with_the_fail_ending_the_latch_stays_off(self):
+        scene = {**sifac_stage_program.ENGINE_SCENE_OPTIONS, **ENGINE_KIND3}
+        with patch.object(sifac_stage_program, "ending_switch_frame", return_value=None):
+            options, record = unit_engine_options({**scene, "ending": "success", "appeal_frame": 5070}, "timeline")
+        self.assertEqual((options, record["track"], record["latchFrame"]), (UNIT_ENGINE, "success_latch_off", None))
+        with patch.object(sifac_stage_program, "ending_switch_frame") as switch:
+            options, record = unit_engine_options({**scene, "ending": "fail"}, "timeline")
+        switch.assert_not_called()
+        self.assertEqual((options, record["ending"], record["appealFrame"]), (UNIT_ENGINE, "fail", None))
+        for bad in ({**scene, "ending": "fail", "clock": "nominal"}, {**scene, "ending": "success"},
+                    {**scene, "ending": "fail", "kind3": "none"}):
+            with self.assertRaisesRegex(ValueError, "the whole engine rule set"):
+                unit_engine_options(bad, "timeline")
 
     def test_unit_inputs_read_the_stage_pac_controls(self):
         from webtools.core import sifac_stage_source
@@ -260,6 +296,32 @@ class UnitStageTracksTests(unittest.TestCase):
 
     def test_a_stage_without_laser_data_passes_no_preset_count(self):
         self.assertIsNone(self.tracks(lasers=None)[1]["options"]["laser_presets"])
+
+    def test_the_engine_options_reach_the_unit_program_and_the_receipt(self):
+        """UNIT_ENGINE_RULE: the options of unit_engine_options go to compile_unit_cues; the receipt says them, counts
+        the sub-animation takes and kind-3 clips, and lists the engine gaps."""
+        from webtools.core import sifac_stage_lighting, sifac_stage_unit_program as unit
+
+        lanes = unit_lanes()
+        lanes[2]["events"][0]["values"].update(kind3Clip="fade", subAnimationTake="101_spot01")
+        engine = ({**UNIT_ENGINE, "track": "success_latch_on", "latch_frame": 5070},
+                  {"rule": UNIT_ENGINE_RULE, "ending": "success", "appealFrame": 5070, "latchFrame": 5070,
+                   "track": "success_latch_on"})
+        with patch.object(unit, "compile_unit_cues", return_value=lanes) as compile_unit_cues, \
+                patch.object(unit, "unit_cues", return_value=["unit cue"]), \
+                patch.object(sifac_stage_lighting, "parse_stage_laser_data", return_value={"records": [0] * 9}), \
+                patch.object(stage_static, "chart_tempo", return_value=(None, None, None)):
+            _, receipt = unit_stage_tracks("timeline", b"gmk", b"lsb", stage_id="st101", score="score.pac",
+                                           **CUE_OPTIONS, engine=engine)
+        self.assertEqual(compile_unit_cues.call_args.kwargs, {
+            **CUE_OPTIONS, "clip_lookup": "engine", "stage_group": 1, "laser_presets": 9, "chart_tempo_map": None,
+            "tempo_maps_agree": None, **engine[0]})
+        self.assertEqual(receipt["options"], {
+            "track": "success_latch_on", "rate": "engine_double", "clip_lookup": "engine", "stage_group": 1,
+            "laser_presets": 9, "kind3": "fade_driven", "sub_animation": "engine", "take_advance": "engine",
+            "dispatch_delay_ms": 0, "first_update": "dispatch_frame", "latch_frame": 5070})
+        self.assertEqual(receipt["engine"], {**engine[1], "subAnimationActivations": 1, "kind3Clips": {"fade": 1}})
+        self.assertEqual(receipt["gaps"], list(UNIT_ENGINE_GAPS))
 
 
 class UnitProgramCheckTests(unittest.TestCase):
@@ -590,19 +652,27 @@ class UnitPrepareStageTest(unittest.TestCase):
         self.assertEqual(self.program.call_args.args[2], [{"label": "lane", "events": []}])
         self.assertEqual(receipt["sceneMode"], {"rule": SCENE_MODE_RULE, "stage": "st101", "sceneMode": 1})
 
-    def test_an_engine_song_never_compiles_the_unit_program(self):
-        """op 201-212 refuse an engine song before its cue compile (test_stage_take_engine_lanes); its cue compile
-        gets no unit inputs, so a 'unit_stage_commands' outcome is raised."""
-        from sifac_0540_stage import ENGINE_SONGS
+    def test_the_engine_rules_compile_the_unit_program_with_its_engine_options(self):
+        """prepare_stage(engine_rules='e3') on a unit stage: the unit program gets the engine options
+        (UNIT_ENGINE_RULE) and the takes the engine rules on the unit lanes (unit_lanes, no l0_lane_ends); the lasers
+        are not built (no laser lane compile)."""
+        scene = {**sifac_stage_program.ENGINE_SCENE_OPTIONS, **ENGINE_KIND3, "ending": "success", "appeal_frame": 5070}
+        from webtools.core import sifac_stage_material_motion
 
-        with patch.object(stage_static, "unit_stage_tracks") as unit_tracks, \
-                patch("sifac_0540_stage._engine_scene", return_value=({}, {})), \
-                patch.dict(ENGINE_SONGS, {"0550": {**ENGINE_SONGS["0550"]}}), \
-                self.assertRaisesRegex(NoStageCues, "op 2xx"):
-            self.run_prepare(engine_song="0550", time_varying_takes=True, restore_rest_on_removal=True,
-                             l0_lane_ends=True, loop2="finish_cycle_hold", material_lane_ends=True,
-                             byte_quantized_ramps=True, take_storage="stored")
-        unit_tracks.assert_not_called()
+        with patch("sifac_0540_stage._engine_scene", return_value=(scene, {"rules": {}})), \
+                patch.object(sifac_stage_program, "ending_switch_frame", return_value=5070), \
+                patch.object(sifac_stage_material_motion, "byte_ramp_channels", return_value=[]), \
+                patch.object(sifac_stage_material_motion, "source_lane_fades", return_value=[]):
+            _, _, receipt = self.run_prepare(engine_rules="e3", time_varying_takes=True, restore_rest_on_removal=True,
+                                             l0_lane_ends=True, loop2="finish_cycle_hold", material_lane_ends=True,
+                                             byte_quantized_ramps=True)
+        options, record = self.unit_tracks.call_args.kwargs["engine"]
+        self.assertEqual((options["rate"], options["track"], options["latch_frame"], record["rule"]),
+                         ("engine_double", "success_latch_on", 5070, UNIT_ENGINE_RULE))
+        self.assertEqual({key: self.takes.call_args.kwargs.get(key) for key in ("engine", "unit_lanes", "l0_lane_ends")},
+                         {"engine": True, "unit_lanes": True, "l0_lane_ends": None})
+        self.assertEqual(receipt["engineRules"]["laserLanes"]["built"], False)
+        self.assertTrue(self.materials.call_args.kwargs["removal_hold"])
 
     def test_end_keys_move_only_when_the_duration_rounds_up_in_float32(self):
         from sifac_0540_stage import _clamp_end_keys

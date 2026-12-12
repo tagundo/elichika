@@ -79,7 +79,9 @@ class CommittedRegistry(unittest.TestCase):
             self.assertEqual(stage["pickerStage"], 1000601)
             self.assertEqual(stage["palette"], "centre-member")
             self.assertEqual(stage["compose"]["profile"], "r18c")
-            self.assertNotIn("engineOptions", stage["compose"])  # the engine pass-through is off
+            # the engine rule set E3 for every song on the stage (sifac_0540_stage.ENGINE_RULES_RULE, 2026-12-12)
+            self.assertEqual(stage["compose"]["engineOptions"],
+                             {"prepareStage": {"engine_rules": "e3", "restore_rest_on_removal": True}})
 
     def test_group_defaults(self):
         self.assertEqual(registry.default_stage(self.document, "mu's"), "st011")
@@ -184,9 +186,6 @@ class DataRootAndEntries(unittest.TestCase):
             "files must be exactly": lambda d: d["files"].pop("skinTemplate"),
             "stNNN": lambda d: d["stages"].update({"palace": d["stages"]["st011"]}),
             "not a sifac-stage-registry/1": lambda d: d.update(schema="sifac-stage-registry/0"),
-            # engine_song is per song (it checks the song's own sha256 identity); a stage entry applies to every song.
-            "per-song prepare_stage keywords": lambda d: d["stages"]["st011"]["compose"].update(
-                engineOptions={"prepareStage": {"engine_song": "0510"}}),
             "with a prepareStage object": lambda d: d["stages"]["st011"]["compose"].update(
                 engineOptions={"compileCues": {"rate": "engine_double"}}),
         }

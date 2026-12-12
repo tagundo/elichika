@@ -48,7 +48,8 @@
               "source": "The R18c st011 stage ledger (stage-swap mode of the Daring unprocessed-record ledger generator, song 0510, 663 records)"},
    "palette": "centre-member",
    "compose": {"profile": "r18c", "takeStorage": "auto",
-               "cubeLookup": {"probeMaterial": "dairiseki_mt", "sourceCube": "cubemap"}}
+               "cubeLookup": {"probeMaterial": "dairiseki_mt", "sourceCube": "cubemap"},
+               "engineOptions": {"prepareStage": {"engine_rules": "e3", "restore_rest_on_removal": true}}}
   },
   "st101": {
    "pac": {"path": "stage/st101.pac", "sha256": "86ff80119d8a655ad9ff725fb2d1802477ef16903511461d5a7bdd34cdff5dd7",
@@ -59,7 +60,8 @@
               "sha256": "28a80878adc13f5289867e416167b3804cdaa451198ba7a68bc88edc110cf201",
               "source": "The st101 unit stage ledger (sifac_stage_unit_ledger.py with data/sifac_stage_ledger_decisions_st101.json, from the song 1210 compose report and stage BTLB, 1194 records, 0 unclassified)"},
    "palette": "centre-member",
-   "compose": {"profile": "r18c", "takeStorage": "auto"}
+   "compose": {"profile": "r18c", "takeStorage": "auto",
+               "engineOptions": {"prepareStage": {"engine_rules": "e3", "restore_rest_on_removal": true}}}
   }
  }
 }

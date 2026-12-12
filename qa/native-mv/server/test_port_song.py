@@ -165,6 +165,40 @@ class StageEventRows(unittest.TestCase):
         self.assertFalse([entry for entry in found if "flagmove_max" in entry["record"]],
                          "an alternative-track command must not claim its members were realized")
 
+    def test_success_ending_keeps_3_1_before_the_switch_and_only_3_2_from_it(self):
+        # Engine cues start on the BTL clock, not the nominal frame time: they are matched by their source frame.
+        cues = [{"cue.id": 24, "start": 9.0, "sourceFrame": 60, "sourceTrack": [3, 1], "ending": "success",
+                 "endingSwitchFrame": 100},
+                {"cue.id": 27, "start": 9.5, "sourceFrame": 120, "sourceTrack": [3, 2], "ending": "success",
+                 "endingSwitchFrame": 100}]
+        events = [event(0x10, 299, 60, "03000000"), event(0x20, 299, 120, "03000000"),
+                  event(0x30, 299, 50, "04000000"), event(0x40, 299, 120, "04000000")]
+        found = self.build(events, [(0x10, (3, 1)), (0x20, (3, 1)), (0x30, (3, 2)), (0x40, (3, 2))], cues=cues)
+        tops = {entry["target"]["offset"]: entry for entry in found if entry["kind"] == "stage.op299"}
+        self.assertEqual({offset: entry["state"] for offset, entry in tops.items()},
+                         {0x10: "converted", 0x20: "dropped", 0x30: "dropped", 0x40: "converted"})
+        self.assertIn("at or after the switch frame 100", tops[0x20]["reason"])
+        self.assertIn("from the switch frame 100; this one lies before it", tops[0x30]["reason"])
+        self.assertEqual(tops[0x20]["target"]["switchFrame"], 100)
+        members = {entry["record"].split("/")[-2] + "/" + entry["record"].rsplit("/", 1)[-1]: entry["state"]
+                   for entry in found if entry["kind"] == "stage.gmk.kind1"}
+        self.assertEqual(members, {"op299@0x10/gmk4:grass_ray": "converted",
+                                   "op299@0x40/gmk7:flagmove_max": "converted"})
+        findings, _ = ledger.gate(rows.stage_event_identities("0580", events, tracks(
+            (0x10, (3, 1)), (0x20, (3, 1)), (0x30, (3, 2)), (0x40, (3, 2)))), found)
+        self.assertEqual(findings, [])
+
+    def test_success_ending_without_a_switch_frame_never_runs_the_3_2_track(self):
+        cues = [{"cue.id": 24, "start": 9.0, "sourceFrame": 60, "sourceTrack": [3, 1], "ending": "success",
+                 "endingSwitchFrame": None}]
+        events = [event(0x10, 299, 60, "03000000"), event(0x20, 299, 9000, "03000000"),
+                  event(0x30, 299, 9000, "04000000")]
+        found = self.build(events, [(0x10, (3, 1)), (0x20, (3, 1)), (0x30, (3, 2))], cues=cues)
+        tops = {entry["target"]["offset"]: entry for entry in found if entry["kind"] == "stage.op299"}
+        self.assertEqual({offset: entry["state"] for offset, entry in tops.items()},
+                         {0x10: "converted", 0x20: "converted", 0x30: "dropped"})
+        self.assertIn("never is", tops[0x30]["reason"])
+
 
 class StageLibraryRows(unittest.TestCase):
     # The two reasons of the st011 R18c ledger (song 0510) that quote that song's lane times, verbatim.

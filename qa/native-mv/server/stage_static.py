@@ -71,7 +71,20 @@ UNIT_STAGE_RULE = (
     "track is (3, 1) for the whole song (success_latch_off, like compile_cues without an ending), the take rate 1x "
     "(rate 'unit'), kind3 'none', sub_animation 'unresolved', take_advance 'none', dispatch delay 0. The ledger lane "
     "(LEDGER_RULE) is dropped with stage_lanes and summarized; the stage lanes feed the same take, material curve and "
-    "monitor path as compile_cues lanes. Engine songs (prepare_stage engine_song) keep refusing op 201-212")
+    "monitor path as compile_cues lanes. With the engine rules (prepare_stage engine_rules) the options are those "
+    "of UNIT_ENGINE_RULE instead")
+UNIT_ENGINE_RULE = (
+    "unit stage engine rules (2026-12-12, E3 for every song): with prepare_stage(engine_rules='e3') the compile_cues "
+    "engine scene options map to compile_unit_cues: rate 'engine_double' (SPEED_RULE: values.speed = 2 x "
+    "gimmickSpeed), take_advance 'engine' (TAKE_ADVANCE_RULE, the shared ENGINE_TAKE_ADVANCE_RULE), first_update "
+    "'dispatch_frame', kind3 'fade_driven' with the same ANMT takes, fps and end frames (KIND3_RULE), sub_animation "
+    "'engine' (SUB_ANIMATION_RULE), clip_lookup 'engine' as before, and the track of the ending: ending 'success' "
+    "with a switch frame (sifac_stage_program.ending_switch_frame of F69, the same frame as the op299 lanes) gives "
+    "track 'success_latch_on' with latch_frame = that frame (BRANCH_RULE: (3, 1) before it, (3, 2) from it on); "
+    "no switch frame, or ending 'fail', gives 'success_latch_off' ((3, 1) for the whole song). compile_unit_cues has "
+    "no BTL fire clock or frame-0 window option (DISPATCH_MODEL_RULE: lane onsets stay on the nominal frame time, "
+    "dispatch delay 0), so the unit lanes keep the nominal onsets. The sub-animation takes (values.subAnimationTake "
+    "/ Speed / Stop) and the kind-3 light values have no consumer (ledgered)")
 UNIT_LANE_RULE = (
     "lane rules: compile_cues' source lane rules (loop0 'clip_end' with take_lengths, loop2 'finish_cycle_hold') are "
     "op299 rules with no unit form, so the take and material lanes are the unit lanes themselves: transform takes "
@@ -96,6 +109,22 @@ UNIT_GAPS = (
     "takes run at 1x (rate 'unit'): the engine's 2x gimmick rate and take advance belong to the engine rule set, "
     "which no ordinary port applies yet",
     "track (3, 1) plays for the whole song; the success-branch (3, 2) commands are ledgered (branch_not_selected)",
+    "kind-4 / kind-6 records (efx, particles) have no adapter (sourceEffectPlan effectsRequiringAnAdapter, as for "
+    "op299 songs)",
+    "no device has played a unit stage: the batched device check takes one Aqours song on st101 (the takes move, "
+    "the MV plays to its end, no laser)",
+)
+UNIT_ENGINE_GAPS = (
+    "kind-3 spotlights: kind3 'fade_driven': an ANSK-only clip plays its run-then-fade take "
+    "(stage_scene_takes.ENGINE_RULE), an ANMT clip (its time is the fade value) plays no take "
+    "(sifac_0540_stage.ENGINE_TAKE_FILTER_RULE), and the kind-3 light values have no consumer",
+    "op 2xx colour writes reach the material program only for kind-1 records (UNIT_PALETTE_RULE); the op 210 ray "
+    "colours (values rayColourCodes / rayPaletteIndices) have no consumer because no laser is built "
+    "(UNIT_LASER_RULE), and the colour of a kind-3 record has none",
+    "sub-animations (op 210/212 p[2], SUB_ANIMATION_RULE): resolved to their '<clip>0N' takes "
+    "(values.subAnimationTake), which no consumer plays",
+    "lane onsets on the nominal frame time (no BTL fire clock or frame-0 window in compile_unit_cues, "
+    "UNIT_ENGINE_RULE)",
     "kind-4 / kind-6 records (efx, particles) have no adapter (sourceEffectPlan effectsRequiringAnAdapter, as for "
     "op299 songs)",
     "no device has played a unit stage: the batched device check takes one Aqours song on st101 (the takes move, "
@@ -134,8 +163,33 @@ UNIT_PALETTE_RULE = (
     "activations) and code 1 in 22 (cues 1, 3, 6, 8, 10); 1900 and 1910 command codes 0 / 20 / 21 only, so none "
     "reads the controller")
 _MATERIAL_LIMITS = ("exceeds the material segment limit", "exceeds the material key limit")
-# The compile_cues options the unit program shares; any other one (an engine scene option) has no unit form here.
+# The compile_cues options the unit program shares; the engine scene options map by UNIT_ENGINE_RULE
+# (unit_engine_options); any other one has no unit form here.
 _UNIT_CUE_OPTIONS = ("audio_lead", "tempos", "source_id", "duration", "take_names", "motion_entries")
+_ENGINE_CUE_OPTIONS = ("rate", "clip_lookup", "clock", "frame0", "take_advance", "kind3", "anmt_takes", "take_fps",
+                       "take_end_frames", "ending", "appeal_frame")
+
+
+def unit_engine_options(options, stage_timeline):
+    """(compile_unit_cues options, record) of ``UNIT_ENGINE_RULE`` for the compile_cues engine scene options (the
+    ENGINE_SCENE_OPTIONS set, kind3 'fade_driven' with its ANMT inputs, ending 'success' with appeal_frame or
+    'fail'). Anything else is refused."""
+    from webtools.core import sifac_stage_program
+
+    engine = sifac_stage_program.ENGINE_SCENE_OPTIONS
+    if (any(options.get(key) != value for key, value in engine.items()) or options.get("kind3") != "fade_driven"
+            or options.get("ending") not in ("success", "fail")
+            or (options["ending"] == "success") != (options.get("appeal_frame") is not None)):
+        raise ValueError("The unit stage program takes the engine scene options only as the whole engine rule set "
+                         "(UNIT_ENGINE_RULE).")
+    switch = (sifac_stage_program.ending_switch_frame(stage_timeline, options["appeal_frame"])
+              if options["ending"] == "success" else None)
+    unit = {"rate": "engine_double", "take_advance": "engine", "first_update": "dispatch_frame",
+            "kind3": "fade_driven", **{key: options[key] for key in ("anmt_takes", "take_fps", "take_end_frames")},
+            "sub_animation": "engine",
+            **({"track": "success_latch_on", "latch_frame": switch} if switch is not None else {})}
+    return unit, {"rule": UNIT_ENGINE_RULE, "ending": options["ending"], "appealFrame": options.get("appeal_frame"),
+                  "latchFrame": switch, "track": unit.get("track", "success_latch_off")}
 
 
 def chart_tempo(score):
@@ -226,17 +280,18 @@ def ledger_commands(ledger):
 
 
 def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audio_lead, tempos, source_id, duration,
-                      take_names, motion_entries):
+                      take_names, motion_entries, engine=None):
     """(stage lanes, receipt) of ``UNIT_STAGE_RULE``: ModTools ``compile_unit_cues`` on the stage's gimmick table
     (``gimmicks``: the decoded gimmick_data.gmk; ``lasers``: its laser_data.lsb or None), without the ledger lane,
-    with the commanded colour codes as the kind-1 palette selectors (``unit_palette_lanes``, ``UNIT_PALETTE_RULE``)."""
+    with the commanded colour codes as the kind-1 palette selectors (``unit_palette_lanes``, ``UNIT_PALETTE_RULE``).
+    ``engine``: the (options, record) of ``unit_engine_options`` (``UNIT_ENGINE_RULE``), or None."""
     from webtools.core import sifac_stage_cues, sifac_stage_lighting, sifac_stage_unit_program as unit
 
     group = unit.stage_group(stage_id)
     presets = None if lasers is None else len(sifac_stage_lighting.parse_stage_laser_data(lasers)["records"])
     chart, chart_name, agree = chart_tempo(Path(score))
     options = {"clip_lookup": "engine", "stage_group": group, "laser_presets": presets, "chart_tempo_map": chart,
-               "tempo_maps_agree": agree}
+               "tempo_maps_agree": agree, **(engine[0] if engine is not None else {})}
     lanes = unit.compile_unit_cues(stage_timeline, unit.unit_cues(gimmicks), audio_lead=audio_lead, tempos=tempos,
                                    source_id=source_id, duration=duration, take_names=take_names,
                                    motion_entries=motion_entries, **options)
@@ -249,9 +304,17 @@ def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audi
     outcomes = [row["type"] for event in activations for row in event["values"]["outcomes"]]
     receipt = {
         "rule": UNIT_STAGE_RULE, "reason": UNIT_STAGE_REASON, "stage": stage_id,
-        "options": {"track": "success_latch_off", "rate": "unit", "clip_lookup": "engine", "stage_group": group,
-                    "laser_presets": presets, "kind3": "none", "sub_animation": "unresolved", "take_advance": "none",
-                    "dispatch_delay_ms": 0, "first_update": "dispatch_frame"},
+        "options": {"track": options.get("track", "success_latch_off"), "rate": options.get("rate", "unit"),
+                    "clip_lookup": "engine", "stage_group": group, "laser_presets": presets,
+                    "kind3": options.get("kind3", "none"), "sub_animation": options.get("sub_animation", "unresolved"),
+                    "take_advance": options.get("take_advance", "none"), "dispatch_delay_ms": 0,
+                    "first_update": "dispatch_frame",
+                    **({"latch_frame": options["latch_frame"]} if "latch_frame" in options else {})},
+        **({"engine": {**engine[1],
+                       "subAnimationActivations": sum(1 for event in activations
+                                                      if "subAnimationTake" in event["values"]),
+                       "kind3Clips": _counts(event["values"]["kind3Clip"] for event in activations
+                                             if "kind3Clip" in event["values"])}} if engine is not None else {}),
         "chartTempo": {"chart": chart_name, "mapsAgree": agree, "tempoRows": None if chart is None else len(chart["rows"])},
         "lanes": len(tracks), "activations": len(activations),
         "activationsByKind": _counts(str(event["values"]["sourceCueKind"]) for event in activations),
@@ -270,7 +333,7 @@ def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audi
                    "lanes": sorted({label for label, _ in lasers_dropped}),
                    "presets": sorted({event["values"]["laserIndex"] for _, event in lasers_dropped})},
         "palette": palette,
-        "gaps": list(UNIT_GAPS)}
+        "gaps": list(UNIT_GAPS if engine is None else UNIT_ENGINE_GAPS)}
     return tracks, receipt
 
 
@@ -378,8 +441,9 @@ def stage_cue_tracks(stage_timeline, cues, *, unit=None, **options):
     "score"}) a ``NoStageCues`` 'unit_stage_commands' compiles the unit program (``UNIT_STAGE_RULE``) from the same
     audio lead, tempos, source id, duration, take names and motion entries and gives its stage lanes and its receipt
     (``unit_stage_tracks``; reason 'unit_stage_commands', plus the ``NoStageCues`` message and details); a
-    compile_cues option outside those has no unit form and is refused. Any other outcome, and 'unit_stage_commands'
-    without ``unit``, is raised. The ledger's "reason" tells a static stage from a unit stage."""
+    compile_cues option outside those and the engine scene options (``UNIT_ENGINE_RULE``, ``unit_engine_options``) has
+    no unit form and is refused. Any other outcome, and 'unit_stage_commands' without ``unit``, is raised. The
+    ledger's "reason" tells a static stage from a unit stage."""
     from webtools.core import sifac_stage_program
 
     try:
@@ -391,12 +455,15 @@ def stage_cue_tracks(stage_timeline, cues, *, unit=None, **options):
                         "deviceChecks": [{"check": "staticStage", "rule": STATIC_DEVICE_CHECK}]}
         if unit is None or outcome.reason != UNIT_STAGE_REASON:
             raise
-        extra = sorted(set(options) - set(_UNIT_CUE_OPTIONS))
+        extra = sorted(set(options) - set(_UNIT_CUE_OPTIONS) - set(_ENGINE_CUE_OPTIONS))
         if extra:
             raise ValueError(f"The unit stage program compiles with ModTools' defaults; the compile_cues options "
                              f"{extra} have no unit form here (UNIT_STAGE_RULE).") from outcome
+        scene = {key: options[key] for key in _ENGINE_CUE_OPTIONS if key in options}
+        engine = unit_engine_options(scene, stage_timeline) if scene else None
         tracks, receipt = unit_stage_tracks(stage_timeline, **unit,
-                                            **{key: options[key] for key in _UNIT_CUE_OPTIONS if key in options})
+                                            **{key: options[key] for key in _UNIT_CUE_OPTIONS if key in options},
+                                            **({"engine": engine} if engine is not None else {}))
         receipt["noStageCues"] = {"message": str(outcome), "details": outcome.details}
         return tracks, receipt
 
