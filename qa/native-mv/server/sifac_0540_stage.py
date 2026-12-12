@@ -520,12 +520,6 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
                                            **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
-    from stage_scene_takes import DUPLICATE_BINDING_RULE, collapse_identical_bindings
-
-    # DUPLICATE_BINDING_RULE: a joint property a take binds twice with identical keys is read once (st101 101_kaidan_01)
-    motion_takes, duplicate_bindings = collapse_identical_bindings(stage["motionTakes"])
-    if duplicate_bindings:
-        stage = {**stage, "motionTakes": motion_takes}
     environment = None
     if env_programs is not None:
         from stage_environment_programs import plan_environment_programs
@@ -574,6 +568,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     scene, engine_receipt = {}, None
     if engine_settings is not None:
         scene, engine_receipt = _engine_scene(engine_song, engine_settings, entries, score, stage_timeline)
+    from stage_scene_takes import DUPLICATE_BINDING_RULE, collapse_identical_bindings
+
+    # DUPLICATE_BINDING_RULE: a joint property a take binds twice with identical keys is read once (st101 101_kaidan_01)
+    motion_takes, duplicate_bindings = collapse_identical_bindings(stage["motionTakes"])
+    if duplicate_bindings:
+        stage = {**stage, "motionTakes": motion_takes}
     cue_options = {"audio_lead": lead, "tempos": tempos, "source_id": "sifac-stage", "duration": duration,
                    "take_names": {take.name for take in stage["motionTakes"]} |
                    {take["name"] for take in stage["materialTakes"]}, "motion_entries": entries, **scene}
