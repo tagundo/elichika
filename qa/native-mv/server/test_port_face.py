@@ -203,6 +203,25 @@ class F0AndAccounting(unittest.TestCase):
         _, findings = face.accounting(entry)
         self.assertEqual(len(findings), 2)
 
+    def test_op10_row_states_what_the_lane_plays(self):
+        # 1210 slot 1 shape: 4 authored blinks and 9 of 37 expressions trimmed, so the lane plays 0 and 28
+        cue = {"sourceFacialId": 1125, "index": 5}
+        entry = {"slot": 1, "blinks": [cue] * 28,
+                 "trimmed": [{"kind": "blink"}] * 4 + [{"kind": "expression"}] * 9 + [{"kind": "gaze"}] * 3,
+                 "accounting": {"mergedAway": 0}}
+        coverage = {"blinks": {"boundBlinkCommands": 4, "unsupportedBlinkCommands": 1},
+                    "expressions": {"boundExpressions": 37, "boundIds": {"1115->1": 9, "1125->5": 28}, "unmapped": {},
+                                    "unmappedIds": {}, "extraEyeComponents": 0, "sameIdCuts": 0}}
+        stub = lambda identity, kind, state, **fields: {"record": identity, "kind": kind, "state": state, **fields}  # noqa: E731
+        found = face._op_row(stub, "song:1210/slot1/face/op10", 10, 57, {}, coverage, entry)
+        self.assertIn("0 ordinary blinks on Eye index 1", found["reason"])
+        self.assertIn("of 4 bound: 0 merged into timer blinks, 4 trimmed", found["reason"])
+        self.assertIn("28 eye expressions on their carriers {'1125->5': 28} (of 37 bound: 9 trimmed",
+                      found["reason"])
+        self.assertEqual(found["target"]["onLane"], {"blinks": 0, "expressions": 28,
+                                                     "expressionIds": {"1125->5": 28}, "mergedAway": 0,
+                                                     "trimmed": {"blink": 4, "expression": 9}})
+
     def test_donor_rows_never_strip_a_playing_eye_lane(self):
         donors = rows_module.donor_rows([("/Members/Member1/Eye", "MemberEyeTrack", 1, 4),
                                          ("/Members/Member2/Eye", "MemberEyeTrack", 1, 0),

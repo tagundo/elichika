@@ -954,20 +954,30 @@ def _op_row(row, identity, opcode, count, options, coverage, entry):
         if blinks is None and held is None:
             return row(identity, kind, "deferred", adapter="face options 'blinks' / 'expressions'",
                        reason=f"{count} op 10 rows; the face profile binds none of them.")
+        # The text states what the shipped Eye lane plays (after the merge and the trim), then the derivation.
+        lane = Counter(expression.kind_of(cue) for cue in entry["blinks"])
+        trimmed = Counter(item["kind"] for item in entry.get("trimmed", ()))
+        merged = entry.get("accounting", {}).get("mergedAway", 0)
+        ids = dict(sorted(Counter(f"{cue['sourceFacialId']}->{cue['index']}" for cue in entry["blinks"]
+                                  if expression.kind_of(cue) == "expression").items()))
         text = []
         if blinks is not None:
-            text.append(f"{blinks['boundBlinkCommands']} ordinary blinks bound to Eye index 1 with the source blink "
-                        f"curve ({blinks['unsupportedBlinkCommands']} unsupported envelopes not bound, "
-                        f"{entry.get('accounting', {}).get('mergedAway', 0)} merged into timer blinks)")
+            text.append(f"{lane['blink']} ordinary blinks on Eye index 1 with the source blink curve (of "
+                        f"{blinks['boundBlinkCommands']} bound: {merged} merged into timer blinks, "
+                        f"{trimmed['blink']} trimmed to the lane's clip count; "
+                        f"{blinks['unsupportedBlinkCommands']} unsupported envelopes not bound)")
         if held is not None:
-            text.append(f"{held['boundExpressions']} eye expressions on their carriers {held['boundIds']} (unmapped "
-                        f"{held['unmapped']} ids {held['unmappedIds']}, {held['extraEyeComponents']} extra eye "
-                        f"components, {held['sameIdCuts']} same-id cuts)")
+            text.append(f"{lane['expression']} eye expressions on their carriers {ids} (of "
+                        f"{held['boundExpressions']} bound: {trimmed['expression']} trimmed to the lane's clip count; "
+                        f"unmapped {held['unmapped']} ids {held['unmappedIds']}, {held['extraEyeComponents']} extra "
+                        f"eye components, {held['sameIdCuts']} same-id cuts)")
+        on_lane = {"blinks": lane["blink"], "expressions": lane["expression"], "expressionIds": ids,
+                   "mergedAway": merged, "trimmed": {key: trimmed[key] for key in ("blink", "expression")}}
         return row(identity, kind, "approximated", handler="sifac_native_eye_binding.blink_cues + "
                    "sifac_port_expression.expression_cues",
                    reason=f"{count} op 10 rows: " + "; ".join(text) + ". Lid in proportion to weight, projected "
                           "partial-lid weights and the envelope are not device-checked.",
-                   target={"blinks": blinks, "expressions": held})
+                   target={"blinks": blinks, "expressions": held, "onLane": on_lane})
     if opcode == 20:
         if options["timerBlinks"]:
             return row(identity, kind, "approximated", handler="sifac_native_eye_binding.timer_blink_cues",
