@@ -4,7 +4,7 @@ The synthetic tests always run. Two optional real-data checks read originals in 
   SIFAC_TEST_GROUP_0220_RUN      a port_song WORK of song 0220 that has finished P6 and P3 (steps/P0,P2,P6.json, src/,
                                  cache/timeline.unity3d, p3/body*.unity3d), e.g. the 12-10 pilot run1
   SIFAC_TEST_GROUP_0220_SHA256   the pilot's P7 output sha256 the route must reproduce byte for byte
-  SIFAC_TEST_NOESIS_LINEAGE      tools/ of a noesis-llsifac checkout at 62300fb or later (codex/sifac-group-stage-placement)
+  SIFAC_TEST_NOESIS_LINEAGE      tools/ of a noesis-llsifac checkout at port_song.NOESIS_LINEAGE or later
   SIFAC_TEST_TEMPLATE_NO_STAGE_SLOT  a plaintext Timeline without a /StageEffect/Expert/Control/ slot, e.g. the stock
                                  12035 asset 1203501 Timeline (17 tracks; stock 10015 asset 1001501 has none either).
                                  Neither is picked as a template: template_candidates takes the max-position asset.

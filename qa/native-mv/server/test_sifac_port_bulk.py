@@ -69,6 +69,9 @@ if song == "0004":
                                           "error": "NoStageCues: unit_stage_commands at 12.5 s"}]}))
     print("PortError: The stage compose failed; see p1.log and p1/compose.log")
     sys.exit(1)
+if song == "0001":  # P3 dropped the fan prop root of slot 1
+    (work / "steps" / "P3.json").write_text(json.dumps({"result": {"bodies": [
+        {"position": 1, "droppedTracks": ["sensu_mode_root"]}, {"position": 2, "droppedTracks": []}]}}))
 with timing.open("a") as stream:
     stream.write(json.dumps({"step": "P10", "rc": 0}) + "\n")
 (work / "pack").mkdir(exist_ok=True)
@@ -349,6 +352,8 @@ class Driver(unittest.TestCase):
         self.assertFalse((intake / "0004").exists())
         self.assertTrue(songs["0004"]["pruned"])
         self.assertGreater(songs["0001"]["peakRssBytes"], 0)
+        self.assertEqual(songs["0001"]["droppedTracks"], {"1": ["sensu_mode_root"]})
+        self.assertNotIn("droppedTracks", songs["0002"])
         # one process per song, with the host and stage
         first = self.calls()
         self.assertEqual([call["song"] for call in first], ["0001", "0002", "0003", "0004", "1500"])

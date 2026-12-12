@@ -23,15 +23,17 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   group_template), default suit per slot member, verified stock packs (template Timeline, template
                   bodies, suit models), retarget skeleton per member
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
-  P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement) then
+  P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement,
+                  --drop-unbound-tracks: a track whose bone the slot's rest model lacks is skipped and named in the
+                  result, bodies[].droppedTracks; P12 ledgers each as dropped, sifac_port_motion_rows) then
                   sifac_anim_to_bundle (the converter's node-scaling gate); the 250 MB .anim is hashed and deleted
   P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach; group (more
                   than one slot): sifac_port_group_timeline on the template with the same member count (camera, one
                   lip lane per slot, every donor muted, the stage slot kept for P1, MemberScale detached). A template
                   without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError); 10015
                   first gets its stage slot (sifac_port_template_pick.ready_template, decision D13 (나)). Both
-                  forms need the noesis tools of the codex/sifac-group-stage-placement lineage (62300fb or later):
-                  require_noesis_lineage refuses any other tools tree before P7 runs
+                  forms need the noesis tools of the codex/sifac-group-stage-placement lineage (NOESIS_LINEAGE or
+                  later): require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
@@ -59,6 +61,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -359,6 +362,8 @@ def p3_motion(run):
         rest = Path(c["inputs"]["p0"]) / c["inputs"]["restModels"][str(chara)]
         clip = p2["fetched"][f"body{position}"]["clip"]
         anim = out / f"body{position}.anim"
+        report = out / f"dropped{position}.json"
+        report.unlink(missing_ok=True)
         blender = c.get("blender")
         check(blender and Path(blender).is_file(), "P3 needs the Blender 4.3.2 host (config 'blender'); gap G6.")
         command = [blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python",
@@ -366,18 +371,49 @@ def p3_motion(run):
                    "--skeleton", str(run.path("cache", f"skeleton-{member}.json")), "--format", "anim",
                    "--out", str(anim), "--name", clip, "--start", str(int(music["sourceFrameAtAudioZero"])),
                    "--audio-samples", str(p6["sourceFrames"]), "--audio-rate", str(p6["sourceRate"]),
-                   "--source-stage-placement"]
+                   "--source-stage-placement", "--drop-unbound-tracks", str(report)]
         with open(out / f"retarget{position}.log", "w") as log:
             done = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd="/", timeout=3600)
-        check(done.returncode == 0, f"retarget of slot {position} failed")
+        check(done.returncode == 0,
+              f"retarget of slot {position} failed: {last_error(out / f'retarget{position}.log')}")
+        dropped = dropped_report(report, motion, rest)
         run_trusted(c, [noesis], noesis / "sifac_anim_to_bundle.py",
                     ["--template", run.path("cache", f"body{position}.unity3d"), "--anim", anim,
                      "--out", out / f"body{position}.unity3d", "--target", clip], out / f"inject{position}.log")
         anim_sha = file_sha256(anim)
         anim.unlink()  # 250 MB intermediate: hashed, then deleted (disk)
         results.append({"position": position, "clip": clip, "animSha256": anim_sha,
-                        "body": file_sha256(out / f"body{position}.unity3d")})
+                        "body": file_sha256(out / f"body{position}.unity3d"), "motion": motion.name,
+                        "restModel": rest.name, "droppedTracks": [item["bone"] for item in dropped],
+                        "droppedKeys": {item["bone"]: item["keys"] for item in dropped}})
     return {"bodies": results}
+
+
+DROPPED_SCHEMA = "sifac-dropped-tracks/1"
+
+
+def dropped_report(path, motion, rest):
+    """The dropped[] rows of the retarget's --drop-unbound-tracks report (schema sifac-dropped-tracks/1: motion,
+    sourceRest, take, activeTracks, boundTracks, dropped[{bone, track, keys}]) for this slot's motion and rest model."""
+    check(Path(path).is_file(), f"the retarget wrote no dropped-track report {Path(path).name}")
+    document = json.loads(Path(path).read_text())
+    check(document.get("schema") == DROPPED_SCHEMA and document.get("motion") == Path(motion).name
+          and document.get("sourceRest") == Path(rest).name,
+          f"{Path(path).name} is not the {DROPPED_SCHEMA} report of {Path(motion).name} on {Path(rest).name}")
+    dropped = document["dropped"]
+    check(document["boundTracks"] == document["activeTracks"] - len(dropped) > 0,
+          f"{Path(path).name}: the bound and dropped track counts disagree")
+    return dropped
+
+
+def last_error(log):
+    """The last exception line of a tool log (the reason a Blender retarget failed), or "see <log>"."""
+    try:
+        lines = Path(log).read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    found = [line.strip() for line in lines if re.match(r"\A[A-Za-z_][\w.]*(Error|Exception):", line.strip())]
+    return found[-1] if found else f"see {Path(log).name}"
 
 
 def p6_audio(run):
@@ -396,16 +432,18 @@ def p6_audio(run):
     return json.loads(log.strip().splitlines()[-1])
 
 
-# The noesis-llsifac commit that added sifac_port_timeline._detach_member_scale (branch
-# codex/sifac-group-stage-placement). Both P7 forms import it from the host's tools.noesisTools.
-NOESIS_LINEAGE = "62300fb"
+# The oldest noesis-llsifac commit (branch codex/sifac-group-stage-placement) the port runs on: 62300fb added
+# sifac_port_timeline._detach_member_scale, which both P7 forms import from the host's tools.noesisTools, and dc3088a
+# the retarget's --drop-unbound-tracks, which P3 passes.
+NOESIS_LINEAGE = "dc3088a"
 
 
 def require_noesis_lineage(tools):
     """The host's noesis tools must carry sifac_port_timeline._detach_member_scale (noesis 62300fb, branch
-    codex/sifac-group-stage-placement). A git checkout must contain 62300fb; any tree must define the function. A tree
-    inside a git work tree is checked as a checkout: its sifac_port_timeline.py must be tracked there (a plain copy
-    inside another repository is refused, with that repository named), and git must be installed.
+    codex/sifac-group-stage-placement). A git checkout must contain NOESIS_LINEAGE (dc3088a, on top of 62300fb: P3's
+    --drop-unbound-tracks); any tree must define the function. A tree inside a git work tree is checked as a
+    checkout: its sifac_port_timeline.py must be tracked there (a plain copy inside another repository is refused, with
+    that repository named), and git must be installed.
     Returns {path, sifacPortTimelineSha256, head or None} for the P7 receipt."""
     tools = Path(tools)
     module = tools / "sifac_port_timeline.py"
@@ -757,6 +795,10 @@ def p12_ledger(run):
                         ({f"song:{song}/slot{position}/formation" for position, _, _ in p2["roster"]}
                          if formation is not None else set()) |
                         {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
+    import sifac_port_motion_rows  # the authored motion tracks P3 dropped (rows and their record identities)
+    motion_rows, motion_records = sifac_port_motion_rows.dropped_track_rows(song, run.state["P3"])
+    all_rows += motion_rows
+    enumerated = sorted({*enumerated, *motion_records})
     pack_timeline = _pack_timeline(run)
     donors = donor_rows(timeline_tracks(pack_timeline))
     document = ledger.document(song, all_rows, enumerated, donors=donors)

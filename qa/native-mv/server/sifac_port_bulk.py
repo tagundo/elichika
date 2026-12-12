@@ -20,11 +20,12 @@ song from its step receipts, and the driver resumes over the list: a song whose 
 stage (and the same --until) is skipped unless --redo. After every song the summary is rewritten (atomically) with
 each song's status ("ok", "gates-failed", "failed", "timeout"), stage, failing step (PC: the config derive, which holds
 the source and stage refusals), failure message (for a P1 failure, the failing phase of the compose report), the P1
-take storage (the compose report's takeStorage), the peak resident memory of the song's process tree, pack and gate
-results, and the failures grouped by cause (the step and the message with the song id, hashes, paths and free-standing
-numbers folded). A song that fails at P9 or later after P1 composed stored takes gets the cause prefix STORED_TAKES:
-the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take tracks yet, so these songs
-group under that cause instead of under its unrelated-looking message.
+take storage (the compose report's takeStorage), the authored motion tracks P3 dropped per slot (droppedTracks: bones
+the slot's rest model lacks; the song's ledger has a row for each), the peak resident memory of the song's process
+tree, pack and gate results, and the failures grouped by cause (the step and the message with the song id, hashes,
+paths and free-standing numbers folded). A song that fails at P9 or later after P1 composed stored takes gets the
+cause prefix STORED_TAKES: the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take
+tracks yet, so these songs group under that cause instead of under its unrelated-looking message.
 
 Disk: a song that reached a pack ("ok" or "gates-failed") keeps only KEEP in its WORK (the pack, the config, receipts,
 ledger, gates, the compose report); a "failed" or "timeout" song keeps only FAILED_KEEP (the config, the step receipts,
@@ -153,6 +154,16 @@ def take_storage(work):
         return json.loads((Path(work) / "p1/compose/report.json").read_text()).get("takeStorage")
     except (OSError, ValueError, AttributeError):
         return None
+
+
+def dropped_tracks(work):
+    """{slot: [bone, ...]} of the authored motion tracks P3 dropped (sifac_anim_retarget --drop-unbound-tracks; the P3
+    receipt's bodies[].droppedTracks), for the slots that dropped any; {} without a P3 receipt."""
+    try:
+        bodies = json.loads((Path(work) / "steps/P3.json").read_text())["result"]["bodies"]
+        return {str(body["position"]): body["droppedTracks"] for body in bodies if body.get("droppedTracks")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 def prune(work, keep=KEEP, suffixes=KEEP_SUFFIXES):
@@ -389,6 +400,9 @@ def run_song(song, stage, args, log):
     storage = take_storage(work)
     if storage is not None:
         row["takeStorage"] = storage
+    dropped = dropped_tracks(work)
+    if dropped:
+        row["droppedTracks"] = dropped
     if rc is None:
         return {**row, "status": "timeout", "step": None, "error": f"timed out after {args.timeout} s",
                 "cause": "timeout"}

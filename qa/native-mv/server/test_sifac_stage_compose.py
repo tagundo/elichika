@@ -279,7 +279,7 @@ class Daring0510OnSt011(unittest.TestCase):
             self.assertEqual(report["takeStorage"], {"rule": "auto", "used": "unrolled"})
             self.assertEqual(report["controllerPalette"], {"argument": [6, 6], "used": [6, 6]})
             self.assertTrue(report["diffusion"]["applied"])
-            self.assertEqual(report["toolchain"]["pins"]["noesis"], "0408763b2f75250d2c806452fc0dca9ecc49d2a6")
+            self.assertEqual(report["toolchain"]["pins"]["noesis"], "dc3088a856a5509cc9eb862c331170b70e899859")
             self.assertEqual(sorted(path.name for path in (out / "layers").iterdir()),
                              ["r6-stage.unity3d", "r6-stage.unity3d.json"])
 
