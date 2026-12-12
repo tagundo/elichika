@@ -407,9 +407,10 @@ ENGINE_SONGS = {
              "rows": {"finished": 0, "restoreAtEnd": 0, "window": 7}, "groups": 1, "timelineClips": 8, "K1": 7,
              "K2": 34818, "K3": 8775, "K4": 707756, "unrolledKeys": 183165,
              "updates": {"rest": 105528, "window": 60696, "hold": 0}},
+    # All 20 windows play motion. No rest window means no preloaded rest clip (7,232 bytes).
     "0340": {"activations": {**_NONE, "loopMode1": 4},
              "rows": {"finished": 0, "restoreAtEnd": 0, "window": 20}, "groups": 1, "timelineClips": 20, "K1": 0,
-             "K2": 8256, "K3": 3620, "K4": 176776, "unrolledKeys": 130720,
+             "K2": 8256, "K3": 3620, "K4": 169544, "unrolledKeys": 130720,
              "updates": {"rest": 0, "window": 230790, "hold": 0}},
 }
 

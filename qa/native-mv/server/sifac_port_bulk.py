@@ -22,9 +22,9 @@ the source and stage refusals), failure message (for a P1 failure, the failing p
 take storage (the compose report's takeStorage), the authored motion tracks P3 dropped per slot (droppedTracks: bones
 the slot's rest model lacks; the song's ledger has a row for each), the peak resident memory of the song's process
 tree, pack and gate results, and the failures grouped by cause (the step and the message with the song id, hashes,
-paths and free-standing numbers folded). A song that fails at P9 or later after P1 composed stored takes gets the
-cause prefix STORED_TAKES: the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take
-tracks yet, so these songs group under that cause instead of under its unrelated-looking message.
+paths and free-standing numbers folded). A P9 failure after stored takes were composed
+gets the STORED_TAKES prefix for diagnosis. Its actual exception remains in the summary. Full runs verify the
+pack size and SHA-256 before treating it as complete or using it as a neighbour. --until P11 checks the gates.
 
 Kept (delivered): the songs of KEPT_DELIVERED (0340, 0510, 0540, 0550) already shipped as hand-made packs (R19,
 R18c, R29, R6; handover 2026-12-12: "the hand-made packs stay as they are and leave the bulk manifest"). The driver
@@ -48,7 +48,7 @@ Fresh WORK: port_song refuses a WORK whose config.json differs from the config i
 config"), and a failed song's WORK keeps its config.json, so a re-run after the host, the registry or the derive changed
 would fail at PC forever. A song whose previous row is "failed" or "timeout" and whose WORK was pruned (nothing left to
 resume) starts in a fresh WORK; a run refused with "holds another config" is started once more in a fresh WORK. The old
-WORK's FAILED_KEEP files and logs are archived under WORK_ROOT/logs/ID.work-<UTC>/ and the WORK and its intake are
+WORK's KEEP files and logs are archived under WORK_ROOT/logs/ID.work-<UTC>/ and the WORK and its intake are
 deleted (with --keep-work both are renamed to *.stale-<UTC> instead); logs/ID.log keeps every section. The row records
 it under freshWork (the reason, the archive or the renamed paths, and the previous row's status, step and error).
 
@@ -102,8 +102,7 @@ SONG_WORK_BYTES = 3 << 29  # 1.5 GiB
 # 0510 compose alone 2.9 GiB; 5 GiB leaves room for larger group songs, which were not measured.
 PEAK_RSS_BYTES = 5 << 30
 KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL of a timed-out song's process group
-STORED_TAKES = ("stored takes (P1 composed stored takes, whose timeline tracks the P9 native timeline validator does "
-                "not accept yet)")
+STORED_TAKES = "stored takes (P1 composed stored takes)"
 _STEP = re.compile(r"\A(PC|PI|P\d+)\Z")
 STALE_CONFIG = "holds another config"  # port_song derive_config: the WORK's config.json is not the derived one
 NEIGHBOURS = 2  # other ports on the same stage G-INSTALL installs first; one shows a shared row, two vary the cast
