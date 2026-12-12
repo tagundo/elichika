@@ -34,6 +34,14 @@ group song) are gone. Either way its intake directory (<host dataRoot>/ID/<WORK 
 from the receipts whose outputs are still there and rebuilds the rest. --until keeps everything of a song that
 reached the step (a later run resumes it); --keep-work keeps everything of every song.
 
+Fresh WORK: port_song refuses a WORK whose config.json differs from the config it derives now ("holds another
+config"), and a failed song's WORK keeps its config.json, so a re-run after the host, the registry or the derive changed
+would fail at PC forever. A song whose previous row is "failed" or "timeout" and whose WORK was pruned (nothing left to
+resume) starts in a fresh WORK; a run refused with "holds another config" is started once more in a fresh WORK. The old
+WORK's FAILED_KEEP files and logs are archived under WORK_ROOT/logs/ID.work-<UTC>/ and the WORK and its intake are
+deleted (with --keep-work both are renamed to *.stale-<UTC> instead); logs/ID.log keeps every section. The row records
+it under freshWork (the reason, the archive or the renamed paths, and the previous row's status, step and error).
+
 Space: before each song the driver checks the free space of the work root and of the intake root (host dataRoot)
 against --min-free (default: the host's diskFloorBytes, port_song's own floor, plus SONG_WORK_BYTES, one group song's
 WORK), and the memory headroom of its cgroup (the lowest limit minus usage up the cgroup v1 or v2 hierarchy, with the
@@ -80,6 +88,7 @@ KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL of a timed-out song's pro
 STORED_TAKES = ("stored takes (P1 composed stored takes, whose timeline tracks the P9 native timeline validator does "
                 "not accept yet)")
 _STEP = re.compile(r"\A(PC|PI|P\d+)\Z")
+STALE_CONFIG = "holds another config"  # port_song derive_config: the WORK's config.json is not the derived one
 
 
 def utc():
@@ -117,8 +126,7 @@ def failure(work, log, song, since=0):
         row = json.loads(line)
         if str(row.get("rc", "")).startswith("failed"):
             step = row["step"]
-    if step is None and not (Path(work) / "config.json").is_file():
-        step = "PC"
+    no_config = step is None and not (Path(work) / "config.json").is_file()
     message = None
     if Path(log).is_file():
         lines = Path(log).read_text(errors="replace").splitlines()
@@ -130,6 +138,8 @@ def failure(work, log, song, since=0):
         if message is None:
             tail = [line for line in lines[start + 1:] if line.strip()]
             message = tail[-1].strip() if tail else "no output"
+    if no_config or step is None and message is not None and STALE_CONFIG in message:
+        step = "PC"
     compose = compose_failure(Path(work) / "p1/compose/report.json") if step == "P1" else None
     return step, compose or message or "no log"
 
@@ -226,6 +236,41 @@ def cleanup(work, row, args):
         if intake.parent.is_dir() and not any(intake.parent.iterdir()):
             intake.parent.rmdir()
     row["pruned"] = True
+
+
+def fresh_work(work, logs, song, *, reason, previous=None, keep_work=False):
+    """Clear a failed song's WORK and intake so port_song starts it fresh (module docstring, Fresh WORK); returns the
+    row's freshWork record."""
+    work = Path(work)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    intake = intake_dir(work)
+    record = {"utc": utc(), "reason": reason}
+    if previous:
+        record["previous"] = {key: previous.get(key) for key in ("status", "step", "error", "endUtc")}
+    if keep_work:
+        record["movedTo"] = str(work.rename(work.with_name(f"{work.name}.stale-{stamp}")))
+        if intake is not None and intake.exists():
+            record["intakeMovedTo"] = str(intake.rename(intake.with_name(f"{intake.name}.stale-{stamp}")))
+        return record
+    archive = Path(logs) / f"{song}.work-{stamp}"
+    kept = [Path(item) for item in FAILED_KEEP if (work / item).exists()]
+    kept += [path.relative_to(work) for path in work.rglob("*")
+             if path.name.endswith(KEEP_SUFFIXES) and path.is_file() and not path.is_symlink()]
+    for rel in dict.fromkeys(kept):
+        target = archive / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if (work / rel).is_dir():
+            shutil.copytree(work / rel, target, symlinks=True, dirs_exist_ok=True)
+        else:
+            shutil.copy2(work / rel, target)
+    archive.mkdir(parents=True, exist_ok=True)
+    record["archive"] = str(archive)
+    shutil.rmtree(work)
+    if intake is not None and intake.exists():
+        shutil.rmtree(intake)
+        if intake.parent.is_dir() and not any(intake.parent.iterdir()):
+            intake.parent.rmdir()
+    return record
 
 
 def existing(path):
@@ -520,8 +565,18 @@ def run_all(args, order, stages):
             print(f"{utc()} stopped before {song}: {short}", file=sys.stderr, flush=True)
             return 3
         print(f"{utc()} {song} {stages[song]}", flush=True)
-        row = run_song(song, stages[song], args, logs / f"{song}.log")
-        cleanup(args.work_root / song, row, args)
+        work, log, fresh = args.work_root / song, logs / f"{song}.log", None
+        if work.exists() and done.get("status") in ("failed", "timeout") and done.get("pruned"):
+            fresh = fresh_work(work, logs, song, reason=f"the previous run {done['status']}; its WORK was pruned",
+                               previous=done, keep_work=args.keep_work)
+        row = run_song(song, stages[song], args, log)
+        if fresh is None and row["status"] == "failed" and STALE_CONFIG in (row.get("error") or ""):
+            fresh = fresh_work(work, logs, song, reason=f"port_song refused the WORK: {row['error']}", previous=row,
+                               keep_work=args.keep_work)
+            row = run_song(song, stages[song], args, log)
+        if fresh is not None:
+            row["freshWork"] = fresh
+        cleanup(work, row, args)
         summary["songs"][song] = row
         write_summary(args.summary, summary)
         print(f"{utc()} {song} {row['status']} {row.get('error') or ''}", flush=True)
