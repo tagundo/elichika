@@ -267,6 +267,98 @@ class PrepareStageOptionTests(unittest.TestCase):
         with patch.object(stage_node_fade, "MAX_KEYS", 3), self.assertRaisesRegex(ValueError, "not below 3"):
             self.run_prepare(source_render_states=True, node_near_fade=True)
 
+    def test_receipt_carries_the_preroll_decision(self):
+        (_, _, receipt), _, _ = self.run_prepare(source_render_states=True, node_near_fade=True)
+        self.assertNotIn("preroll", receipt["nodeNearFades"])
+        decision = {"rule": stage_node_fade.PREROLL_RULE, "refused": "r", "nodes": [{"node": "Root"}]}
+        plain = stage_node_fade.compile_near_fades
+        with patch.object(stage_node_fade, "compile_near_fades",
+                          side_effect=lambda *args, **kwargs: {**plain(*args, **kwargs), "preroll": decision}):
+            (_, _, receipt), _, _ = self.run_prepare(source_render_states=True, node_near_fade=True)
+        self.assertEqual(receipt["nodeNearFades"]["preroll"], decision)
+
+
+class PrerollRuleTests(unittest.TestCase):
+    """stage_node_fade.compile_near_fades: the ModTools simulation, with PREROLL_RULE where ModTools refuses."""
+
+    START, FRAMES = 40, 120
+    ROW = {"node": "Ray", "nodeIndex": 3, "drawEntry": 1, "material": "ray_mt", "near": 5., "centre": [0., 0., 0.],
+           "localCentre": [0., 0., 0.], "chain": ["Ray", "Root"], "poseTracks": [], "sincosUlpShift": 0.,
+           "poseDeviation": 0.}
+
+    def compile(self, xs, frames=FRAMES, start=START):
+        """Run the wrapper on a stand-in camera: camera frame f sits at (xs[f], 0, 0), the node centre at 0."""
+        keys = [(frame, 0, float(x), 0., 0.) for frame, x in enumerate(xs)]
+        found = {"nodes": [dict(self.ROW)], "unresolved": [], "inert": []}
+        with patch.object(sifac_stage_node_fade, "near_fade_nodes", return_value=found), \
+                patch.object(sifac_stage_node_fade, "read_bscm_positions", return_value=keys):
+            return stage_node_fade.compile_near_fades(b"bml", b"mad", b"cam", motions={}, camera_start_frame=start,
+                                                      frames=frames)
+
+    @staticmethod
+    def song_alpha(xs, start=START, frames=FRAMES, initial=255):
+        distances = [x * x for x in xs[start:start + frames]]
+        return sifac_stage_node_fade.simulate(5., distances, initial=initial)
+
+    def test_without_a_preroll_frame_inside_it_is_the_modtools_document(self):
+        xs = [50.] * self.START + [1.] * 30 + [50.] * (self.FRAMES - 30)
+        compiled = self.compile(xs)
+        self.assertNotIn("preroll", compiled)
+        self.assertEqual(compiled["nodes"][0]["alpha"], self.song_alpha(xs))
+        self.assertEqual((compiled["cameraStartFrame"], compiled["frames"]), (self.START, self.FRAMES))
+
+    def test_inside_through_the_preroll_starts_at_the_simulated_alpha(self):
+        # 0340 Godray_18..20 shape: the camera is inside from camera frame 0 until 20 frames into the song.
+        xs = [1.] * (self.START + 20) + [50.] * (self.FRAMES - 20)
+        compiled = self.compile(xs)
+        node, = compiled["nodes"]
+        whole = sifac_stage_node_fade.simulate(5., [x * x for x in xs])
+        self.assertEqual(node["alpha"], whole[self.START:])
+        self.assertEqual(node["alpha"][:21], [0] * 20 + [16])
+        self.assertEqual(node["linearKeys"], sifac_stage_node_fade.linear_keys(node["alpha"]))
+        self.assertEqual((compiled["cameraStartFrame"], compiled["frames"]), (self.START, self.FRAMES))
+        self.assertEqual((node["framesInside"], node["framesZero"], node["minimumDistanceFrame"]), (20, 20, 0))
+        self.assertEqual((node["minimumDistance"], node["prerollMinimumDistance"]), (1., 1.))
+        preroll = compiled["preroll"]
+        self.assertEqual(preroll["rule"], stage_node_fade.PREROLL_RULE)
+        self.assertTrue(preroll["refused"].startswith("The MV camera is inside the near distance of 'Ray'"))
+        other = self.song_alpha(xs)
+        differ = [frame for frame in range(self.FRAMES) if node["alpha"][frame] != other[frame]]
+        self.assertEqual(differ, list(range(15)))
+        self.assertEqual(preroll["nodes"], [{
+            "node": "Ray", "near": 5., "prerollFrames": self.START, "prerollFramesInside": self.START,
+            "songFrame0Inside": True, "alphaAtSongFrame0": 0, "alphaAtSongFrame0WithoutPreroll": 239,
+            "differingSongFrames": 15, "firstDifferingSongFrame": 0, "lastDifferingSongFrame": 14}])
+
+    def test_leaving_just_before_the_song_fades_back_in(self):
+        # 0340 Godray_24 shape: inside until 5 frames before song frame 0.
+        xs = [1.] * (self.START - 5) + [50.] * (self.FRAMES + 5)
+        compiled = self.compile(xs)
+        node, = compiled["nodes"]
+        self.assertEqual(node["alpha"][:11], [96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 255])
+        row, = compiled["preroll"]["nodes"]
+        self.assertEqual((row["songFrame0Inside"], row["alphaAtSongFrame0"], row["alphaAtSongFrame0WithoutPreroll"],
+                          row["differingSongFrames"], row["lastDifferingSongFrame"]), (False, 96, 255, 10, 9))
+
+    def test_an_early_preroll_visit_is_recorded_and_changes_nothing(self):
+        xs = [1.] * 10 + [50.] * (self.START - 10 + self.FRAMES)
+        compiled = self.compile(xs)
+        self.assertEqual(compiled["nodes"][0]["alpha"], self.song_alpha(xs))
+        row, = compiled["preroll"]["nodes"]
+        self.assertEqual((row["prerollFramesInside"], row["alphaAtSongFrame0"], row["differingSongFrames"],
+                          row["firstDifferingSongFrame"]), (10, 255, 0, None))
+
+    def test_a_preroll_decision_inside_the_centre_tolerance_is_still_refused(self):
+        xs = [1.] * 10 + [5.] + [50.] * (self.START - 11 + self.FRAMES)
+        with self.assertRaisesRegex(ValueError, "at song frame 10; the decision is closer than the centre tolerance"
+                                                r".* \(near-fade pre-roll rule: .* song frame 0 is camera frame 40\)"):
+            self.compile(xs)
+
+    def test_other_refusals_are_not_answered(self):
+        xs = [1.] * self.START + [50.] * (self.FRAMES - 1)  # the camera ends one frame before the song does
+        with self.assertRaisesRegex(ValueError, "ends before the last song frame"):
+            self.compile(xs)
+
 
 @unittest.skipUnless(_STOCK, "Set ELICHIKA_TEST_STAGE_BLEND_STOCK (see test_stage_material_blend).")
 class StockNodeAlphaTests(unittest.TestCase):

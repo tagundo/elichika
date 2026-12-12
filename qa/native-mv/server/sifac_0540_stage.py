@@ -394,8 +394,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     sets the near-camera fade (w2 & 4, node flag 0x800) gets the eboot rule simulated on that camera at 60 Hz
     (``webtools.core.sifac_stage_node_fade``, R18 D1c c14), centred on the draw's bounding sphere in stage space
     (ANALYSIS2 2026-12-11 A1: entry+0x80 = sphere centre x world matrix, with the stage PAC's BMA members as the
-    motions; a node whose centre is unresolved refuses the stage) and baked into one linear ``_NodeAlpha`` material curve
-    on its renderer (``stage_node_fade``; motion ``nodeAlphaCurves``, installed by ``install(node_alpha=True)``).
+    motions; a node whose centre is unresolved refuses the stage; a camera inside a near distance before song frame 0
+    is decided by ``stage_node_fade.PREROLL_RULE``, receipt ``nodeNearFades.preroll``) and baked into one linear
+    ``_NodeAlpha`` material curve on its renderer (``stage_node_fade``; motion ``nodeAlphaCurves``, installed by
+    ``install(node_alpha=True)``).
     The builtin unlit program multiplies ``_NodeAlpha`` into the alpha; the cue-fade curves are unchanged. The
     transform, material and node alpha keys together must stay below ``MAX_KEYS`` (no decimation). The receipt
     gains ``nodeNearFades``.
@@ -695,7 +697,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     blend = order = None
     near_fades = None
     if node_near_fade is not None:
-        from stage_node_fade import node_alpha_curves
+        from stage_node_fade import compile_near_fades, node_alpha_curves
         from webtools.core import sifac_stage_node_fade
 
         members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
@@ -703,7 +705,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         # quaternion, and a time-varying one leaves the centre unresolved (the stage is then refused).
         motions = sifac_stage_source.read_motion_members(pac, expected_sha256=stage["sha256"])
         camera = node_near_fade["camera"].read_bytes()
-        compiled = sifac_stage_node_fade.compile_near_fades(
+        compiled = compile_near_fades(  # stage_node_fade.PREROLL_RULE where ModTools refuses a pre-roll frame
             members["bml"], members["mad"] or b"", camera, motions=motions,
             camera_start_frame=node_near_fade["cameraStartFrame"], frames=sifac_stage_node_fade.song_frames(duration))
         node_curves, node_rows = node_alpha_curves(compiled, stage["hierarchy"], duration, transforms)
@@ -713,7 +715,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                       "motionSha256": {name: sha256(data).hexdigest() for name, data in sorted(motions.items())},
                       "cameraSha256": sha256(camera).hexdigest(),
                       "cameraKeys": compiled["cameraKeys"], "cameraStartFrame": compiled["cameraStartFrame"],
-                      "frames": compiled["frames"], "nodes": node_rows, "inert": compiled["inert"]}
+                      "frames": compiled["frames"], "nodes": node_rows, "inert": compiled["inert"],
+                      **({"preroll": compiled["preroll"]} if "preroll" in compiled else {})}
     render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
                      if source_render_states or source_draw_order else None)
     if source_render_states:
