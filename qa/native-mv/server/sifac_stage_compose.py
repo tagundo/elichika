@@ -29,14 +29,20 @@ Phases (each recorded in OUTDIR/compose/report.json; a failing phase stops the r
                    the take storage rule and the engine options. Its own cue compile (compile_cues on the song's BTLB
                    with the stage's motion archive entries and, with the profile's lane rules, the take lane ends; the
                    D02 static stage route, stage_static, for a song that gives the stage no stage command) is the
-                   song's cue program. An Aqours / Saint Snow stage (op 2xx unit commands) stops here with NoStageCues
-                   unit_stage_commands until the unit stage command compiler is wired
+                   song's cue program. An Aqours / Saint Snow song on st101-st112 (op 2xx unit commands) compiles
+                   with the unit stage program (stage_static.UNIT_STAGE_RULE, receipt unitStageProgram)
   cue_table        the cue events P1 and P12 read, taken from the cue tracks prepare_stage plays: it hands them to its
                    module function _transform_curves (the take curves), and the compose records that argument
                    (recorded_take_tracks). So the table is the cue program prepare_stage plays, with every cue option
                    it applied (the engine options included) and the take lane ends; nothing compiles the cues a second
                    time. A song whose cues read the gameplay controller palette (kind-1 cues with materialPalette
-                   selectorMode 1) is refused when the palette rule gave no value
+                   selectorMode 1) is refused when the palette rule gave no value. "stageLedger" labels a cue program
+                   that is not an op 299 one by its reason: kind "unit" (stage_static.UNIT_STAGE_RULE: its counts,
+                   palette receipt, gaps, material budget and the per-command ledger of the commands without an
+                   activation) or "static" (stage_static.STATIC_STAGE_RULE; "staticStage" stays as before). The rows
+                   of a unit cue program carry each activation's op code, timeline event index, commanded colour code,
+                   palette index, material palette selector (the commanded code; 1 = the controller) and outcome names
+                   (cue_rows unit=True)
   install          stage_timeline_transforms.install on the P7 Timeline (node alpha on; the skin template is the
                    laser skin when the stage schedules source lasers)
   diffusion        sifac_stage_diffusion.apply_stage_overlay when the stage LGT enables diffusion (mix > 0): the four
@@ -231,19 +237,50 @@ def recorded_take_tracks(stage_module):
         stage_module._transform_curves = original
 
 
-def cue_rows(tracks):
-    """The cue table rows of compiled cue tracks (one per event: lane, start, duration, values, source cue)."""
+UNIT_ROW_FIELDS = ("opcode", "sourceCueOrder", "colourCode", "colourLocked", "paletteIndex", "laserIndex")
+
+
+def cue_rows(tracks, *, unit=False):
+    """The cue table rows of compiled cue tracks (one per event: lane, start, duration, values, source cue).
+
+    unit (the cue program of a unit stage, stage_static.UNIT_STAGE_RULE): each row also carries the activation's op
+    fields (UNIT_ROW_FIELDS: the op code, [timeline event index, record ordinal], the commanded colour code, the colour
+    lock, the palette index, the laser preset), the material palette selector the material program reads
+    ("selectorMode": the commanded code, stage_static.UNIT_PALETTE_RULE; 1 = the gameplay controller) and the typed
+    outcome names of what the activation does not realize ("outcomes")."""
     rows = []
     for lane in tracks:
         for event in lane["events"]:
             values, cue = event["values"], event.get("stageSourceCue") or {}
-            rows.append({"lane": lane.get("label"), "start": round(event["start"], 4),
-                         "duration": round(event["duration"], 4),
-                         **{k: values.get(k) for k in ("animationTake", "sourceCueKind", "gimmickGroup", "repeat",
-                                                       "clipIn", "laneEnd") if k in values},
-                         **{("cue." + k): cue.get(k) for k in ("id", "kind", "loopMode", "attachment", "name")
-                            if k in cue}})
+            row = {"lane": lane.get("label"), "start": round(event["start"], 4),
+                   "duration": round(event["duration"], 4),
+                   **{k: values.get(k) for k in ("animationTake", "sourceCueKind", "gimmickGroup", "repeat",
+                                                 "clipIn", "laneEnd") if k in values},
+                   **{("cue." + k): cue.get(k) for k in ("id", "kind", "loopMode", "attachment", "name")
+                      if k in cue}}
+            if unit:
+                row.update({k: values[k] for k in UNIT_ROW_FIELDS if k in values},
+                           selectorMode=(cue.get("materialPalette") or {}).get("selectorMode"),
+                           outcomes=[outcome["type"] for outcome in values.get("outcomes", ())])
+            rows.append(row)
     return rows
+
+
+def stage_ledger(receipt):
+    """The cue program's stage ledger, labelled by its reason ({"kind": "unit" | "static", "reason", ...}), or None for
+    an op 299 cue program: a unit stage (stage_static.UNIT_STAGE_RULE, receipt unitStageProgram) gives its reason,
+    counts, palette receipt, gaps, material budget and the per-command ledger (stage_static.ledger_commands); a static
+    stage (stage_static.STATIC_STAGE_RULE, receipt staticStage) its reason and message."""
+    unit, static = receipt.get("unitStageProgram"), receipt.get("staticStage")
+    if unit is not None:
+        return {"kind": "unit", "reason": unit["reason"], "stage": unit["stage"], "options": unit["options"],
+                "activations": unit["activations"], "activationsByKind": unit["activationsByKind"],
+                "outcomes": unit["outcomes"], "ledger": unit["ledger"], "lasers": unit["lasers"],
+                "laneRules": unit["laneRules"], "palette": unit["palette"], "gaps": unit["gaps"],
+                **({"materialBudget": unit["materialBudget"]} if "materialBudget" in unit else {})}
+    if static is not None:
+        return {"kind": "static", "reason": static["reason"], "message": static["message"]}
+    return None
 
 
 def stage_data_root(environ=None):
@@ -481,10 +518,11 @@ def compose(args):
             require(not reads or NO_PALETTE not in palette,
                     f"cues {sorted(reads)} read the gameplay controller palette, and the palette rule gives this song "
                     "no value (no centre member)")
-            static = receipt.get("staticStage")
+            static, ledger = receipt.get("staticStage"), stage_ledger(receipt)
             return {"source": "prepare_stage", "audioLead": lead, "lanes": [lane.get("label") for lane in tracks],
-                    "events": cue_rows(tracks), "controllerPaletteReads": reads,
-                    **({"staticStage": static} if static else {})}
+                    "events": cue_rows(tracks, unit=(ledger or {}).get("kind") == "unit"),
+                    "controllerPaletteReads": reads,
+                    **({"staticStage": static} if static else {}), **({"stageLedger": ledger} if ledger else {})}
         report["cues"] = phase("cue_table", cue_table)
         del compiled["tracks"]
         laser = motion.get("laserMotion")

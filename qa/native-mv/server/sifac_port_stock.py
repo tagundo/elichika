@@ -13,6 +13,9 @@ Rules (each is source- or catalog-derived, never a constant tuned for one song):
   template_for skip them, sifac_port_config.sifas_match_live drops a match that only names them.
 - default_suit(member): the member's m_suit row with the highest display_order. For mu's members this is the
   1000MM1001 costume (100011001 Honoka ... 100091001 Nico); Susume R18 played 100041001/100011001/100031001 on device.
+- roster_member(chara): the SIFAS member of a SIFAC slot chara id (sifac_port_source.sifas_member), or its stand-in
+  (STAND_INS: Saint Snow c21/c22 have no SIFAS member; user decision D18, 2026-12-11, by look) with the stand-in row
+  P2 records and P12 ledgers.
 - member_skeleton(model bytes): the retarget skeleton JSON of the Avatar bound to the suit model's body Animator (the
   0540 write_nico_skeleton procedure, for any member).
 """
@@ -31,6 +34,16 @@ SIFAS_GROUP = {"mu's": 1, "Aqours": 2, "Nijigasaki": 3}
 # and one difficulty (9999: 0 LP, never a count target), and plays timeline asset 1000101 (10001's easy asset). It has
 # no server chart 9999301.json and no /StageEffect/Expert/Control/ track.
 DEBUG_LIVES = (9999,)
+# Stand-ins for SIFAC members SIFAS does not have (user decision D18, 2026-12-11: Nijigasaki members chosen by look, not
+# by personality; the user may change them). SIFAS member ids from the stock GL masterdata m_member (dictionary
+# m_dic_member_name_204 'Karin Asaka', _207 'Setsuna Yuki'). Recorded in the P2 roster receipt (standIns) and ledgered
+# by P12 as stand-ins, never as source values. The member's own palette (controller palette, colour codes) stays the
+# SIFAC chara's.
+STAND_IN_RULE = ("Saint Snow stand-in (user decision D18, 2026-12-11): SIFAC c21 Kazuno Sarah and c22 Kazuno Leah have "
+                 "no SIFAS member; Nijigasaki members chosen by look play their slots (Sarah -> Asaka Karin, Leah -> "
+                 "Yuki Setsuna). The source motion, lips and palette stay the SIFAC member's")
+STAND_INS = {21: {"member": 204, "source": "Kazuno Sarah (SIFAC c21)", "standIn": "Asaka Karin (SIFAS 204)"},
+             22: {"member": 207, "source": "Kazuno Leah (SIFAC c22)", "standIn": "Yuki Setsuna (SIFAS 207)"}}
 
 
 class StockError(ValueError):
@@ -40,6 +53,18 @@ class StockError(ValueError):
 def check(condition, message):
     if not condition:
         raise StockError(message)
+
+
+def roster_member(chara):
+    """(SIFAS member id, stand-in row or None) of a SIFAC slot chara id: sifac_port_source.sifas_member, else the
+    STAND_INS member (STAND_IN_RULE). A chara with neither is refused."""
+    from sifac_port_source import sifas_member
+
+    member = sifas_member(chara)
+    if member is not None:
+        return member, None
+    check(chara in STAND_INS, f"SIFAC chara {chara} has no SIFAS member and no stand-in.")
+    return STAND_INS[chara]["member"], {"chara": chara, **STAND_INS[chara], "rule": STAND_IN_RULE}
 
 
 def _connect(path):

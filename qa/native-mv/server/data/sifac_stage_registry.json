@@ -35,7 +35,7 @@
   "Saint Snow": "st101"
  },
  "paletteRules": {
-  "centre-member": "D07 (ga): the gameplay controller palette (prepare_stage controller_palette, read only by selector-1 cues) is the song's original centre member colour, both slots: the SIFAC chara id of the centre slot is the character_params.bin palette index (mu's 1-9, Aqours 11-19, Saint Snow 21-22). Solo: the singer. Odd member count: the middle slot (D09 ga). Even member count: no centre (D09), so no value: the compose refuses a song whose cues read the controller palette."
+  "centre-member": "D07 (ga): the gameplay controller palette (prepare_stage controller_palette, read only by colour code 1: the authored selector-1 cues on st001-st019, the op 2xx activations commanding code 1 on st101-st112) is the song's original centre member colour, both slots: the SIFAC chara id of the centre slot is the character_params.bin palette index (mu's 1-9, Aqours 11-19, Saint Snow 21-22). Solo: the singer. Odd member count: the middle slot (D09 ga). Even member count: no centre (D09), so slot 1 stands in (decision made for the user 2026-12-12: a SIFAS MV has no SIFAC controller member; sifac_stage_registry.CONTROLLER_STAND_IN_RULE). No song is refused for a controller cue: port_song P1 records the reads and P12 ledgers them as a stand-in."
  },
  "stages": {
   "st011": {
@@ -56,7 +56,7 @@
    "pickerStage": 1000601,
    "pickerStageNote": "The m_live_stage row whose scene the stock stage shell keeps (bg0006_01_s1); it follows the shell, not the SIFAC stage.",
    "ledger": null,
-   "ledgerMissing": "No st101 stage ledger exists yet. The ledger generator needs a prepare_stage receipt, motion summary and cue table of one song on the stage plus a hand-written decisions file; every Aqours / Saint Snow song stops at compile_cues on st101 (NoStageCues unit_stage_commands: the op 201-212 unit command compiler is not wired, D15) and a mu's song may not use an Aqours stage (series check), so none can be produced. Port_song P1 and P12 need it.",
+   "ledgerMissing": "No st101 stage ledger is pinned yet. The unit stage compose runs (stage_static.UNIT_STAGE_RULE), so one song's compose report and stage BTLB can produce it with a decisions file; port_song P1 and P12 need it.",
    "palette": "centre-member",
    "compose": {"profile": "r18c", "takeStorage": "auto"}
   }

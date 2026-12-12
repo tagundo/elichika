@@ -197,6 +197,36 @@ class CuesAndStorage(unittest.TestCase):
                                                       "animationTake": "t", "laneEnd": 3.0, "cue.id": 23,
                                                       "cue.kind": 1, "cue.loopMode": 0, "cue.name": "godray"}])
 
+    def test_unit_cue_rows_export_the_commanded_colour(self):
+        # a unit stage's rows carry the op fields and the commanded selector (stage_static.UNIT_PALETTE_RULE)
+        values = {"animationTake": "101_kaidan_01", "sourceCueKind": 1, "opcode": 201, "sourceCueOrder": [17, 0],
+                  "colourCode": 1, "paletteIndex": "controller", "outcomes": [{"type": "sub_animation_unresolved"}]}
+        tracks = [{"label": "kaidan", "events": [
+            {"start": 0.5, "duration": 1.0, "values": values,
+             "stageSourceCue": {"id": 1, "kind": 1, "name": "kaidan_color", "loopMode": 3,
+                                "materialPalette": {"selectorMode": 1, "applyMode": 2}}}]}]
+        self.assertEqual(compose.cue_rows(tracks, unit=True), [{
+            "lane": "kaidan", "start": 0.5, "duration": 1.0, "animationTake": "101_kaidan_01", "sourceCueKind": 1,
+            "cue.id": 1, "cue.kind": 1, "cue.loopMode": 3, "cue.name": "kaidan_color", "opcode": 201,
+            "sourceCueOrder": [17, 0], "colourCode": 1, "paletteIndex": "controller", "selectorMode": 1,
+            "outcomes": ["sub_animation_unresolved"]}])
+        self.assertNotIn("selectorMode", compose.cue_rows(tracks)[0])  # an op 299 table is unchanged
+
+    def test_stage_ledger_is_labelled_by_its_reason(self):
+        unit = {"reason": "unit_stage_commands", "stage": "st101", "options": {}, "activations": 3,
+                "activationsByKind": {"1": 3}, "outcomes": {}, "ledger": {"commands": []}, "lasers": {},
+                "laneRules": {}, "palette": {}, "gaps": [], "rule": "x", "takes": []}
+        self.assertEqual(compose.stage_ledger({"unitStageProgram": unit}),
+                         {"kind": "unit", **{key: unit[key] for key in (
+                             "reason", "stage", "options", "activations", "activationsByKind", "outcomes", "ledger",
+                             "lasers", "laneRules", "palette", "gaps")}})
+        budget = {"dropped": [{"take": "t"}]}
+        self.assertEqual(compose.stage_ledger({"unitStageProgram": {**unit, "materialBudget": budget}})
+                         ["materialBudget"], budget)
+        self.assertEqual(compose.stage_ledger({"staticStage": {"reason": "no_op299", "message": "m", "rule": "r"}}),
+                         {"kind": "static", "reason": "no_op299", "message": "m"})
+        self.assertIsNone(compose.stage_ledger({}))
+
     def test_explicit_storage(self):
         calls = []
         result, receipt = compose.prepare_with_storage(lambda form: calls.append(form) or (form, {}, {}), "stored")

@@ -18,7 +18,7 @@ Anchors (checked 2026-12-10 against live_datas.bin ae8e825a..., stage_datas.bin 
   and 10-13 for channels 1-7, so the eboot does not load one fixed chart: variant 00 + channel 1 is the port's choice,
   the retail default, made by name. The lyric token in the file name is never used to find it.
 - SIFAC chara ids c01-c09 are SIFAS members 1-9, c11-c19 are SIFAS 101-109; c21/c22 (Saint Snow) have no SIFAS
-  member.
+  member: they play with the stand-ins of sifac_port_stock.STAND_INS (user decision D18), so they are not refused.
 - PS4 sound/ folder (checked 2026-12-11): sound.pac is an ARC of ll3.acf, music.acb, sys.acb, voice.acb; music.acb
   (sheet MUSIC, sha256 0d6fb7d3...) streams each song cue from the bank of its StreamAwbHash port: port 'MUSIC' is the
   base music.awb (AFS2 v2, 31 entries, alignment 32, subkey 0, md5 8d77c2e6... = the port hash), ports MUSIC_<id> are
@@ -126,9 +126,11 @@ def refusals(song_id, row, record, *, unit_program_error=None):
     reasons = []
     if song_id in ORPHANS:
         reasons.append("orphan id: no music row, score or audio")
-    bad = [chara for chara in row["slots"] if sifas_member(chara) is None]
+    from sifac_port_stock import STAND_INS
+
+    bad = [chara for chara in row["slots"] if sifas_member(chara) is None and chara not in STAND_INS]
     if bad:
-        reasons.append(f"slot chara ids {bad} have no SIFAS member (Saint Snow c21/c22)")
+        reasons.append(f"slot chara ids {bad} have no SIFAS member and no stand-in")
     others = record.get("uses_other_song_timelines") or []
     if others:
         reasons.append(f"uses other songs' timelines {others} without a recorded rule")

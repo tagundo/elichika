@@ -327,14 +327,27 @@ class SourceRules(unittest.TestCase):
         ok = {"slots": [5], "group": 0}
         self.assertEqual(source.refusals("0580", ok, {}), [])
         self.assertEqual(len(source.refusals("1130", ok, {})), 1)
-        self.assertEqual(len(source.refusals("0580", {"slots": [21, 22], "group": 0}, {})), 1)
+        # STAND_IN_RULE: Saint Snow's c21 / c22 have stand-ins; a chara with neither member nor stand-in is refused
+        self.assertEqual(source.refusals("0580", {"slots": [21, 22], "group": 0}, {}), [])
+        self.assertEqual(len(source.refusals("0580", {"slots": [23], "group": 0}, {})), 1)
         self.assertEqual(len(source.refusals("0580", ok, {"uses_other_song_timelines": ["0570"]})), 1)
         # UNIT_PROGRAM_RULE (G4b closed): an Aqours song is refused only when its unit stage program fails
         self.assertEqual(source.refusals("1210", {"slots": [11], "group": 1}, {}), [])
         reasons = source.refusals("1210", {"slots": [11], "group": 1}, {}, unit_program_error="no clip")
         self.assertEqual(reasons, ["the song's op 2xx unit stage program does not compile (UNIT_PROGRAM_RULE): no clip"])
         self.assertEqual(source.refusals("0580", ok, {}, unit_program_error="no clip"), [])  # a group 0 song has none
-        self.assertEqual(len(source.refusals("1900", {"slots": [21, 22], "group": 2}, {})), 1)  # Saint Snow: slots
+        self.assertEqual(source.refusals("1900", {"slots": [21, 22], "group": 2}, {}), [])  # Saint Snow: stand-ins
+
+    def test_stand_ins(self):
+        """STAND_IN_RULE (decision made for the user 2026-12-12): Kazuno Sarah (c21) -> Asaka Karin (SIFAS 204),
+        Kazuno Leah (c22) -> Yuki Setsuna (SIFAS 207); a chara with a SIFAS member keeps it."""
+        self.assertEqual(stock.roster_member(18), (source.sifas_member(18), None))
+        member, row = stock.roster_member(21)
+        self.assertEqual((member, row["member"], row["chara"], row["rule"]), (204, 204, 21, stock.STAND_IN_RULE))
+        member, row = stock.roster_member(22)
+        self.assertEqual((member, row["standIn"]), (207, "Yuki Setsuna (SIFAS 207)"))
+        with self.assertRaises(stock.StockError):
+            stock.roster_member(23)
 
     def test_every_pac_entry_gets_exactly_one_row(self):
         entries = ["0580.pac/timeline.pac/scene_stage_0580_00.btlb", "0580.pac/score.pac/score_0580_01_x.scd",
