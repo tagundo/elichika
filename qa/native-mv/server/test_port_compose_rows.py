@@ -74,6 +74,69 @@ class ComposeRuleRows(unittest.TestCase):
         self.assertEqual(len(ledger.delivery_note_rows(ledger.document("0340", rows, []))), 2)
 
 
+class EngineRuleRows(unittest.TestCase):
+    """song:<id>/stage/engine/* rows of the engine rule receipt (prepareStage.engineRules)."""
+
+    ENGINE = {"ruleSet": "e3", "removalHold": True, "doubts": ["d1", "d2"], "sceneOptions": {"rate": "engine_double"},
+              "materialOptions": {"removal_hold": True}, "takeAdvanceFrames": 2, "ending": "success",
+              "appealFrame": 4430, "switchFrame": 4430,
+              "appealSource": {"score": "score_0690.pac", "chart": "00"},
+              "takeFilter": {"takesNotPlayed": {}, "kind34MaterialActivations": 0},
+              "laserLanes": {"rule": "r", "built": False}}
+
+    def rows(self, engine, **prepare):
+        return {entry["record"].rsplit("/", 1)[-1]: entry
+                for entry in compose_rule_rows("0690", {"prepareStage": {"engineRules": engine, **prepare}})}
+
+    def test_rules_and_success_ending(self):
+        found = self.rows(self.ENGINE)
+        self.assertEqual(sorted(found), ["ending", "rules"])
+        self.assertEqual({entry["state"] for entry in found.values()}, {"approximated"})
+        self.assertEqual(found["rules"]["record"], "song:0690/stage/engine/rules")
+        self.assertIn("rule set e3", found["rules"]["reason"])
+        self.assertIn("removal hold on", found["rules"]["reason"])
+        self.assertIn("d1; d2", found["rules"]["reason"])
+        self.assertIn("4430", found["ending"]["reason"])
+        self.assertEqual(found["ending"]["target"]["switchFrame"], 4430)
+        whole = self.rows({**self.ENGINE, "switchFrame": None})["ending"]
+        self.assertNotEqual(whole["reason"], found["ending"]["reason"])
+        fail = self.rows({**self.ENGINE, "ending": "fail", "appealFrame": None, "switchFrame": None,
+                          "appealSource": {"score": "x", "appealError": "no appeal note"}})["ending"]
+        self.assertIn("no appeal note", fail["reason"])
+
+    def test_fallbacks_filters_lasers_and_attach_order(self):
+        engine = {**self.ENGINE, "removalHold": False, "removalHoldFallback": "not traced",
+                  "takeFilter": {"takesNotPlayed": {"engine_speed_0": 4, "kind3_anmt_fade_clip": 2},
+                                 "kind34MaterialActivations": 1},
+                  "kind3LightActivations": 3,
+                  "laserLanes": {"lanes": 5, "changedLanes": ["L1"], "clock": "nominal"}}
+        pairs = [{"joint": "Bone001", "property": "rotation", "earlier": "lane:1", "later": "lane:0"}]
+        found = self.rows(engine, timeVaryingTakes={"attachOrder": {"rule": "r", "pairs": pairs}})
+        self.assertEqual(sorted(found), ["attachOrder", "ending", "kind3Light", "laserLanes", "removalHold", "rules",
+                                         "takeFilter"])
+        self.assertIn("removal hold off", found["rules"]["reason"])
+        self.assertIn("not traced", found["removalHold"]["reason"])
+        self.assertEqual(found["takeFilter"]["target"]["takesNotPlayed"], {"engine_speed_0": 4,
+                                                                           "kind3_anmt_fade_clip": 2})
+        self.assertEqual(found["kind3Light"]["state"], "deferred")
+        self.assertTrue(found["kind3Light"]["adapter"])
+        self.assertIn("L1", found["laserLanes"]["reason"])
+        self.assertIn("Bone001 rotation: lane:0 over lane:1", found["attachOrder"]["reason"])
+        findings, summary = ledger.gate([], list(found.values()))
+        self.assertEqual(findings, [])
+        self.assertEqual(summary["states"], {"approximated": 6, "deferred": 1})
+
+    def test_a_unit_program_has_its_own_take_rows(self):
+        engine = {**self.ENGINE, "takeFilter": {"takesNotPlayed": {"engine_speed_0": 4},
+                                                "kind34MaterialActivations": 0}}
+        report = {"prepareStage": {"engineRules": engine}, "cues": {"stageLedger": {"kind": "unit"}}}
+        self.assertNotIn("song:0690/stage/engine/takeFilter",
+                         [entry["record"] for entry in compose_rule_rows("0690", report)])
+
+    def test_no_engine_rules_no_engine_row(self):
+        self.assertEqual(compose_rule_rows("0690", {"prepareStage": {"engineRules": None}}), [])
+
+
 class P12RuleVersion(unittest.TestCase):
     """A WORK ledgered before the compose rule rows (bulk 2026-12-12 0200 / 0220, stored takes) runs P12 again."""
 

@@ -129,11 +129,11 @@ class EngineOptions(unittest.TestCase):
             compose.engine_options('{"prepareStage": {}, "compileCues": {"rate": "engine_double"}}')
 
     def test_keywords_must_be_parameters_and_not_compose_options(self):
-        def prepare(root, *, duration=None, engine_song=None, loop2="lane"):
+        def prepare(root, *, duration=None, engine_rules=None, loop2="lane"):
             return root
-        self.assertEqual(compose.engine_keywords({"engine_song": {"a": 1}}, prepare), {"engine_song": {"a": 1}})
+        self.assertEqual(compose.engine_keywords({"engine_rules": {"a": 1}}, prepare), {"engine_rules": {"a": 1}})
         with self.assertRaisesRegex(compose.ComposeError, "not parameters"):
-            compose.engine_keywords({"engine_rules": 1}, prepare)
+            compose.engine_keywords({"engine_song": 1}, prepare)  # retired with ENGINE_SONGS (2026-12-12)
         with self.assertRaisesRegex(compose.ComposeError, "cannot be overridden"):
             compose.engine_keywords({"loop2": "lane"}, prepare)
         with self.assertRaisesRegex(compose.ComposeError, "cannot be overridden"):
@@ -145,6 +145,17 @@ class EngineOptions(unittest.TestCase):
 
         parameters = set(inspect.signature(prepare_stage).parameters)
         self.assertLessEqual(compose.COMPOSE_KEYWORDS, parameters)
+
+    def test_the_registry_engine_options_are_prepare_stage_keywords(self):
+        """The registry stages' compose.engineOptions (the engine rule set E3) pass engine_keywords unchanged."""
+        import json
+        from sifac_0540_stage import ENGINE_RULE_SETS, prepare_stage
+
+        document = json.loads((compose.HERE / "data/sifac_stage_registry.json").read_text())
+        for stage_id, entry in document["stages"].items():
+            options = entry["compose"]["engineOptions"]["prepareStage"]
+            self.assertEqual(compose.engine_keywords(options, prepare_stage), options, stage_id)
+            self.assertIn(options["engine_rules"], ENGINE_RULE_SETS)
 
 
 class CuesAndStorage(unittest.TestCase):
@@ -211,6 +222,19 @@ class CuesAndStorage(unittest.TestCase):
             "sourceCueOrder": [17, 0], "colourCode": 1, "paletteIndex": "controller", "selectorMode": 1,
             "outcomes": ["sub_animation_unresolved"]}])
         self.assertNotIn("selectorMode", compose.cue_rows(tracks)[0])  # an op 299 table is unchanged
+
+    def test_engine_cue_rows_carry_the_source_frame_and_the_ending(self):
+        """ENGINE_ROW_FIELDS: P12 matches a BTLB event by its source frame (the BTL fire clock moves the start) and
+        reads the ending and its switch frame; a take no consumer plays is named."""
+        values = {"sourceFrame": 4430, "sourceTrack": [3, 2], "ending": "success", "endingSwitchFrame": 4430,
+                  "speed": 2.0, "sourceCueKind": 3, "kind3Clip": "fade",
+                  "takeNotPlayed": {"take": "spot", "reason": "kind3_anmt_fade_clip"}, "fadeValueKeys": [[0, 1]]}
+        tracks = [{"label": "L", "events": [{"start": 77.0, "duration": 1.0, "values": values,
+                                             "stageSourceCue": {"id": 5, "kind": 3}}]}]
+        row, = compose.cue_rows(tracks)
+        self.assertEqual({key: row[key] for key in compose.ENGINE_ROW_FIELDS if key in row},
+                         {key: values[key] for key in compose.ENGINE_ROW_FIELDS if key in values})
+        self.assertNotIn("fadeValueKeys", row)
 
     def test_stage_ledger_is_labelled_by_its_reason(self):
         unit = {"reason": "unit_stage_commands", "stage": "st101", "options": {}, "activations": 3,

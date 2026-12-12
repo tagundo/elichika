@@ -344,7 +344,7 @@ def song_files(folder, song):
 
 
 def prepare_engine_song(song, *, take_storage, stop_at_takes):
-    """prepare_stage(engine_song=song) on the song's own data with the run options of the rebuild. With
+    """prepare_stage(engine_rules="e3") on the song's own data with the run options of the rebuild. With
     ``stop_at_takes`` it returns the take step's inputs (stage, lanes, duration, options) without building; otherwise
     (take step outputs, result or the refusal)."""
     import sifac_0540_stage
@@ -376,7 +376,7 @@ def prepare_engine_song(song, *, take_storage, stop_at_takes):
                 stage_timeline_path=timeline, score_path=score, duration=duration, skip_empty_laser_rig=True,
                 source_render_states=True, source_draw_order=True, byte_quantized_ramps=True, time_varying_takes=True,
                 restore_rest_on_removal=True, l0_lane_ends=True, loop2="finish_cycle_hold", material_lane_ends=True,
-                engine_song=song, take_storage=take_storage,
+                engine_rules="e3", take_storage=take_storage,
                 **({"skinned_draws": True, "skin_template": Path(_SKIN)} if skinned else {}))
         except _Captured:
             return compiled[0]
@@ -419,7 +419,7 @@ ENGINE_SONGS = {
                      "(character_params.bin), ELICHIKA_TEST_STAGE_BLEND_STOCK, ELICHIKA_TEST_STAGE_SKIN_TEMPLATE, "
                      "SIFAC_TEST_LASER_TEXTURE and SIFAC_TOOLS_DIR.")
 class StoredEngineSongTest(unittest.TestCase):
-    """The 4 rebuild songs: the take step of prepare_stage(engine_song=...), stored against unrolled, exact at every
+    """The 4 rebuild songs: the take step of prepare_stage(engine_rules="e3"), stored against unrolled, exact at every
     60 Hz update and every row boundary, and the MVSTG06 packet through the host editor evaluator."""
 
     maxDiff = None
@@ -490,7 +490,7 @@ class StoredEngineSongTest(unittest.TestCase):
                      "(character_params.bin), ELICHIKA_TEST_STAGE_BLEND_STOCK, ELICHIKA_TEST_STAGE_SKIN_TEMPLATE, "
                      "SIFAC_TEST_LASER_TEXTURE and SIFAC_TOOLS_DIR.")
 class StoredEnginePrepareTest(unittest.TestCase):
-    """prepare_stage(engine_song=..., take_storage="stored") under the unchanged MAX_KEYS / MAX_BYTES: 0510, 0540
+    """prepare_stage(engine_rules="e3", take_storage="stored") under the unchanged MAX_KEYS / MAX_BYTES: 0510, 0540
     and 0550 build (the unrolled take step refuses 0510 and 0550 at MAX_KEYS); 0340 passes the take step and stops at
     the material key timing refusal of ModTools (st019 019_move_lamppost_001, which the 0340 program plays 4 times:
     its lamppost_light1 _EmissiveColor channel interpolates its two keys, 0.65 and 0.651, with key mode 1, whose ANMT

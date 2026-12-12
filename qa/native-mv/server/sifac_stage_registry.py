@@ -28,8 +28,6 @@ PALETTE_RULES = ("centre-member",)
 NO_PALETTE = "none"
 TAKE_STORAGE = ("auto", "unrolled", "stored")
 PROFILES = ("r18c",)
-# prepare_stage keywords that belong to one song, never to a stage entry's engineOptions (every song on the stage).
-PER_SONG_ENGINE_KEYWORDS = frozenset({"engine_song"})
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _STAGE_ID = re.compile(r"st\d{3}")
 
@@ -90,10 +88,6 @@ def load(path=None):
         require(isinstance(engine, dict) and set(engine) <= {"prepareStage"}
                 and all(isinstance(item, dict) for item in engine.values()),
                 f"stage registry: {stage_id} engineOptions must be an object with a prepareStage object")
-        per_song = sorted(set(engine.get("prepareStage", {})) & PER_SONG_ENGINE_KEYWORDS)
-        require(not per_song, f"stage registry: {stage_id} engineOptions {per_song} are per-song prepare_stage "
-                              "keywords (engine_song checks the song's own scene BTL and score PAC sha256), so they "
-                              "cannot apply to every song on a stage; see sifac_stage_compose.py, Engine options")
     for group, stage_id in registry.get("groupDefaults", {}).items():
         require(group == "about" or stage_id in registry.get("stages", {}),
                 f"stage registry: the {group} default {stage_id} is not registered")

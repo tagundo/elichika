@@ -135,6 +135,14 @@ def _gmk_state(stage_ledger):
 
 
 ORDINARY_TRACK = (3, 1)
+SUCCESS_TRACK = (3, 2)
+SUCCESS_ENDING_ROWS = (
+    "success ending rows (2026-12-12, sifac_stage_program.ENDING_RULE, prepare_stage engine_rules): the compose cue "
+    "rows say the ending ('success') and its switch frame S. A (3, 1) op299 event at or after S does not run (the "
+    "latch is set from S on); a (3, 2) op299 event runs from S on and is judged like an ordinary one (its GMK members "
+    "by their compiled cues); a (3, 2) event before S, or every one when no event lies at or after F69 (no S), never "
+    "runs. Compiled cues are matched by (cue id, source frame) when the rows carry the source frame (the BTL fire "
+    "clock moves a cue off the nominal frame time), else by (cue id, nominal start)")
 
 
 def event_tracks(tracks):
@@ -165,7 +173,10 @@ def stage_event_rows(song, events, tracks, *, stage_ledger, stage_ledger_sha256,
     members = _group_members(stage_ledger)
     gmk = _gmk_state(stage_ledger)
     descriptor_groups = sorted(members)
-    compiled = Counter((cue["cue.id"], round(cue["start"], 3)) for cue in cues)
+    framed = any("sourceFrame" in cue for cue in cues)  # SUCCESS_ENDING_ROWS: match by source frame
+    compiled = Counter((cue["cue.id"], cue["sourceFrame"] if framed else round(cue["start"], 3)) for cue in cues)
+    ending, switch = next(((cue["ending"], cue.get("endingSwitchFrame")) for cue in cues if "ending" in cue),
+                          (None, None))
     track_of = event_tracks(tracks)
     by_track = {}
     for event in events:
@@ -195,7 +206,20 @@ def stage_event_rows(song, events, tracks, *, stage_ledger, stage_ledger_sha256,
             continue
         group = int.from_bytes(bytes.fromhex(event["payload_hex"])[:4], "little")
         base["gimmickGroup"] = group
-        if track != ORDINARY_TRACK:
+        after = switch is not None and event["start_frame"] >= switch
+        if ending == "success" and track == ORDINARY_TRACK and after:
+            rows.append(row(record, "stage.op299", "dropped", target={**base, "switchFrame": switch},
+                            reason=f"Success ending (SUCCESS_ENDING_ROWS): a (3, 1) event at or after the switch "
+                                   f"frame {switch} does not run; the success branch (3, 2) plays from there."))
+            continue
+        if ending == "success" and track == SUCCESS_TRACK and not after:
+            rows.append(row(record, "stage.op299", "dropped", target={**base, "switchFrame": switch},
+                            reason="Success ending (SUCCESS_ENDING_ROWS): a (3, 2) event runs only once the latch is "
+                                   "set, " + (f"from the switch frame {switch}; this one lies before it."
+                                              if switch is not None else
+                                              "and with no event at or after the appeal note frame it never is.")))
+            continue
+        if track != ORDINARY_TRACK and not (ending == "success" and track == SUCCESS_TRACK):
             twins = [other for other in by_track.get(ORDINARY_TRACK, ())
                      if (other["start_frame"], other["duration_frames"], other["payload_hex"])
                      == (event["start_frame"], event["duration_frames"], event["payload_hex"])]
@@ -223,7 +247,7 @@ def stage_event_rows(song, events, tracks, *, stage_ledger, stage_ledger_sha256,
         for member in members[group]:
             sub = f"{record}/gmk{member['gmk']}:{member['name']}"
             state_in_library, library_reason = gmk.get(f"{member['gmk']:02d}:{member['name']}", ("unknown", ""))
-            hit = compiled.get((member["id"], start), 0)
+            hit = compiled.get((member["id"], event["start_frame"] if framed else start), 0)
             target = {**base, "gmk": member}
             if member["kind"] == 4:
                 rows.append(row(sub, "stage.gmk.kind4", "deferred", target=target,

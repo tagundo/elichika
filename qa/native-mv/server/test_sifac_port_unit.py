@@ -150,6 +150,39 @@ class UnitRows(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(len(rows), len(by))  # one row per record
 
+    def test_the_engine_rules_judge_the_latch_and_list_the_engine_gaps(self):
+        """stage_static.UNIT_ENGINE_RULE: the success latch outcomes are dropped (the original plays nothing for
+        them), and the engine gap rows replace the 1x / kind-3 / sub-animation rows."""
+        identities = [unit_rows._identity("1210", event, track) for event, track in zip(
+            btlb()["events"], [(3, 1), (3, 1), (3, 2), (6, 1)])]
+        carried = [ledger.row(identity, "stage.op", "unread", reason="carried") for identity in identities]
+        cues = unit_cues()
+        cues["stageLedger"]["options"] = {"rate": "engine_double", "track": "success_latch_on", "latch_frame": 150}
+        commands = cues["stageLedger"]["ledger"]["commands"]
+        commands[0]["outcome"], commands[1]["outcome"] = "skipped_after_latch", "branch_before_latch"
+        cues["events"] = [unit_event(1, mode=1, code=1, order=(0, 0), take="101_colorLine_01"),
+                          {**unit_event(28, kind=3, order=(0, 15)), "kind3Clip": "fade",
+                           "takeNotPlayed": {"take": "101_spot", "reason": "kind3_anmt_fade_clip"}},
+                          {**unit_event(29, kind=3, order=(0, 16), take="101_spotside"), "kind3Clip": "run_then_fade",
+                           "subAnimationTake": "101_spot01"},
+                          {**unit_event(30, order=(0, 17)), "takeNotPlayed": {"take": "101_five_01",
+                                                                              "reason": "engine_speed_0"}}]
+        rows = unit_rows.apply(carried, song="1210", btlb=btlb(), cues=cues, stage="st101")
+        by = {entry["record"]: entry for entry in rows}
+        self.assertEqual([by[identity]["state"] for identity in identities[1:3]], ["dropped", "dropped"])
+        self.assertIn("at or after the success latch frame", by[identities[1]]["reason"])
+        self.assertIn("before the success latch frame", by[identities[2]]["reason"])
+        self.assertIn("engine 2x rate", by[identities[0]]["reason"])
+        gaps = {record.rsplit("/", 1)[-1]: entry for record, entry in by.items() if "/stage/unit/" in record}
+        self.assertEqual({name: entry["state"] for name, entry in gaps.items()},
+                         {"lasers": "deferred", "colourWrites": "deferred", "engineClock": "approximated",
+                          "kind3Fade": "deferred", "subAnimationTakes": "deferred", "speedZero": "approximated",
+                          "101_colorLine_01": "deferred"})
+        self.assertEqual(gaps["kind3Fade"]["target"], {"count": 2, "played": 1, "notPlayed": 1})
+        self.assertEqual(gaps["engineClock"]["target"], {"count": 2})
+        findings, _ = ledger.gate(identities, rows)
+        self.assertEqual(findings, [])
+
     def test_an_op299_stage_keeps_its_rows_and_adds_no_unit_rows(self):
         carried = [ledger.row("song:0580/x", "stage.op299", "converted")]
         self.assertEqual(unit_rows.apply(carried, song="0580", btlb=btlb(), cues={"events": []}, stage="st011"),

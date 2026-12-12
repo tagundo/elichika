@@ -69,20 +69,18 @@ the motion budget). "auto" composes unrolled and, only when the stage clip would
 transform curves of the time-varying takes exceed it: BUDGET_REFUSALS), composes again stored. The report records
 which form was used and why.
 
-Engine options (--engine-options, default none = off): a JSON object {"prepareStage": {keyword: value}} for the engine
-rule work that is not wired here. Its keywords go to prepare_stage unchanged as extra keyword arguments; each must be a
-parameter of the installed prepare_stage and may not be one the compose sets itself (COMPOSE_KEYWORDS). The cue table
+Engine options (--engine-options, default the registry stage's compose.engineOptions): a JSON object
+{"prepareStage": {keyword: value}}. Its keywords go to prepare_stage unchanged as extra keyword arguments; each must be
+a parameter of the installed prepare_stage and may not be one the compose sets itself (COMPOSE_KEYWORDS). The cue table
 P1 and P12 read is the one prepare_stage plays (phase cue_table), so it follows whatever cue rules the keywords switch
-on; there is no separate cue compile to configure. Where the switch goes depends on the keyword:
-  - a song-independent engine switch (one rule for every song on a stage; none is on the lineage yet): the registry
-    stage entry compose.engineOptions, which sifac_stage_registry.config_entry turns into this option for every song
-    on the stage;
-  - engine_song (sifac_0540_stage.prepare_stage(engine_song=...), lineage 69a4235b) is per song: it names one
-    ENGINE_SONGS row, refuses a scene BTLB or score PAC whose sha256 is not that row's, and reads the appeal note frame
-    from the score PAC, while port_song P1 passes the chart SCD as SCORE. So it cannot be a per-stage option (the
-    registry refuses it in compose.engineOptions). It needs a per-song hook in port_song P1 (a step body, the
-    engine-rule work): for an ENGINE_SONGS song, add --engine-options '{"prepareStage": {"engine_song": "<id>"}}' and
-    pass the song's score PAC as SCORE.
+on; there is no separate cue compile to configure. The engine rule set is song-independent (one rule for every song on
+a stage), so it lives in the registry stage entry compose.engineOptions, which sifac_stage_registry.config_entry turns
+into this option for every song on the stage: st011 and st101 carry {"prepareStage": {"engine_rules": "e3",
+"restore_rest_on_removal": true}} (sifac_0540_stage.ENGINE_RULES_RULE; 2026-12-12, E3 for every song: it replaces the
+4-song ENGINE_SONGS table). It reads F69 from the chart SCD P1 passes as SCORE and its channel 5 sibling
+(ENDING_APPEAL_RULE), so it needs no per-song hook. The report keeps the receipt (prepareStage.engineRules) and the cue
+table rows carry each activation's source frame, track and ending (P12 matches the BTLB events by source frame, which
+the BTL fire clock moves off the nominal time).
 With no engine options the calls are exactly the ones described above.
 """
 
@@ -242,6 +240,11 @@ def recorded_take_tracks(stage_module):
 
 
 UNIT_ROW_FIELDS = ("opcode", "sourceCueOrder", "colourCode", "colourLocked", "paletteIndex", "laserIndex")
+# The engine rule fields of a row (sifac_0540_stage.ENGINE_RULES_RULE): the source frame P12 matches a BTLB event by,
+# the track and ending of the success ending (ENDING_RULE), the take speed, the take no consumer plays
+# (ENGINE_TAKE_FILTER_RULE) and the kind-3 clip and sub-animation take (no consumer).
+ENGINE_ROW_FIELDS = ("sourceFrame", "sourceTrack", "ending", "endingSwitchFrame", "speed", "takeNotPlayed", "kind3Clip",
+                     "subAnimationTake")
 
 
 def cue_rows(tracks, *, unit=False):
@@ -251,7 +254,8 @@ def cue_rows(tracks, *, unit=False):
     fields (UNIT_ROW_FIELDS: the op code, [timeline event index, record ordinal], the commanded colour code, the colour
     lock, the palette index, the laser preset), the material palette selector the material program reads
     ("selectorMode": the commanded code, stage_static.UNIT_PALETTE_RULE; 1 = the gameplay controller) and the typed
-    outcome names of what the activation does not realize ("outcomes")."""
+    outcome names of what the activation does not realize ("outcomes"). A row of the engine rules also carries its
+    ENGINE_ROW_FIELDS (only where the values have them)."""
     rows = []
     for lane in tracks:
         for event in lane["events"]:
@@ -260,6 +264,7 @@ def cue_rows(tracks, *, unit=False):
                    "duration": round(event["duration"], 4),
                    **{k: values.get(k) for k in ("animationTake", "sourceCueKind", "gimmickGroup", "repeat",
                                                  "clipIn", "laneEnd") if k in values},
+                   **{k: values[k] for k in ENGINE_ROW_FIELDS if k in values},
                    **{("cue." + k): cue.get(k) for k in ("id", "kind", "loopMode", "attachment", "name")
                       if k in cue}}
             if unit:
