@@ -4,9 +4,9 @@ Lists the ported SIFAC MV songs pinned in assetdata/sifac_song_packs.json (sifac
 with its install state, downloads the chosen song packs from the archive.org item, then the GitHub
 release (size and SHA-256 checked, stored atomically in <runtime>/sifac-songs, a cancelled or broken
 download resumes on the next run), and installs them with the normal MV package install
-(mv_song_pack.install_package) under one server stop. A pack that needs SIFAC stage library packs
-is checked against the stage library this build pins; the server fetches those stages itself when
-the game first asks for them.
+(mv_song_pack.install_package) under one server stop. The MV install cannot use SIFAC stage
+library packs yet, so a song whose manifest entry names some ("stages") is skipped before download
+with a clear message (sifac_song_packs.add never pins such a pack).
 """
 import time
 from pathlib import Path
@@ -92,24 +92,20 @@ def run(job, params):
         return i18n.tr("No SIFAC MV songs are published for this Elichika version yet.", lang)
     chosen = _chosen(params, songs, lang)
     root = _root()
-    stages = library.stage_pack_names()
-    todo, failed, current = [], [], 0
+    todo, failed, unsupported, current = [], [], [], 0
     for song in chosen:
         label = f"{song['title']} (MV {song['live_id']})"
         if _state(root, song) == "installed":
             current += 1
             job.log(label + ": " + i18n.tr("already installed", lang))
             continue
-        missing = [name for name in song["stages"] if stages is None or name not in stages]
-        if missing:
-            failed.append(label)
-            job.log(label + ": " + i18n.tr("needs SIFAC stage packs this Elichika build does not list; update Elichika:",
-                                           lang) + " " + " ".join(missing))
-            continue
         if song["stages"]:
-            job.log(label + ": " + i18n.tr("uses SIFAC stages; the server downloads them from the stage library the first "
-                                           "time the game asks (or use Download all SIFAC stages):", lang)
-                    + " " + " ".join(song["stages"]))
+            # Not downloaded: the install would refuse it, and running the job again cannot change that.
+            failed.append(label)
+            unsupported.append(label)
+            job.log(label + ": " + i18n.tr("uses SIFAC stage library packs, which this Elichika version cannot install "
+                                           "yet; skipped:", lang) + " " + " ".join(song["stages"]))
+            continue
         todo.append(song)
 
     folder = root / FOLDER
@@ -156,8 +152,9 @@ def run(job, params):
     if installed:
         summary += " " + i18n.tr("With the server running, reconnect the GL Android game and check the MV list.", lang)
     if failed:
-        summary += (" " + i18n.tr("Failed:", lang) + " " + ", ".join(failed) + ". "
-                    + i18n.tr("Run it again to retry; finished downloads are kept.", lang))
+        summary += " " + i18n.tr("Failed:", lang) + " " + ", ".join(failed) + "."
+        if len(failed) > len(unsupported):
+            summary += " " + i18n.tr("Run it again to retry; finished downloads are kept.", lang)
         if not installed:
             raise ValueError(summary)
     # Some songs installed: the job succeeds (so the app restarts the server) and the summary names the failures.

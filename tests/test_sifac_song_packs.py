@@ -23,6 +23,7 @@ from adminui import serverctl  # noqa: E402
 from adminui.jobs import JobManager  # noqa: E402
 from adminui.server import Handler  # noqa: E402
 from mv_pack_fixture import Song, make_stock, make_userdata, write_pack  # noqa: E402
+import mv_song_pack  # noqa: E402
 import sifac_song_packs as songs  # noqa: E402
 import sifac_stage_library  # noqa: E402
 import sifac_stage_upload as upload_job  # noqa: E402
@@ -95,12 +96,20 @@ def _empty_manifest(path):
     return path
 
 
-def _with_stage_reference(song):
-    """The song's catalog names a SIFAC stage library pack (a future stage link)."""
+def _with_catalog_key(song, key, value):
+    """The song's catalog gets one top-level key the install's catalog check does not know."""
     catalog = json.loads(song.catalog)
-    catalog["stageLibraryNote"] = STAGE
+    catalog[key] = value
     song.catalog = json.dumps(catalog).encode()
     return song
+
+
+def _runtime(base):
+    root = base / "runtime"
+    root.mkdir()
+    make_stock(root)
+    make_userdata(root)
+    return root
 
 
 class ManifestTests(unittest.TestCase):
@@ -158,15 +167,42 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(songs.main(["add", "--manifest", str(self.manifest), str(broken)]), 1)
         self.assertIn("cannot read this MV package", output.getvalue())
 
-    def test_stage_packs_a_song_needs_must_be_in_the_stage_library(self):
-        pack = write_pack(self.base / "staged.sifasmv", _with_stage_reference(Song(93004)))
-        with self.assertRaisesRegex(ValueError, "does not list: " + STAGE):
-            songs.add(self.manifest, [pack], stage_manifest=sifac_stage_library.DEFAULT_MANIFEST)
-        with patch.object(songs, "stage_pack_names", lambda path=None: {STAGE}):
+    def test_add_refuses_a_pack_whose_catalog_the_install_refuses(self):
+        """add runs the install's catalog check, so it never pins a pack that every user would download
+        and then fail to install."""
+        with patch.dict(os.environ, {"SUKUSTA_BACKUP_ROOT": str(self.base / "backups"),
+                                     "SUKUSTA_DIR": str(self.base / "library")}):
+            root = _runtime(self.base)
+            before = self.manifest.read_bytes()
+            for name, song in (("extra-key", _with_catalog_key(Song(93010), "unexpectedTopLevel", 1)),
+                               ("stage-note", _with_catalog_key(Song(93004), "stageLibraryNote", STAGE))):
+                with self.subTest(name):
+                    pack = write_pack(self.base / f"{name}.sifasmv", song)
+                    with self.assertRaisesRegex(ValueError, "cannot read this MV package: Invalid GL MV catalog delta"):
+                        songs.add(self.manifest, [pack])
+                    self.assertEqual(self.manifest.read_bytes(), before)
+                    with self.assertRaisesRegex(ValueError, "Invalid GL MV catalog delta"):
+                        mv_song_pack.install_package(root, pack)
+            good = write_pack(self.base / "good.sifasmv", Song(93020))
+            songs.add(self.manifest, [good])
+            mv_song_pack.install_package(root, good, expected_sha256=songs.load_manifest(self.manifest)["songs"][0]["sha256"])
+
+    def test_packs_naming_stage_library_packs_are_refused_until_the_install_takes_them(self):
+        # The catalog passes the install's check, but names a SIFAC stage library pack.
+        pack = write_pack(self.base / "staged.sifasmv", Song(93004, title=STAGE))
+        before = self.manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, "stage library packs, which the MV install cannot use yet.*" + STAGE):
             songs.add(self.manifest, [pack])
-            self.assertEqual(songs.check(self.manifest), [])
-        self.assertEqual(songs.load_manifest(self.manifest)["songs"][0]["stages"], [STAGE])
-        self.assertIn(STAGE, songs.check(self.manifest)[0])  # this build's stage library lacks it
+        self.assertEqual(self.manifest.read_bytes(), before)
+        # check (also the upload workflow's preflight) reports a manifest song that lists stages.
+        songs.add(self.manifest, [write_pack(self.base / "plain.sifasmv", Song(93010))])
+        manifest = songs.load_manifest(self.manifest)
+        manifest["songs"][0]["stages"] = [STAGE]
+        self.manifest.write_bytes(songs.dump_manifest(manifest))
+        problems = songs.check(self.manifest)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("93010: names SIFAC stage library packs", problems[0])
+        self.assertIn(STAGE, problems[0])
 
     def test_manifest_rules(self):
         good = {"schema": 1, "archive_item": "elichika-sifac-songs", "archive_session": "0" * 32,
@@ -362,14 +398,28 @@ class DownloadJobTests(unittest.TestCase):
         self.assertEqual(done["status"], "error")
         self.assertIn("실패 1곡", done["summary"])
 
-    def test_a_song_needing_an_unknown_stage_is_refused_clearly(self):
-        pack = write_pack(self.base / "in/staged.sifasmv", _with_stage_reference(Song(93020, title="Staged")))
-        with patch.object(songs, "stage_pack_names", lambda path=None: {STAGE}):
-            songs.add(self.manifest_path, [pack])
+    def test_a_song_using_stage_library_packs_is_skipped_clearly(self):
+        # add never pins such a song; a manifest that lists one anyway (edited by hand) must not make
+        # users download a pack the install refuses, nor tell them that running again helps.
+        pack = write_pack(self.base / "in/staged.sifasmv", Song(93020, title="Staged"))
+        songs.add(self.manifest_path, [pack])
+        manifest = songs.load_manifest(self.manifest_path)
+        manifest["songs"][-1]["stages"] = [STAGE]
+        self.manifest_path.write_bytes(songs.dump_manifest(manifest))
+        self.host.publish(manifest, manifest["songs"][-1], pack.read_bytes())
         done, lines = self.run_job({"songs": ["93020"]})
         self.assertEqual(done["status"], "error")
-        self.assertTrue(any("Elichika를 업데이트하세요" in line and STAGE in line for line in lines))
-        self.assertFalse(any("/93020" in path or "93020" in path for path, _ in self.host.requests))
+        self.assertTrue(any("아직 설치할 수 없어 건너뜁니다" in line and STAGE in line for line in lines), lines)
+        self.assertFalse(any("93020" in path for path, _ in self.host.requests))
+        self.assertIn("실패 1곡", done["summary"])
+        self.assertNotIn("다시 실행하면 재시도합니다", done["summary"])
+        self.assertEqual(self.controller.operations, [])  # nothing to install: the server is not stopped
+        # Next to a song that does install, the job succeeds and still names the skipped song.
+        done, lines = self.run_job({"songs": ["93004", "93020"]})
+        self.assertEqual(done["status"], "done")
+        self.assertIn("설치 1곡, 이미 설치됨 0곡, 실패 1곡.", done["summary"])
+        self.assertIn("Staged (MV 93020)", done["summary"])
+        self.assertNotIn("다시 실행하면 재시도합니다", done["summary"])
 
     def test_bad_selection(self):
         done, _ = self.run_job({"songs": ["1"]})

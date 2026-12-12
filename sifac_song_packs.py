@@ -11,7 +11,7 @@ repository (second), never from the game CDN, and the admin panel job "Download 
           [--github-tag TAG] PACK.sifasmv [PACK.sifasmv ...]
   python3 -I sifac_song_packs.py check [--manifest PATH] [--files DIR [--only-present]]
 
-`add` reads each built pack (and refuses one it cannot read), pins it under the name
+`add` reads each built pack (and refuses one the MV install would refuse), pins it under the name
 sifacsong_<live id>_<first 16 hex of its SHA-256>.sifasmv, and with --out copies the new or changed
 files into an upload folder. See docs/sifac_song_library.ko.md.
 """
@@ -44,10 +44,9 @@ from sifac_stage_library import (  # noqa: E402,F401 - shared by ci/sifac_stage_
 
 REPOSITORY = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = REPOSITORY / "assetdata" / "sifac_song_packs.json"
-# The Android app has no assetdata/ folder next to its Python files; its build copies the manifests
+# The Android app has no assetdata/ folder next to its Python files; its build copies the manifest
 # there (.github/workflows/android.yml).
 PACKAGED_MANIFEST = REPOSITORY / "sifac_song_packs.json"
-PACKAGED_STAGE_MANIFEST = REPOSITORY / "sifac_stage_library.json"
 DEFAULT_ARCHIVE_ITEM = "elichika-sifac-songs"
 DEFAULT_GITHUB_TAG = "sifac-songs"
 ARCHIVE_TITLE = "Elichika SIFAC MV song library"
@@ -63,6 +62,11 @@ MAX_SONGS = 512
 LIBRARY_KEYS = ("schema", "archive_item", "archive_session", "github_release_tag", "songs")
 SONG_KEYS = ("live_id", "title", "file", "size", "sha256", "catalogs", "stages")
 STAGE_PACK = re.compile(r"sifacstage_st[0-9]{3,4}_v[0-9]{1,6}_[0-9a-f]{16}")
+# The MV install (mv_song_pack / mv_song_catalog_delta.validate_delta) only takes the packs a song
+# carries itself; it has no way yet to use a SIFAC stage library pack. Until it has, add refuses a
+# pack that names one, check reports a manifest song with "stages", and the admin job skips it.
+NO_LIBRARY_STAGES = ("names SIFAC stage library packs, which the MV install cannot use yet, so Elichika "
+                     "could not install this song")
 HOSTS = ("archive.org", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 TIMEOUT = 60  # seconds without a response or without any data: the source has stalled
 USER_AGENT = "Elichika-sifac-songs/1"
@@ -188,16 +192,6 @@ def source_urls(manifest, song):
     return urls
 
 
-def stage_pack_names(path=None):
-    """Every pack name of the SIFAC stage library this build pins, or None when it cannot be read."""
-    for candidate in ([path] if path else [stage_library.DEFAULT_MANIFEST, PACKAGED_STAGE_MANIFEST]):
-        try:
-            return {stage["pack_name"] for stage in stage_library.load_manifest(candidate)["stages"]}
-        except (OSError, ValueError):
-            continue
-    return None
-
-
 def check(manifest_path=DEFAULT_MANIFEST, files=None, only_present=False):
     """A list of problems (empty when the manifest and, if given, the folder of pack files are good)."""
     try:
@@ -208,11 +202,9 @@ def check(manifest_path=DEFAULT_MANIFEST, files=None, only_present=False):
     problems = []
     if dump_manifest(manifest) != data:
         problems.append(f"{manifest_path}: not in canonical form (rewrite it with add)")
-    stages = stage_pack_names()
     for song in manifest["songs"]:
-        missing = [name for name in song["stages"] if stages is None or name not in stages]
-        if missing:
-            problems.append(f"{song['live_id']}: needs SIFAC stage packs the stage library does not list: {' '.join(missing)}")
+        if song["stages"]:
+            problems.append(f"{song['live_id']}: {NO_LIBRARY_STAGES} ({' '.join(song['stages'])})")
     if files is not None:
         present = 0
         for song in manifest["songs"]:
@@ -243,7 +235,9 @@ def _stage_refs(value, found):
 
 
 def read_pack(path):
-    """The manifest entry of one built pack. Refuses (ValueError) a pack mv_song_pack cannot read."""
+    """The manifest entry of one built pack. Refuses (ValueError) a pack the MV install would refuse:
+    one mv_song_pack cannot read, one whose catalog fails the install's catalog check, and (for now)
+    one that names SIFAC stage library packs."""
     import mv_song_pack
 
     path = Path(path)
@@ -253,20 +247,22 @@ def read_pack(path):
             catalogs, stages = set(), set()
             for target, profile in package.profiles.items():
                 catalogs.add(profile.catalog.sha256)
+                # The catalog check install_package runs (validate_delta with the pack's own pack names):
+                # a pack it refuses would be published, downloaded by every user and then fail to install.
+                delta, _, _ = mv_song_pack._catalog(archive, package, target, profile)
                 # Catalog rows name the packs the game downloads: a SIFAC stage library pack the song uses
-                # is one of them.
-                _stage_refs(mv_song_pack._read_catalog(archive, f"catalog/{target}.json", profile.catalog), stages)
-    except (OSError, mv_song_pack.PackError) as error:
+                # would be one of them.
+                _stage_refs(delta, stages)
+    except (OSError, ValueError) as error:  # mv_song_pack.PackError is a ValueError
         raise ValueError(f"{path}: cannot read this MV package: {error}") from None
-    bad = sorted(name for name in stages if not STAGE_PACK.fullmatch(name))
-    if bad:
-        raise ValueError(f"{path}: names SIFAC stage packs in an unknown form: {' '.join(bad)}")
+    if stages:
+        raise ValueError(f"{path}: {NO_LIBRARY_STAGES} ({' '.join(sorted(stages))})")
     size, sha = sha256_file(path)
     return {"live_id": package.live_id, "title": package.name, "file": file_name(package.live_id, sha),
             "size": size, "sha256": sha, "catalogs": sorted(catalogs), "stages": sorted(stages)}
 
 
-def add(manifest_path, packs, out=None, archive_item=None, github_tag=None, stage_manifest=None):
+def add(manifest_path, packs, out=None, archive_item=None, github_tag=None):
     """Add or update one entry per pack (keyed by live id). With out, copy this run's new or changed
     files to out/files with their pinned names plus SHA256SUMS. The manifest is written last."""
     manifest_path = Path(manifest_path)
@@ -280,12 +276,6 @@ def add(manifest_path, packs, out=None, archive_item=None, github_tag=None, stag
     ids = [entry["live_id"] for entry in entries]
     if len(set(ids)) != len(ids):
         raise ValueError("two packs are for the same live id; pass one pack per song")
-    stages = stage_pack_names(stage_manifest)
-    for entry in entries:
-        missing = [name for name in entry["stages"] if stages is None or name not in stages]
-        if missing:
-            raise ValueError(f"{entry['live_id']} needs SIFAC stage packs that assetdata/sifac_stage_library.json "
-                             f"does not list: {' '.join(missing)}. Add the stages to the stage library first.")
     if archive_item is not None:
         manifest["archive_item"] = archive_item
     if github_tag is not None:

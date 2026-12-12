@@ -953,12 +953,9 @@ _MV_DOWNLOAD_STRINGS = {
     "Choose the songs to download, or tick Download every song that is not installed.": [
         "받을 곡을 고르거나 ‘설치하지 않은 곡 모두 받기’를 켜세요.", "取得する楽曲を選ぶか、「未インストールの楽曲をすべて取得」をオンにしてください。"],
     "already installed": ["이미 설치됨", "インストール済み"],
-    "needs SIFAC stage packs this Elichika build does not list; update Elichika:": [
-        "이 Elichika 빌드에 없는 SIFAC 스테이지 팩이 필요합니다. Elichika를 업데이트하세요:",
-        "このElichikaのビルドにないSIFACステージパックが必要です。Elichikaを更新してください:"],
-    "uses SIFAC stages; the server downloads them from the stage library the first time the game asks (or use Download all SIFAC stages):": [
-        "SIFAC 스테이지를 씁니다. 게임이 처음 요청할 때 서버가 스테이지 라이브러리에서 받습니다(미리 받으려면 ‘SIFAC 스테이지 전체 받기’):",
-        "SIFACステージを使います。ゲームが最初に要求したときにサーバーがステージライブラリから取得します（事前に取得するには「SIFACステージをすべて取得」）:"],
+    "uses SIFAC stage library packs, which this Elichika version cannot install yet; skipped:": [
+        "SIFAC 스테이지 라이브러리 팩을 쓰는 곡이라 이 Elichika 버전에서는 아직 설치할 수 없어 건너뜁니다:",
+        "SIFACステージライブラリのパックを使う楽曲のため、このElichikaのバージョンではまだインストールできません。スキップします:"],
     "download failed": ["다운로드 실패", "ダウンロード失敗"],
     "downloaded and verified": ["받아서 확인함", "取得して確認済み"],
     "already downloaded and verified": ["이미 받아 확인함", "取得・確認済み"],
