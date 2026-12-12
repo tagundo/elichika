@@ -12,9 +12,11 @@ front of them. PALETTE_A / PALETTE_B are member palette indices, or "none" when 
 
 Everything comes from this checkout, its gitlinked ModTools (--modtools, checked against the gitlink) and the pinned
 noesis tools (--noesis-tools, checked against sifac_port_tools.NOESIS_TOOLS_PIN); the stage inputs come from the stage
-data root, each checked against the registry pin. The script re-runs itself under --python (default: this
-interpreter) as `python -P -s -B` with PYTHONHASHSEED=0, OPENBLAS_NUM_THREADS=1, OPENBLAS_CORETYPE=Haswell,
-SIFAC_TOOLS_DIR=<noesis tools> and PYTHONPATH=<server>:<checkout>:<ModTools>, the environment of the R18c compose.
+data root (--data-root, else $SIFAC_STAGE_DATA_ROOT, resolved before the child run and passed to it as --data-root),
+each checked against the registry pin. The script re-runs itself under --python (default: this interpreter) as
+`python -P -s -B` with PYTHONHASHSEED=0, OPENBLAS_NUM_THREADS=1, OPENBLAS_CORETYPE=Haswell, SIFAC_TOOLS_DIR=<noesis
+tools> and PYTHONPATH=<server>:<checkout>:<ModTools>, the environment of the R18c compose (no other variable reaches
+the child).
 
 Before anything else it reads the stage animation slot of TIMELINE by structure (stage_compose_slot.py's
 set_stage_slot: the 12035 donor keeps its verified pins, a group template gets its own slot) and prints the slot as
@@ -23,15 +25,18 @@ one JSON line on stderr, which port_song P1 checks for group songs.
 Phases (each recorded in OUTDIR/compose/report.json; a failing phase stops the run, exit status 1):
   inputs           every registry input against its pin; the tool trees against theirs
   load_native      the source stage (skinned multi-joint draws are read when the stage has them)
-  cue_table        compile_cues on the song's BTLB with the stage's motion archive entries (ModTools' default engine
-                   clip lookup) and the lane rules of the profile; P1 reads its events. A song whose compiled cues
-                   read the gameplay controller palette (kind-1 cues with materialPalette selectorMode 1) is refused
-                   when the palette rule gave no value. On a tree with the D02 static stage route (stage_static) a
-                   song that gives the stage no stage command gets no event and the static ledger (cue_tracks), as
-                   prepare_stage does there; an Aqours / Saint Snow stage (op 2xx unit commands) stops here with
-                   NoStageCues unit_stage_commands until the unit stage command compiler is wired
   prepare_stage    sifac_0540_stage.prepare_stage with the profile (below), the song's camera near fade, the palette,
-                   and the take storage rule
+                   the take storage rule and the engine options. Its own cue compile (compile_cues on the song's BTLB
+                   with the stage's motion archive entries and, with the profile's lane rules, the take lane ends; the
+                   D02 static stage route, stage_static, for a song that gives the stage no stage command) is the
+                   song's cue program. An Aqours / Saint Snow stage (op 2xx unit commands) stops here with NoStageCues
+                   unit_stage_commands until the unit stage command compiler is wired
+  cue_table        the cue events P1 and P12 read, taken from the cue tracks prepare_stage plays: it hands them to its
+                   module function _transform_curves (the take curves), and the compose records that argument
+                   (recorded_take_tracks). So the table is the cue program prepare_stage plays, with every cue option
+                   it applied (the engine options included) and the take lane ends; nothing compiles the cues a second
+                   time. A song whose cues read the gameplay controller palette (kind-1 cues with materialPalette
+                   selectorMode 1) is refused when the palette rule gave no value
   install          stage_timeline_transforms.install on the P7 Timeline (node alpha on; the skin template is the
                    laser skin when the stage schedules source lasers)
   diffusion        sifac_stage_diffusion.apply_stage_overlay when the stage LGT enables diffusion (mix > 0): the four
@@ -57,16 +62,25 @@ the motion budget). "auto" composes unrolled and, only when the stage clip would
 (stage_scene_motion.MAX_KEYS; prepare_stage refuses it with the node alpha curves), composes again stored. The report
 records which form was used and why.
 
-Engine options (--engine-options, default none = off): a JSON object passed through unchanged, for the engine rule work
-that is not wired here: {"prepareStage": {keyword: value}, "compileCues": {keyword: value}}. "prepareStage" keywords go
-to prepare_stage as extra keyword arguments; each must be a parameter of the installed prepare_stage and may not be
-one the compose sets itself. "compileCues" keywords go to the cue_table phase's compile_cues, so the cue table P1
-reads follows the same cue rules as prepare_stage. The switch goes in the registry stage entry as
-compose.engineOptions (sifac_stage_registry.config_entry turns it into this option for every song on the stage), or
-on one command line. With no engine options the calls are exactly the ones described above.
+Engine options (--engine-options, default none = off): a JSON object {"prepareStage": {keyword: value}} for the engine
+rule work that is not wired here. Its keywords go to prepare_stage unchanged as extra keyword arguments; each must be a
+parameter of the installed prepare_stage and may not be one the compose sets itself (COMPOSE_KEYWORDS). The cue table
+P1 and P12 read is the one prepare_stage plays (phase cue_table), so it follows whatever cue rules the keywords switch
+on; there is no separate cue compile to configure. Where the switch goes depends on the keyword:
+  - a song-independent engine switch (one rule for every song on a stage; none is on the lineage yet): the registry
+    stage entry compose.engineOptions, which sifac_stage_registry.config_entry turns into this option for every song
+    on the stage;
+  - engine_song (sifac_0540_stage.prepare_stage(engine_song=...), lineage 69a4235b) is per song: it names one
+    ENGINE_SONGS row, refuses a scene BTLB or score PAC whose sha256 is not that row's, and reads the appeal note frame
+    from the score PAC, while port_song P1 passes the chart SCD as SCORE. So it cannot be a per-stage option (the
+    registry refuses it in compose.engineOptions). It needs a per-song hook in port_song P1 (a step body, the
+    engine-rule work): for an ENGINE_SONGS song, add --engine-options '{"prepareStage": {"engine_song": "<id>"}}' and
+    pass the song's score PAC as SCORE.
+With no engine options the calls are exactly the ones described above.
 """
 
 import argparse
+from contextlib import contextmanager
 import inspect
 import json
 import os
@@ -125,12 +139,13 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--stage", required=True, help="stage registry id, e.g. st011")
     p.add_argument("--registry", type=Path, help="stage registry (default: the committed sifac_stage_registry.json)")
-    p.add_argument("--data-root", type=Path, help="stage data root (default: $SIFAC_STAGE_DATA_ROOT)")
+    p.add_argument("--data-root", type=Path,
+                   help="stage data root (default: $SIFAC_STAGE_DATA_ROOT, resolved here and passed to the child)")
     p.add_argument("--modtools", type=Path, required=True, help="ModTools tree at this checkout's gitlink")
     p.add_argument("--noesis-tools", type=Path, required=True, help="tools/ of the pinned noesis checkout")
     p.add_argument("--python", help="interpreter of the compose (default: this one)")
     p.add_argument("--take-storage", choices=TAKE_STORAGE, help="default: the registry entry's (auto)")
-    p.add_argument("--engine-options", help="JSON {prepareStage: {...}, compileCues: {...}} (default: none)")
+    p.add_argument("--engine-options", help="JSON {prepareStage: {...}} (default: none = off)")
     p.add_argument("--keep-intermediates", action="store_true", help="also write the standalone and installed stage")
     p.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     for name in ("btlb", "score", "timeline", "animator"):
@@ -145,13 +160,16 @@ def parser():
 
 
 def engine_options(text):
-    """The --engine-options document: {} (off) or {"prepareStage": {...}, "compileCues": {...}}."""
+    """The --engine-options document: {} (off) or {"prepareStage": {...}}."""
     if text is None:
         return {}
     value = json.loads(text)
-    require(isinstance(value, dict) and set(value) <= {"prepareStage", "compileCues"}
+    require(not (isinstance(value, dict) and "compileCues" in value),
+            "--engine-options: there is no compileCues pass-through; the cue table is the one prepare_stage compiles "
+            "(give cue options to prepare_stage)")
+    require(isinstance(value, dict) and set(value) <= {"prepareStage"}
             and all(isinstance(item, dict) for item in value.values()),
-            "--engine-options must be a JSON object with prepareStage and/or compileCues objects")
+            "--engine-options must be a JSON object with a prepareStage object")
     return {key: item for key, item in value.items() if item}
 
 
@@ -187,25 +205,59 @@ def controller_palette_reads(tracks):
     return dict(sorted(found.items()))
 
 
-def cue_tracks(stage_timeline, cues, options, lanes):
-    """(tracks, static stage ledger or None) of the cue_table phase, compiled as prepare_stage compiles them.
+@contextmanager
+def recorded_take_tracks(stage_module):
+    """Record the cue tracks prepare_stage plays, at the one place it hands them on.
 
-    On a tree with the D02 static stage route (stage_static.stage_cue_tracks, the stage-rule work) a song whose
-    timeline gives the stage no stage command gets no track and the static ledger, as prepare_stage does there; the
-    lane rules apply only to a stage with cues. Without that module (this lineage) compile_cues raises NoStageCues
-    for such a song, as prepare_stage does."""
+    sifac_0540_stage.prepare_stage compiles the song's cues once (compile_cues with every cue option it applies, the
+    engine scene options included, or the static stage route), then once more with the take lane rules (loop0 /
+    loop2 with the take lengths) when the profile asks for them, and plays the result, take_tracks, through its module
+    function _transform_curves (the stage transform curves; with material_lane_ends the material program reads the same
+    tracks). Within the block that name is a recorder that keeps the tracks argument of each call and returns the real
+    result, so prepare_stage is unchanged. Yields the list of recorded tracks (one per call).
+
+    This reads a private seam of sifac_0540_stage (owned by the engine-rule work, which this compose may not edit);
+    test_sifac_stage_compose pins it. The clean form is prepare_stage returning its cue tracks in its receipt."""
+    seen = []
+    original = stage_module._transform_curves
+
+    def transform_curves(stage, tracks, *args, **kwargs):
+        seen.append(tracks)
+        return original(stage, tracks, *args, **kwargs)
+    stage_module._transform_curves = transform_curves
     try:
-        from stage_static import stage_cue_tracks
-    except ImportError:
-        from webtools.core.sifac_stage_program import compile_cues
+        yield seen
+    finally:
+        stage_module._transform_curves = original
 
-        return compile_cues(stage_timeline, cues, **options, **lanes), None
-    tracks, static = stage_cue_tracks(stage_timeline, cues, **options)
-    if static is None and lanes:
-        from webtools.core.sifac_stage_program import compile_cues
 
-        tracks = compile_cues(stage_timeline, cues, **options, **lanes)
-    return tracks, static
+def cue_rows(tracks):
+    """The cue table rows of compiled cue tracks (one per event: lane, start, duration, values, source cue)."""
+    rows = []
+    for lane in tracks:
+        for event in lane["events"]:
+            values, cue = event["values"], event.get("stageSourceCue") or {}
+            rows.append({"lane": lane.get("label"), "start": round(event["start"], 4),
+                         "duration": round(event["duration"], 4),
+                         **{k: values.get(k) for k in ("animationTake", "sourceCueKind", "gimmickGroup", "repeat",
+                                                       "clipIn", "laneEnd") if k in values},
+                         **{("cue." + k): cue.get(k) for k in ("id", "kind", "loopMode", "attachment", "name")
+                            if k in cue}})
+    return rows
+
+
+def stage_data_root(environ=None):
+    """The stage data root of a run without --data-root: $SIFAC_STAGE_DATA_ROOT (sifac_stage_registry.data_root).
+
+    Resolved in the parent: the child gets only PASSED_ENV, so the variable never reaches it."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import sifac_stage_registry
+
+    try:
+        return sifac_stage_registry.data_root(environ=environ)
+    except sifac_stage_registry.RegistryError as error:
+        raise ComposeError(f"no --data-root given, and {error}") from error
 
 
 def over_budget(motion):
@@ -365,7 +417,8 @@ def compose(args):
                       engineOptions=engine)
 
         from webtools.core import sifac_stage_program, sifac_stage_source
-        from sifac_0540_stage import _take_lengths, prepare_stage
+        import sifac_0540_stage
+        from sifac_0540_stage import prepare_stage
 
         pac = files["stagePac"]
         pac_sha = entry["pac"]["sha256"]
@@ -384,39 +437,6 @@ def compose(args):
             return stage, summary
         stage, report["sourceStage"] = phase("load_native", load)
         skinned = report["sourceStage"]["skinnedDraws"] > 0
-
-        def cue_table():
-            lead, tempos = sifac_stage_program.score_clock(args.score)
-            names = ({take.name for take in stage["motionTakes"]} | {take["name"] for take in stage["materialTakes"]})
-            lanes = {}  # the lane rules prepare_stage compiles its take (and, with material lane ends, material) cues with
-            if profile["l0_lane_ends"] or profile["loop2"] != "lane":
-                lanes = {"take_lengths": _take_lengths(stage),
-                         **({"loop0": "clip_end"} if profile["l0_lane_ends"] else {}),
-                         **({"loop2": profile["loop2"]} if profile["loop2"] != "lane" else {})}
-            extra = engine_keywords(engine.get("compileCues", {}), sifac_stage_program.compile_cues,
-                                    reserved={"audio_lead", "tempos", "source_id", "duration", "take_names",
-                                              "motion_entries", "take_lengths", "loop0", "loop2"})
-            entries = sifac_stage_source.read_motion_entries(pac, expected_sha256=pac_sha)
-            options = {"audio_lead": lead, "tempos": tempos, "source_id": "sifac-stage", "duration": args.duration,
-                       "take_names": names, "motion_entries": entries, **extra}
-            tracks, static = cue_tracks(args.btlb.read_bytes(), stage["sourceCues"], options, lanes)
-            rows = []
-            for lane in tracks:
-                for event in lane["events"]:
-                    values, cue = event["values"], event.get("stageSourceCue") or {}
-                    rows.append({"lane": lane.get("label"), "start": round(event["start"], 4),
-                                 "duration": round(event["duration"], 4),
-                                 **{k: values.get(k) for k in ("animationTake", "sourceCueKind", "gimmickGroup",
-                                                               "repeat", "clipIn", "laneEnd") if k in values},
-                                 **{("cue." + k): cue.get(k) for k in ("id", "kind", "loopMode", "attachment", "name")
-                                    if k in cue}})
-            reads = controller_palette_reads(tracks)
-            require(not reads or NO_PALETTE not in palette,
-                    f"cues {sorted(reads)} read the gameplay controller palette, and the palette rule gives this song "
-                    "no value (no centre member)")
-            return {"audioLead": lead, "laneOptions": sorted(lanes), "lanes": [lane.get("label") for lane in tracks],
-                    "events": rows, "controllerPaletteReads": reads, **({"staticStage": static} if static else {})}
-        report["cues"] = phase("cue_table", cue_table)
         del stage
 
         scratch = out / "compose" / "standalone"
@@ -426,25 +446,47 @@ def compose(args):
         extra = engine_keywords(engine.get("prepareStage", {}), prepare_stage)
         report["controllerPalette"] = {"argument": list(palette),
                                        "used": [0, 0] if NO_PALETTE in palette else list(palette),
-                                       **({"note": "no value: the cue table showed no cue that reads it"}
+                                       **({"note": "no value: [0, 0] is passed, and the cue_table phase refuses the "
+                                                   "song if its cues read the controller palette"}
                                           if NO_PALETTE in palette else {})}
         report["prepareStageOptions"] = _stringify({**options, **extra,
                                                     "controller_palette": report["controllerPalette"]["used"]})
+        compiled = {}  # the cue tracks of the prepare_stage call whose result is used
 
         def prepare(storage_form):
             if scratch.exists():
                 shutil.rmtree(scratch)
-            return prepare_stage(
-                root, files["stockStage"], files["stockStageShader"], files["stockStageCube"],
-                files["stockLaserShader"], standalone_output=scratch, stage_pac=pac, stage_timeline_path=args.btlb,
-                score_path=args.score, duration=args.duration,
-                controller_palette=tuple(report["controllerPalette"]["used"]),
-                **options, **({"take_storage": storage_form} if storage_form != "unrolled" else {}), **extra)
+            with recorded_take_tracks(sifac_0540_stage) as seen:
+                result = prepare_stage(
+                    root, files["stockStage"], files["stockStageShader"], files["stockStageCube"],
+                    files["stockLaserShader"], standalone_output=scratch, stage_pac=pac, stage_timeline_path=args.btlb,
+                    score_path=args.score, duration=args.duration,
+                    controller_palette=tuple(report["controllerPalette"]["used"]),
+                    **options, **({"take_storage": storage_form} if storage_form != "unrolled" else {}), **extra)
+            require(seen and all(tracks is seen[0] for tracks in seen),
+                    f"prepare_stage played {len(seen)} cue programs through _transform_curves, not one, so the cue "
+                    "table cannot be taken from it")
+            compiled["tracks"] = seen[0]
+            return result
         (editor_scene, motion, receipt), report["takeStorage"] = phase(
             "prepare_stage", lambda: prepare_with_storage(prepare, storage))
         report["editorStage"] = {"bytes": len(editor_scene), "sha256": sha256(editor_scene).hexdigest()}
         del editor_scene
         report["prepareStage"] = receipt
+
+        def cue_table():
+            tracks = compiled["tracks"]
+            lead, _ = sifac_stage_program.score_clock(args.score)  # the audio lead prepare_stage reads (P12's clock)
+            reads = controller_palette_reads(tracks)
+            require(not reads or NO_PALETTE not in palette,
+                    f"cues {sorted(reads)} read the gameplay controller palette, and the palette rule gives this song "
+                    "no value (no centre member)")
+            static = receipt.get("staticStage")
+            return {"source": "prepare_stage", "audioLead": lead, "lanes": [lane.get("label") for lane in tracks],
+                    "events": cue_rows(tracks), "controllerPaletteReads": reads,
+                    **({"staticStage": static} if static else {})}
+        report["cues"] = phase("cue_table", cue_table)
+        del compiled["tracks"]
         laser = motion.get("laserMotion")
         emitters = [] if laser is None else laser.get("emitters") or []
         motion_text = json.dumps(motion, separators=(",", ":"))
@@ -549,6 +591,8 @@ def main(argv=None):
     if args.child:
         return 0 if compose(args)["complete"] else 1
     require(not args.outdir.exists(), f"refusing: {args.outdir} exists")
+    if args.data_root is None:
+        argv = ["--data-root", str(stage_data_root()), *argv]
     python = shutil.which(args.python) if args.python else sys.executable
     require(python, f"no interpreter {args.python!r}")
     command, env = child_command(argv, python, args.modtools, args.noesis_tools)

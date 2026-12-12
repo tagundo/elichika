@@ -176,6 +176,11 @@ class DataRootAndEntries(unittest.TestCase):
             "files must be exactly": lambda d: d["files"].pop("skinTemplate"),
             "stNNN": lambda d: d["stages"].update({"palace": d["stages"]["st011"]}),
             "not a sifac-stage-registry/1": lambda d: d.update(schema="sifac-stage-registry/0"),
+            # engine_song is per song (it checks the song's own sha256 identity); a stage entry applies to every song.
+            "per-song prepare_stage keywords": lambda d: d["stages"]["st011"]["compose"].update(
+                engineOptions={"prepareStage": {"engine_song": "0510"}}),
+            "with a prepareStage object": lambda d: d["stages"]["st011"]["compose"].update(
+                engineOptions={"compileCues": {"rate": "engine_double"}}),
         }
         for expected, change in cases.items():
             document = json.loads(json.dumps(self.document))

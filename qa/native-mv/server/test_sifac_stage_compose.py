@@ -1,12 +1,17 @@
 """Tests of sifac_stage_compose.py, the generic per-stage compose of the stage registry (port_song P1).
 
 Synthetic tests: the P1 argument contract (registry composeArgs + the song's positionals), the deterministic child
-environment, the default-off engine options pass-through, the controller palette refusal, the take storage rule.
+environment and its data root, the default-off engine options pass-through, the cue table taken from prepare_stage's
+own cue tracks, the controller palette refusal, the take storage rule.
 
-One optional real-data test composes Daring (0510) on st011 and pins the R18c standalone stage and motion (lineage
-digest fixes-1211/digests/r18c-skin.json, "land-loop"): set SIFAC_TEST_COMPOSE_0510 to a JSON file with dataRoot,
-modtools, noesisTools, python and the song inputs btlb, score, timeline, animator, bscam (duration 97.5, start 256,
-palette 6 6). It runs the compose in a child process (about 90 s, a few GB).
+One optional real-data test composes Daring (0510) on st011 with the R18c flag set and pins its standalone stage and
+canonical motion. Standalone 9f1e2d13: on lineage d6b5f035 the same compose gave 7418342f; the r21 stage rules of
+b378d8f2 changed 66 meshes (every UV channel stored as float32), 23 materials and 3 shaders (the point lights by draw
+path, the unlit route of candle_mt and sky_mt). Motion 04d8582a: unchanged by b378d8f2. Only this test holds these pins.
+It also checks the cue table against the 13 events of the delivered R18c compose (lane ends included). Set
+SIFAC_TEST_COMPOSE_0510 to a JSON file with dataRoot, modtools, noesisTools, python and the song inputs btlb, score,
+timeline, animator, bscam (duration 97.5, start 256, palette 6 6). It runs the compose in a child process (about 90 s,
+peak resident memory about 3 GB).
 """
 import json
 import os
@@ -33,8 +38,8 @@ POSITIONALS = ["/s/scene_stage.btlb", "/s/score.scd", "/w/p7-timeline.unity3d", 
 class ArgumentContract(unittest.TestCase):
     def test_registry_compose_args_then_the_p1_positionals(self):
         document = {"schema": registry.SCHEMA, "files": {role: {} for role in registry.FILE_ROLES},
-                    "stages": {"st011": {"pac": {"sha256": "a"}, "pickerStage": 1000601, "ledger": None,
-                                         "ledgerMissing": "x", "palette": "centre-member",
+                    "stages": {"st011": {"pac": {"sha256": "a"}, "pickerStage": 1000601,
+                                         "ledger": {"path": "l", "sha256": "b"}, "palette": "centre-member",
                                          "compose": {"profile": "r18c"}}}}
         with mock.patch.object(registry, "resolve_file", lambda root, item, label: Path(root) / "f"):
             stage = registry.config_entry(document, "st011", root=Path("/d"), slots=[6], python="/py",
@@ -67,6 +72,34 @@ class ArgumentContract(unittest.TestCase):
                 compose.main(["--stage", "st011", "--modtools", "/m", "--noesis-tools", "/n", *POSITIONALS[:9],
                               temp])
 
+    def test_the_data_root_variable_reaches_the_child_as_an_argument(self):
+        # The child gets only PASSED_ENV, so $SIFAC_STAGE_DATA_ROOT is resolved in the parent and passed as --data-root.
+        class Exec(Exception):
+            pass
+
+        def execve(path, argv, env):
+            raise Exec(argv, env)
+        with tempfile.TemporaryDirectory() as temp:
+            argv = ["--stage", "st011", "--modtools", "/m", "--noesis-tools", "/n", *POSITIONALS[:9],
+                    str(Path(temp) / "p1")]
+            with mock.patch.dict(os.environ, {registry.DATA_ROOT_ENV: temp}), \
+                    mock.patch.object(compose.os, "execve", execve), self.assertRaises(Exec) as caught:
+                compose.main(argv)
+            child, env = caught.exception.args
+            self.assertNotIn(registry.DATA_ROOT_ENV, env)
+            self.assertEqual(child[child.index("--data-root") + 1], str(Path(temp).resolve()))
+            self.assertEqual(compose.parser().parse_args(child[child.index("--child") + 1:]).data_root,
+                             Path(temp).resolve())
+            with mock.patch.dict(os.environ, {registry.DATA_ROOT_ENV: str(Path(temp) / "given")}), \
+                    mock.patch.object(compose.os, "execve", execve), self.assertRaises(Exec) as caught:
+                compose.main(["--data-root", temp, *argv])
+            child = caught.exception.args[0]
+            self.assertEqual(child.count("--data-root"), 1)
+            self.assertEqual(child[child.index("--data-root") + 1], temp)
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    self.assertRaisesRegex(compose.ComposeError, "no --data-root given"):
+                compose.main(argv)
+
 
 class ChildEnvironment(unittest.TestCase):
     def test_child_command(self):
@@ -84,13 +117,16 @@ class ChildEnvironment(unittest.TestCase):
 class EngineOptions(unittest.TestCase):
     def test_off_by_default(self):
         self.assertEqual(compose.engine_options(None), {})
-        self.assertEqual(compose.engine_options('{"prepareStage": {}, "compileCues": {}}'), {})
+        self.assertEqual(compose.engine_options('{"prepareStage": {}}'), {})
         self.assertEqual(compose.engine_options('{"prepareStage": {"x": 1}}'), {"prepareStage": {"x": 1}})
 
     def test_shape_is_checked(self):
         for text in ('[]', '{"prepare": {}}', '{"prepareStage": 1}'):
             with self.assertRaises(compose.ComposeError):
                 compose.engine_options(text)
+        # The cue table is prepare_stage's own, so there is no separate cue compile to pass options to.
+        with self.assertRaisesRegex(compose.ComposeError, "no compileCues pass-through"):
+            compose.engine_options('{"prepareStage": {}, "compileCues": {"rate": "engine_double"}}')
 
     def test_keywords_must_be_parameters_and_not_compose_options(self):
         def prepare(root, *, duration=None, engine_song=None, loop2="lane"):
@@ -120,28 +156,46 @@ class CuesAndStorage(unittest.TestCase):
                               event(1, 1, duration=0, cue_id=24), {"duration": 1.0}]}]
         self.assertEqual(compose.controller_palette_reads(tracks), {21: "c21"})
 
-    def test_cue_tracks_follow_the_static_stage_route_when_the_tree_has_it(self):
+    def test_recorded_take_tracks(self):
         import types
 
-        calls = []
-        compile_cues = lambda raw, cues, **options: calls.append(("compile", sorted(options))) or ["lane"]  # noqa
-        with mock.patch.dict(sys.modules, {"stage_static": None}), \
-                mock.patch("webtools.core.sifac_stage_program.compile_cues", compile_cues):
-            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), (["lane"], None))
-        self.assertEqual(calls, [("compile", ["duration", "loop0"])])
-        ledger = {"reason": "no_op299"}
-        static = types.ModuleType("stage_static")
-        static.stage_cue_tracks = lambda raw, cues, **options: calls.append(("static", sorted(options))) or ([], ledger)
-        calls.clear()
-        with mock.patch.dict(sys.modules, {"stage_static": static}):
-            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), ([], ledger))
-        self.assertEqual(calls, [("static", ["duration"])])
-        static.stage_cue_tracks = lambda raw, cues, **options: calls.append(("static", sorted(options))) or (["x"], None)
-        calls.clear()
-        with mock.patch.dict(sys.modules, {"stage_static": static}), \
-                mock.patch("webtools.core.sifac_stage_program.compile_cues", compile_cues):
-            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), (["lane"], None))
-        self.assertEqual(calls, [("static", ["duration"]), ("compile", ["duration", "loop0"])])
+        module = types.ModuleType("fake_stage")
+        original = lambda stage, tracks, duration, options: ("curves", len(tracks), duration, options)  # noqa: E731
+        module._transform_curves = original
+        lanes = ["a", "b"]
+        with compose.recorded_take_tracks(module) as seen:
+            self.assertEqual(module._transform_curves({}, lanes, 9.5, None), ("curves", 2, 9.5, None))
+            self.assertEqual(module._transform_curves({}, lanes, 9.5, {"x": 1})[3], {"x": 1})
+        self.assertEqual(len(seen), 2)
+        self.assertIs(seen[0], lanes)
+        self.assertIs(module._transform_curves, original)
+        with self.assertRaises(KeyError), compose.recorded_take_tracks(module):
+            raise KeyError("x")
+        self.assertIs(module._transform_curves, original)
+
+    def test_the_installed_prepare_stage_plays_its_take_tracks_through_transform_curves(self):
+        # recorded_take_tracks relies on this seam of the engine-rule file: prepare_stage hands the tracks it plays
+        # (take_tracks: its cue compile, with the take lane rules when the profile asks) to _transform_curves, looked
+        # up as a module global, and passes no other tracks there.
+        import inspect
+        import re
+        import sifac_0540_stage
+
+        self.assertEqual(list(inspect.signature(sifac_0540_stage._transform_curves).parameters)[:2],
+                         ["stage", "tracks"])
+        source = inspect.getsource(sifac_0540_stage.prepare_stage)
+        calls = re.findall(r"_transform_curves\(\s*(.*?),\s*(\w+),", source, re.S)
+        self.assertTrue(calls)
+        self.assertEqual({tracks for _, tracks in calls}, {"take_tracks"})
+        self.assertIn("take_tracks = tracks", source)
+
+    def test_cue_rows(self):
+        tracks = [{"label": "L", "events": [
+            {"start": 1.23456, "duration": 2.0, "values": {"animationTake": "t", "laneEnd": 3.0, "other": 1},
+             "stageSourceCue": {"id": 23, "kind": 1, "name": "godray", "loopMode": 0, "clip": "godray"}}]}]
+        self.assertEqual(compose.cue_rows(tracks), [{"lane": "L", "start": 1.2346, "duration": 2.0,
+                                                      "animationTake": "t", "laneEnd": 3.0, "cue.id": 23,
+                                                      "cue.kind": 1, "cue.loopMode": 0, "cue.name": "godray"}])
 
     def test_explicit_storage(self):
         calls = []
@@ -183,9 +237,18 @@ class CuesAndStorage(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("SIFAC_TEST_COMPOSE_0510"), "set SIFAC_TEST_COMPOSE_0510 (see module docstring)")
 class Daring0510OnSt011(unittest.TestCase):
-    """The registry st011 compose of 0510 reproduces the R18c standalone stage and motion (land-loop pins)."""
-    STANDALONE = "7418342f0a8283ba74e303e00e8c9dcdb08075fbe294b30343603e1033123295"
+    """The registry st011 compose of 0510: the R18c flag set on this lineage (module docstring for the pins)."""
+    STANDALONE = "9f1e2d13bdfac405a1282de2a47b8c087915e81567045cff19e4f66cb32efa54"
     MOTION_CANONICAL = "04d8582a05d62e9c4528658fc8c656cf1329736727bad06734d913b48ef286df"
+    # The delivered R18c compose's cue table: (cue id, start, duration, lane end, take, clip in). The take lane rules
+    # show (godray / grass_ray clip_end, the loop-mode 2 finish-cycle durations), so it is the program that is played.
+    R18C_CUES = [(22, 7.5, 16.9, None, None, None), (23, 7.5, 20.0, "clip_end", "godray", 0),
+                 (24, 7.5, 20.0, "clip_end", "grass_ray", 0), (26, 7.5, 25.0, None, "flagmove_min", 0.0),
+                 (22, 59.05, 15.034, None, None, None), (23, 59.05, 20.0, "clip_end", "godray", 0),
+                 (24, 59.05, 15.0, "clip_end", "grass_ray", 0), (26, 59.05, 15.0, None, "flagmove_min", 0.0),
+                 (24, 74.05, 23.45, "clip_end", "grass_ray", 0), (25, 74.05, 23.45, None, None, None),
+                 (26, 74.05, 23.45, None, "flagmove_min", 2.5), (27, 74.05, 23.45, None, "flagmove_max", 0.0),
+                 (35, 74.05, 23.45, None, "chandelier_move", 0.0)]
 
     def test_reproduces_r18c(self):
         from hashlib import sha256
@@ -203,6 +266,12 @@ class Daring0510OnSt011(unittest.TestCase):
             self.assertIn('{"stageSlot"', done.stdout)
             report = json.loads((out / "compose/report.json").read_text())
             self.assertTrue(report["complete"])
+            self.assertEqual([row["phase"] for row in report["phases"]][:4],
+                             ["inputs", "load_native", "prepare_stage", "cue_table"])
+            self.assertEqual(report["cues"]["source"], "prepare_stage")
+            self.assertEqual(sorted(((row["cue.id"], row["start"], row["duration"], row.get("laneEnd"),
+                                      row.get("animationTake"), row.get("clipIn")) for row in report["cues"]["events"]),
+                                    key=lambda row: (row[1], row[0])), self.R18C_CUES)
             self.assertEqual(report["standaloneStage"]["sha256"], self.STANDALONE)
             motion = json.loads((out / "compose/motion.json").read_text())
             canonical = json.dumps(motion, sort_keys=True, separators=(",", ":"), default=str).encode()
