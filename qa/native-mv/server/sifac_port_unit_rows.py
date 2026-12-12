@@ -298,7 +298,7 @@ def _performance_rows(rows, cues, overlay):
             matched = (target["gmk"]["id"], target["frame"]) in shots
         if matched and entry["state"] == "deferred":
             yield row(record, entry["kind"], "approximated", target=target,
-                      reason="This song carries fixed LGT focus ranges in the camera passes."
+                      reason="LGT defaults feed the camera depth passes and any animated focus controls."
                       if key == "lgt/dofData" else
                       "This song uses the native stage performance approximation. See stage/performanceFx.")
         else:

@@ -190,7 +190,7 @@ def _check_carrier(environment, expected, resource_name, external_index, marker_
         _shader_pass(_local(resource, material["m_Shader"], "Shader"), name, prefix)
 
 
-def apply_stage_overlay(stage, shader_donor, light_data, *, flares=(), depth=False):
+def apply_stage_overlay(stage, shader_donor, light_data, *, flares=(), depth=False, focus=None):
     """Add four native camera passes using an already bound stage sharedAssets CAB."""
     source = read_diffusion(light_data)
     require(source["mix"] > 0, "The source stage does not enable diffusion.")
@@ -202,6 +202,8 @@ def apply_stage_overlay(stage, shader_donor, light_data, *, flares=(), depth=Fal
     if depth:
         params = depth_ranges(light_data)
         if params:
+            if focus:
+                params.update(animated=focus, source=focus["source"])
             stage, report["depth"] = _embed(stage, shader_donor, params, DEPTH_MARKER, DEPTH_PREFIX,
                                              depth_fragments(), depth_properties(params))
     return stage, report
@@ -238,7 +240,8 @@ def _embed(stage, shader_donor, source, marker_name, prefix, fragments, properti
         next_id += 2
 
     scene_start = max((0, *file.objects)) + 1
-    require(scene_start + 3 <= 2**63, "The stage scene CAB has no free carrier PathIDs.")
+    animated = source.get("animated")
+    require(scene_start + (7 if animated else 3) <= 2**63, "The stage scene CAB has no free carrier PathIDs.")
     game_id, transform_id, renderer_id = range(scene_start, scene_start + 3)
     parent_data = parent.read_typetree(check_read=True)
     parent_data["m_Children"].append(_pointer(transform_id))
@@ -246,7 +249,15 @@ def _embed(stage, shader_donor, source, marker_name, prefix, fragments, properti
     marker = {**game, "m_Name": marker_name, "m_IsActive": True, "m_StaticEditorFlags": 0,
               "m_Component": [{"component": _pointer(pid)} for pid in (transform_id, renderer_id)]}
     _append_object(rig, game_id, marker)
-    _append_object(parent, transform_id, _transform(parent, {}, game_id, parent.path_id, []))
+    children = []
+    if animated:
+        for i, name in enumerate(("Near", "Far")):
+            child = scene_start + 3 + i * 2
+            children.append(child + 1)
+            _append_object(rig, child, {**marker, "m_Name": name, "m_Component": [{"component": _pointer(child + 1)}]})
+            rest = {"translation": animated["initial"][3*i:3*i+3]}
+            _append_object(parent, child + 1, _transform(parent, rest, child, transform_id, []))
+    _append_object(parent, transform_id, _transform(parent, {}, game_id, parent.path_id, children))
     renderer_tree = renderer.read_typetree(check_read=True)
     renderer_tree.update(m_GameObject=_pointer(game_id), m_Enabled=False, m_Materials=material_refs,
                          m_StaticBatchInfo={"firstSubMesh": 0, "subMeshCount": 0}, m_StaticBatchRoot=_pointer(0))

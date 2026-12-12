@@ -11,8 +11,8 @@ row. Three template parts belong to another song and are replaced here, for ever
   .remove_donor_post_tracks, R29). Kept: the stage slot (sifac_port_group_timeline.stage_clip_slot; P1 installs the
   song's stage clip there, and its stored takes are its children) and each LiveMemberAmbientTrack bound to a member
   (/EntryPoint/Live/Members/MemberK): pack-time performer lighting (sifac_member_lighting) rewrites it to one
-  "SIFAC Performer Ambient" clip. GlobalEffect (baselight) and MotionMisc (splitscreen) are not touched: neither
-  template in use carries them.
+  "SIFAC Performer Ambient" clip. At P9, sifac_port_donor also clears unwanted clips and binding rows, including
+  GlobalEffect, MotionMisc, muted camera offsets and orphaned rim tracks. P11 checks the shipped result.
 - Timeline length (DURATION_RULE, P7). The template's TimelineAsset ends where its donor clips end (m_DurationMode 0,
   BasedOnClips: 12035 106.68 s, 10015 122.77 s). The root gets m_DurationMode 1 (FixedLength) and m_FixedDuration =
   the song length (P6 durationSeconds), as the hand-made R18c (97.5) and R19 (128.2000208) packs ship.
@@ -233,7 +233,9 @@ def ledger_rows(song, *, p7, p9, flare_events, overlay=None):
                               "The soft alpha profile approximates texture 2.")
     if depth := overlay.get("depth"):
         rows.append(row(f"song:{song}/effects/depth", "stage.depth", "approximated", target=depth,
-                        reason="Stage LGT ranges in the native live and export passes. No member autofocus."))
+                        reason="Baked lens and interest curves for live and export. Member targets use camera interest. "
+                               "Untraced camera commands are listed under unsupported."
+                        if depth.get("animated") else "Fixed LGT ranges. No member autofocus."))
     return rows
 
 
@@ -258,6 +260,9 @@ def gate_effects(timeline, catalog, payloads, *, duration, p7, p9):
     if not slot:
         findings.append("the P7 receipt names no stage slot (it predates the donor-effect rule)")
         slot = "\0"  # matches no track: every clip under the categories is reported
+    if "donorCleanup" in p9:
+        from sifac_port_donor import findings as donor_findings
+        findings.extend(donor_findings(names, trees, tracks, reachable, paths, slot))
     live = []
     for pid in reachable:
         path, track = paths[pid], tracks[pid]

@@ -371,13 +371,16 @@ def song_live_id(sifac_music_id):
 
 def build_fixture(stock, chart_dir, output, *, live_id, title, template, timeline, stock_timeline, audio, roster,
                   bodies, body_keys, stage, stage_stock, picker_stage, profile_live=None, updated_at=None,
-                  seed=None, slots=None, source_x=None, source_group=None, source_unit=None, stage_effect=None):
+                  seed=None, slots=None, source_x=None, source_group=None, source_unit=None, stage_effect=None, stage_slot=None):
     """A fresh disposable GL fixture root holding exactly one newly registered song (the 0540 fixture procedure).
 
     stock: an unchanged data root (assets/db/gl). chart_dir: the server chart folder that holds the template's
     <template live>301.json. audio: {"music": (acb, awb), "preview": (acb, awb) or None}."""
     stock, output = Path(stock).resolve(strict=True), Path(output).resolve()
     check(not output.exists() and not output.is_relative_to(stock), "Choose a fresh fixture output outside the stock.")
+    if stage_slot is not None:
+        from sifac_port_donor import strip
+        timeline, cleanup = strip(timeline, stage_slot)
     sources = copied_catalogs(stock / "assets/db/gl")
     hashes = {path.name: digest(path) for path in sources}
     chart = Path(chart_dir) / f"{template['liveId']}301.json"
@@ -403,6 +406,8 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
                                  source_x=source_x, source_group=source_group, source_unit=source_unit,
                                  stage_effect=stage_effect)
         check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
+        if stage_slot is not None:
+            receipt["donorCleanup"] = cleanup
         receipt.update(liveId=live_id, title=title, templateLive=template["liveId"],
                        templateAsset=template["assetId"], chartSha256=digest(chart),
                        packs={path.name: digest(path) for path in sorted((root / "static").iterdir())},

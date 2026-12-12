@@ -1103,6 +1103,7 @@ class ChorusSheet(unittest.TestCase):
             run.state["P0"].update(title="Aki", inputs={}, music={**run.state["P0"]["music"], "slots": [6],
                                                                  "group": 0, "unit": -1})
             run.state["P2"] = {"template": {"liveId": 12035}, "roster": [[1, 6, 100061001]], "bodies": ["b1"]}
+            run.state["P7"] = {"effects": {"stageSlot": "/StageEffect/Expert/Control/Animation Track"}}
             run.state["P6"] = {"music": "music_90690", "preview": "music_90690_SABI"}
             for name in ("p6/music_90690.acb", "p6/music_90690.awb", "p6/music_90690_SABI.acb",
                          "p6/music_90690_SABI.awb", "p1/compose/timeline.unity3d", "cache/timeline.unity3d",

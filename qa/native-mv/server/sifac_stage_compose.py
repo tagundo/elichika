@@ -43,11 +43,11 @@ Phases (each recorded in OUTDIR/compose/report.json; a failing phase stops the r
                    of a unit cue program carry each activation's op code, timeline event index, commanded colour code,
                    palette index, material palette selector (the commanded code; 1 = the controller) and outcome names
                    (cue_rows unit=True)
-  install          stage_timeline_transforms.install on the P7 Timeline (node alpha on; the skin template is the
-                   laser skin when the stage schedules source lasers)
   diffusion        sifac_stage_diffusion.apply_stage_overlay when the stage LGT enables diffusion (mix > 0): the four
                    camera passes authored in the stage's shared assets (the lineage form of the R4 overlay plus the
-                   R6 shared carrier); skipped and recorded otherwise
+                   R6 shared carrier), with any animated depth controls in place before Timeline binding
+  install          stage_timeline_transforms.install on the P7 Timeline (node alpha on; the skin template is the
+                   laser skin when the stage schedules source lasers)
   cube_lookup      when the registry names a probe material: read-only checks of the source cube lookup (the R18c
                    "R5 --cube-lookup source" checks): the stage is unchanged
   scene_identity, member_light_profile   as the R18c compose
@@ -499,6 +499,24 @@ def compose(args):
                                                     "controller_palette": report["controllerPalette"]["used"]})
         compiled = {}  # the cue tracks of the prepare_stage call whose result is used
 
+        from sifac_stage_diffusion import depth_ranges, read_diffusion, scene_flares
+        from webtools.core.sifac_stage_lighting import parse_stage_light_data
+        from stage_camera_focus import controls, schedule
+        from stage_node_fade import total_keys
+
+        lgt = read_stage_lgt(pac, pac_sha)
+        source = read_diffusion(lgt) if lgt and "diffusionData" in parse_stage_light_data(lgt)["sections"] else None
+        flares = scene_flares(args.btlb, args.stage, score=args.score) if source and source["mix"] > 0 else []
+        defaults = depth_ranges(lgt) if flares else None
+        focus, curves = None, []
+        if defaults:
+            scene_path = Path(args.btlb).with_name(flares[0]["source"])
+            plan = schedule(args.bscam, scene_path, args.start, args.duration, defaults)
+            if plan:
+                rows, cuts, focus = plan
+                curves = controls(rows, cuts)
+                focus["keys"] = sum(len(c["keys"]) for c in curves)
+
         def prepare(storage_form):
             if scratch.exists():
                 shutil.rmtree(scratch)
@@ -513,6 +531,12 @@ def compose(args):
                     f"prepare_stage played {len(seen)} cue programs through _transform_curves, not one, so the cue "
                     "table cannot be taken from it")
             compiled["tracks"] = seen[0]
+            if curves:
+                result[1]["curves"].extend(curves)
+                if fades := result[2].get("nodeNearFades"):
+                    fades["keyBudget"] = total_keys(result[1])
+                if "transformCurves" in result[2]:
+                    result[2]["transformCurves"] = len(result[1]["curves"])
             return result
         (editor_scene, motion, receipt), report["takeStorage"] = phase(
             "prepare_stage", lambda: prepare_with_storage(prepare, storage))
@@ -555,9 +579,29 @@ def compose(args):
         (out / "compose/motion.json").write_text(motion_text + "\n")
         del motion_text
         materials = json.loads((scratch / "material-targets.json").read_text())
-        report["materialTargets"] = materials
         standalone = (scratch / "stage.unity3d").read_bytes()
+        require(materials.get("stageSha256") == sha256(standalone).hexdigest(),
+                "The standalone material targets belong to a different stage.")
+        report["beforeOverlay"] = {"bytes": len(standalone), "sha256": sha256(standalone).hexdigest()}
+
+        def diffusion():
+            from sifac_stage_diffusion import apply_stage_overlay
+
+            if source is None:
+                return standalone, {"applied": False, "reason": "the stage LGT has no diffusion record"}
+            if not source["mix"] > 0:
+                return standalone, {"applied": False, "reason": "the stage LGT diffusion mix is 0", **source}
+            data, overlay = apply_stage_overlay(standalone, files["stockLaserShader"].read_bytes(), lgt,
+                                                flares=flares, focus=focus,
+                                                depth=args.stage in ("st011", "st101"))
+            return data, {"applied": True, "rule": "sifac_stage_diffusion.apply_stage_overlay (sharedAssets passes)",
+                          **overlay}
+        standalone, report["diffusion"] = phase("diffusion", diffusion)
+
         report["standaloneStage"] = {"bytes": len(standalone), "sha256": sha256(standalone).hexdigest()}
+        # Overlay adds scene objects but preserves original targets. install validates each renderer path.
+        materials = {**materials, "stageSha256": report["standaloneStage"]["sha256"]}
+        report["materialTargets"] = materials
 
         def bind():
             from stage_timeline_transforms import install
@@ -570,22 +614,7 @@ def compose(args):
         del motion
         installed = {"bytes": len(stage_bytes), "sha256": sha256(stage_bytes).hexdigest()}
 
-        def diffusion():
-            from sifac_stage_diffusion import apply_stage_overlay, read_diffusion, scene_flares
-            from webtools.core.sifac_stage_lighting import parse_stage_light_data
-
-            lgt = read_stage_lgt(pac, pac_sha)
-            if lgt is None or "diffusionData" not in parse_stage_light_data(lgt)["sections"]:
-                return stage_bytes, {"applied": False, "reason": "the stage LGT has no diffusion record"}
-            source = read_diffusion(lgt)
-            if not source["mix"] > 0:
-                return stage_bytes, {"applied": False, "reason": "the stage LGT diffusion mix is 0", **source}
-            data, overlay = apply_stage_overlay(stage_bytes, files["stockLaserShader"].read_bytes(), lgt,
-                                                flares=scene_flares(args.btlb, args.stage, score=args.score),
-                                                depth=args.stage in ("st011", "st101"))
-            return data, {"applied": True, "rule": "sifac_stage_diffusion.apply_stage_overlay (sharedAssets passes)",
-                          **overlay}
-        final, report["diffusion"] = phase("diffusion", diffusion)
+        final = stage_bytes
         if args.keep_intermediates:
             (out / "compose/stage.unity3d").write_bytes(stage_bytes)
         del stage_bytes

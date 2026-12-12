@@ -205,7 +205,7 @@ _STOCK = os.environ.get("ELICHIKA_TEST_STAGE_BLEND_STOCK")
 _NAMES = ["lit_mt", "blend_mt", "plain_mt"]
 
 
-def stock_stage(lights, no_point_lights=frozenset()):
+def stock_stage(lights, no_point_lights=frozenset(), surface=None):
     from stage_scene_hierarchy import replace_hierarchy
 
     folder = Path(_STOCK)
@@ -218,7 +218,7 @@ def stock_stage(lights, no_point_lights=frozenset()):
     image = Image.new("RGBA", (4, 4), (200, 100, 50, 255))
     return replace_hierarchy((folder / "stage.unity3d").read_bytes(), document, [image], emission_shader=shader,
                              emission_colors={"lit_mt": (0., 0., 0., 1.), "blend_mt": (0., 0., 0., 1.)},
-                             lights=lights, specular={}, no_point_lights=no_point_lights)
+                             lights=lights, specular={}, no_point_lights=no_point_lights, surface=surface)
 
 
 def written(raw):
@@ -243,6 +243,18 @@ class StockPointLightBindingTests(unittest.TestCase):
         lights = [AMBIENT, DIRECTIONAL, point(1.), point(0.)]
         cls.plain, cls.plain_receipt = stock_stage([AMBIENT, DIRECTIONAL, point(1.)])
         cls.gated, cls.receipt = stock_stage(lights, {"blend_mt": "forward"})
+
+    def test_source_directional_rim_and_mask_binding(self):
+        from stage_surface_response import DIRECTIONAL as DIRECTION, RIM, MASK
+
+        surface = {"ambientOnly": ["blend_mt"], "rim": {"lit_mt": 0.2}, "masks": {}}
+        raw, _ = stock_stage([AMBIENT, DIRECTIONAL, point(1.)], {"blend_mt": "unlit"}, surface)
+        mats, shader = written(raw)
+        self.assertEqual(mats["blend_mt"][DIRECTION], 0.)
+        self.assertEqual(mats["lit_mt"][DIRECTION], 1.)
+        self.assertAlmostEqual(mats["lit_mt"][RIM], 0.2)
+        self.assertEqual(mats["lit_mt"][MASK], 0.)
+        self.assertTrue(any(b"float emissionMask" in c and b"float rim" in c for c in shader["codes"]))
 
     def test_withheld_material_saves_zero_and_the_others_one(self):
         materials, shader = written(self.gated)

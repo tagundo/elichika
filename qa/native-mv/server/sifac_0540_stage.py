@@ -619,6 +619,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     codecs = sifac_stage_source.decoder_modules()
     native = codecs[0]
     packed, _ = sifac_stage_source._read_pac(pac, stage["sha256"])
+    if source_render_states:
+        from stage_surface_response import read_surface
+        stage["sourceSurface"] = read_surface(stage, packed, codecs)
     controls = sifac_stage_source._arc(sifac_stage_source._arc(packed, native)["data.pac"], native)
     palette = sifac_stage_emission.parse_image_color_palette((source_dir / "common/character_params.bin").read_bytes())
     # CLIP_LOOKUP_DEFAULT_RULE: the engine resolves a clip against the motion archive entries in archive order.

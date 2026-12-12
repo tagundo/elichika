@@ -14,10 +14,12 @@ from UnityPy.helpers import CompressionHelper, TypeTreeHelper
 from UnityPy.streams import EndianBinaryReader
 
 from stage_scene_mesh import MAX_TEXTURE_EDGE
+import stage_surface_response as response
 
 
 _DWORD = Struct("<I")
 _ENTRY = Struct("<II")
+
 _MAX_BLOB_BYTES = 16 << 20
 _EMISSION_KEYWORD = "_THIRD_TEX_MODE_EMISSIVE"
 _REFLECTION_KEYWORDS = {"_CUBEMAP_MODE_FRAGMENT", "_CUBEMAP_BLEND_OP_ADD", "_CUBEMAP_REFLECTIVITY_VERTEX_ALPHA"}
@@ -184,7 +186,7 @@ def prepass_point_lights(records):
 forward_point_lights = prepass_point_lights
 
 
-def stage_light_source(records, *, point_gate=False):
+def stage_light_source(records, *, point_gate=False, surface=False):
     """Emit the stage group's primary directional and distance-faded point terms.
 
     The point terms are the lights of ``prepass_point_lights``, any number of them (``POINT_LIGHT_RULE``).
@@ -203,12 +205,16 @@ def stage_light_source(records, *, point_gate=False):
              "    vec3 stageV = normalize(stageEye);",
              f"    vec3 stageDiffuseLight = {_vector3(ambient[0])};",
              "    vec3 stageSpecularLight = vec3(0.0);"]
+    if surface:
+        lines.append(f"    if ({response.DIRECTIONAL} > 0.5) {{")
     for (x, y, z), color in directionals:
         lines.extend(["    {", f"        vec3 L = -normalize({_vector3((x, y, -z))});",
                       f"        vec3 C = {_vector3(color)};", "        float D = max(dot(stageN, L), 0.0);",
                       "        stageDiffuseLight += C * D;",
                       "        stageSpecularLight += C * D * pow(max(0.0001, dot(stageN, normalize(stageV + L))), _AmbientColor.a);",
                       "    }"])
+    if surface:
+        lines.append("    }")
     point_lines = []
     for light, color in points:
         x, y, z = light["position"]
@@ -269,7 +275,7 @@ def program_fog(program):
     return None
 
 
-def _emission_subprogram(raw, lighting=None, point_gate=False, fog=b""):
+def _emission_subprogram(raw, lighting=None, point_gate=False, fog=b"", surface=False):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -290,6 +296,11 @@ def _emission_subprogram(raw, lighting=None, point_gate=False, fog=b""):
         if any(token not in fragment for token in (b"samplerCube _Cube;", b"vec3 _WorldSpaceCameraPos;",
                                                    b"vec3 vs_TEXCOORD2;", b"vec3 vs_TEXCOORD3;")):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
+        if surface:
+            if not lighting or fragment.count(_INTENSITY_DECLARATION) != 1:
+                raise ValueError("Source surface terms require stage lighting.")
+            fragment = fragment.replace(_INTENSITY_DECLARATION, _INTENSITY_DECLARATION + response.DECLARATIONS)
+            effect = response.SURFACE_EMISSION
         effect = _REFLECTION_COLOR + (lighting or b"") + effect + fog
         if point_gate:
             if fragment.count(_INTENSITY_DECLARATION) != 1 or POINT_LIGHTS_PROPERTY.encode("ascii") in fragment:
@@ -316,7 +327,7 @@ def _replace_program_code(raw, reader, variant, rewritten):
     return updated
 
 
-def _rewrite_blob(raw, lighting=None, point_gate=False, fog=b""):
+def _rewrite_blob(raw, lighting=None, point_gate=False, fog=b"", surface=False):
     if len(raw) < _DWORD.size:
         raise ValueError("The Stage shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -331,7 +342,7 @@ def _rewrite_blob(raw, lighting=None, point_gate=False, fog=b""):
             raise ValueError("The Stage shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         original = raw[offset:offset + length]
-        program = _emission_subprogram(original, lighting, point_gate, fog)
+        program = _emission_subprogram(original, lighting, point_gate, fog, surface)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
         changed += program != original
@@ -349,7 +360,7 @@ def _float_property(template, name, default):
     return prop
 
 
-def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=None):
+def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=None, surface=False):
     """Return a new local Shader tree that adds linear RGB emission.
 
     Bind materials using the emissive keyword and an explicit black
@@ -378,8 +389,15 @@ def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=Non
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
     point_gate = point_gate and lights is not None and bool(prepass_point_lights(lights))
-    updated, count = _rewrite_blob(blob, stage_light_source(lights, point_gate=point_gate) if lights is not None else None,
-                                   point_gate, stage_fog_source(fog) if fog is not None else b"")
+    lighting = stage_light_source(lights, point_gate=point_gate, surface=surface) if lights is not None else None
+    updated, count = _rewrite_blob(blob, lighting,
+                                   point_gate, stage_fog_source(fog) if fog is not None else b"", surface)
+    if surface:
+        props = parsed["m_PropInfo"]["m_Props"]
+        template, = [prop for prop in props if prop["m_Name"] == "_EmissiveIntensity"]
+        if any(prop["m_Name"] in response.DEFAULTS for prop in props):
+            raise ValueError("Duplicate source surface property.")
+        props.extend(_float_property(template, key, val) for key, val in response.DEFAULTS.items())
     if point_gate:
         props = parsed["m_PropInfo"]["m_Props"]
         template, = [prop for prop in props if prop["m_Name"] == "_EmissiveIntensity"]
@@ -411,7 +429,7 @@ def _current_tree(obj):
 
 
 def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *, reflections=None,
-                        lights=None, specular=None, specular_textures=None, no_point_lights=frozenset(), fog=None):
+                        lights=None, specular=None, specular_textures=None, no_point_lights=frozenset(), fog=None, surface=None):
     """Bind a local shader and mask to the supplied imported material objects.
 
     ``no_point_lights`` (default empty = every bound material takes the point terms): the bound materials that
@@ -498,6 +516,10 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         floats.update(_THIRD_TEX_MODE=2., _EmissiveIntensity=10.)
         if point_gate:
             floats[POINT_LIGHTS_PROPERTY] = 0. if name in no_point_lights else 1.
+        if surface:
+            floats[response.DIRECTIONAL] = 0. if name in surface["ambientOnly"] else 1.
+            floats[response.RIM] = surface["rim"].get(name, 0.)
+            floats[response.MASK] = float(name in surface["masks"])
         cube, coefficient = None, (0., 0., 0.)
         if name in reflections:
             cube, coefficient = reflections[name]
@@ -515,7 +537,7 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
         updates.append((material, tree))
 
-    shader, programs = independent_stage_emission(template, lights=lights, point_gate=point_gate, fog=fog)
+    shader, programs = independent_stage_emission(template, lights=lights, point_gate=point_gate, fog=fog, surface=bool(surface))
     if shader["m_NonModifiableTextures"] or any(ref["m_FileID"] != 0 for ref in shader["m_Dependencies"]):
         raise ValueError("The local emission shader contains unsupported external dependencies.")
     shader["m_Dependencies"] = [{**ref, "m_FileID": file_id} for ref in shader["m_Dependencies"]]
@@ -523,6 +545,8 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         tree = _current_tree(tex)
         tree.update(m_Name=label, m_Width=width, m_Height=height, m_MipCount=1, m_CompleteImageSize=len(pixels),
                     m_TextureFormat=4, m_StreamingMipmaps=False, m_ColorSpace=1)
+        if surface and label in surface["masks"].values():
+            tree["m_ColorSpace"] = 0  # linear mask data
         tree["image data"] = pixels
         tree["m_StreamData"] = {"offset": 0, "size": 0, "path": ""}
         _append(shared_file, tex, texture_id, tree, tex.type_id)

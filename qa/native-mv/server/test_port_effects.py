@@ -140,6 +140,17 @@ class TemplateRules(unittest.TestCase):
         again, second = effects.apply_timeline_rules(out, duration=97.5)
         self.assertEqual(second["detached"], [])
         self.assertEqual(again, out)
+        from sifac_port_donor import strip, findings
+        from sifac_port_group_timeline import _graph
+        clean, stats = strip(out, slot)
+        self.assertGreater(stats["neutralRim"], 0)
+        self.assertGreater(stats["removedClips"]["LiveRimlightTrack"], 0)
+        self.assertGreater(stats["removedBindings"], 0)
+        _, _, names, trees, tracks, reachable, paths = _graph(clean)
+        self.assertEqual(list(findings(names, trees, tracks, reachable, paths, slot)), [])
+        rim = next(pid for pid, kind in names.items() if kind == "LiveRimlightClip")
+        trees[rim]["intensity"] = 1.0
+        self.assertIn("intensity", next(findings(names, trees, tracks, reachable, paths, slot)))
         # G-FX on the Timeline alone: the length passes; the member ambient still holds the donor clip until the
         # pack-time performer lighting rewrites it, so the gate names it; the shell checks need the P9 receipt.
         shells = {"android": b"a", "ios": b"i"}

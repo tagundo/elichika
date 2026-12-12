@@ -143,7 +143,7 @@ def _component_paths(env, root_id, expected, shaft_paths=None):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None, shafts=None, cracker=None, no_point_lights=frozenset(), fog=None):
+                      laser_shader=None, shafts=None, cracker=None, no_point_lights=frozenset(), fog=None, surface=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity.
 
     ``no_point_lights`` (default empty): {emission material: its point-light route ("forward" or "unlit")} of the
@@ -192,7 +192,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
                                        lights=lights, specular=specular, specular_textures=specular_textures,
-                                       no_point_lights=no_point_lights, fog=fog["section"] if fog else None)
+                                       no_point_lights=no_point_lights, surface=surface, fog=fog["section"] if fog else None)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
         bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
@@ -499,6 +499,8 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                            "program-less row fogs only with its fog flag.")
         fog = source_fog_plan(section, render_states, colors.keys(), [row["name"] for row in document["materials"]],
                               stage["sourceMaterialEmission"])
+    from stage_surface_response import resolve
+    surface = resolve(stage.get("sourceSurface"), withheld, specular, colors)
     with ExitStack() as stack:
         images = [stack.enter_context(Image.open(BytesIO(png), formats=["PNG"])) for png in stage["textures"]]
         written, receipt = replace_hierarchy(stock, document, images, neutral_lightmap=neutral_lightmap,
@@ -507,7 +509,9 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                              lights=lights, specular=specular,
                                              specular_textures=stage.get("specularTextures"),
                                              laser_shader=laser_shader, shafts=shafts, cracker=cracker,
-                                             no_point_lights=withheld, fog=fog)
+                                             no_point_lights=withheld, fog=fog, surface=surface)
+    if surface:
+        receipt["sourceSurface"] = surface
     drawn = {row["name"] for row in document["materials"]}
     unbound = [row for row in stage.get("unboundTextures", ()) if row["material"] in drawn]
     if unbound:

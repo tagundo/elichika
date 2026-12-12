@@ -110,7 +110,7 @@ P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_
            "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/1 (unit, deck "
            "name and credit from the song's cast, not the template); stage key: sifac-port-stage-key/2 (one "
            "mvstage_ key per song); audio: sifac-port-preview/1 (a music_<id>_SABI chorus sheet in main); display: "
-           "sifac-port-display/1 (one m_live.display_order per song)")
+           "sifac-port-display/1 (one m_live.display_order per song), donor-cleanup/1")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them
@@ -938,6 +938,8 @@ def p9_register(run):
         c["stock"], Path(c["stock"]) / "assets/stages", target, live_id=live_id,
         title=f"{p0['title']} (SIFAC {c['song']})", template=p2["template"],
         timeline=run.path("p1/compose/timeline.unity3d").read_bytes(),
+        stage_slot=(run.state["P7"].get("effects") or {}).get("stageSlot")
+                   or run.state["P7"]["group"]["stageSlot"]["trackPath"],
         stock_timeline=run.path("cache/timeline.unity3d").read_bytes(), audio=audio,
         roster=[tuple(item) for item in p2["roster"]],
         bodies=[run.path("p3", f"body{position}.unity3d").read_bytes() for position, _, _ in p2["roster"]],
@@ -1066,7 +1068,11 @@ def p12_ledger(run):
                 used[leaf] = ("sifac_anim_retarget + sifac_anim_to_bundle", {"slot": position})
     report = json.loads(run.path("p1/compose/report.json").read_text())
     overlay = report.get("diffusion") or {}
-    for event in overlay.get("flares", ()):
+    focus = overlay.get("depth", {}).get("animated")
+    if focus:
+        used[focus["rig"]] = ("stage_camera_focus.schedule", focus)
+        used[focus["scene"]] = ("scene_flares and stage_camera_focus.schedule", focus)
+    for event in (() if focus else overlay.get("flares", ())):
         used[event["source"]] = ("sifac_stage_diffusion.scene_flares (op 100 only)", {"events": len(overlay["flares"])})
     enumerated, all_rows = [], []
     entry_rows = rows_module.entry_rows(song, index["entries"], used=used)
@@ -1444,7 +1450,9 @@ def step_plan(run):
          lambda: _p7_outputs(run), p7_port_effects),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"]), "takes": "referenced-clips/1",
-                        "performance": "native-fx-and-camera/1",
+                        "camera": src(c["camera"]),
+                        "interest": rig if (rig := src(c["camera"]).with_suffix(".bmarc")).is_file() else None,
+                        "performance": "native-fx-and-camera/2",
                         "defaultScene": default_scene if default_scene.is_file() else None},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d", "p1/compose/report.json"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
@@ -1461,11 +1469,11 @@ def step_plan(run):
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
                          **({"projection": canonical(run.state["P7"]["templateSlot"])} if c["song"] in slot_plan.CASTS
                             else {}), "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE,
-                         "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE, "native-fx-and-camera/1"],
+                         "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE, "native-fx-and-camera/2"],
                          "composeReport": run.path("p1/compose/report.json"),
                          **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),
-        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/3",
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/4",
                          "catalog": "mv-region-languages/1",
                          **({"slots": slot_plan.RULE} if c["song"] in slot_plan.CASTS else {}),
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},

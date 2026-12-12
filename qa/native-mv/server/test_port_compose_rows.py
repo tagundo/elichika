@@ -154,7 +154,7 @@ class P12RuleVersion(unittest.TestCase):
             import sifac_port_effects as effects
 
             self.assertEqual(inputs["effects"], [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE,
-                                                 "native-fx-and-camera/1"])
+                                                 "native-fx-and-camera/2"])
             self.assertEqual(inputs["composeReport"], run.path("p1/compose/report.json"))
             self.assertEqual(inputs["faceLedger"], "face.grow/2")
             older = {key: value for key, value in inputs.items()  # P12's inputs before the rules
