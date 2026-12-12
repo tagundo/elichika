@@ -196,7 +196,41 @@ class Space(unittest.TestCase):
         self.write("cg/memory/a/memory.usage_in_bytes", "5000\n")
         self.write("cg/memory/memory.limit_in_bytes", "12000\n")
         self.write("cg/memory/memory.usage_in_bytes", "9000\n")
-        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg"), (3000, str(self.base / "cg/memory")))
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg"),
+                         (3000, f"{self.base / 'cg/memory'}, 0 MiB reclaimable file cache counted as free"))
+
+    def test_memory_headroom_v1_counts_the_file_cache_as_free_and_shmem_as_used(self):
+        # The 2026-12-12 stop: 13674 MiB limit, 13434 MiB usage of which 1101 + 3254 MiB file cache and 4313 MiB
+        # shmem (tmpfs WORK and /dev/shm). Only the file cache comes back: headroom 240 + 4355 MiB.
+        mib = 1 << 20
+        self.write("proc/self/cgroup", "4:memory:/a\n")
+        self.write("cg/memory/a/memory.limit_in_bytes", f"{13674 * mib}\n")
+        self.write("cg/memory/a/memory.usage_in_bytes", f"{13434 * mib}\n")
+        self.write("cg/memory/a/memory.stat", "\n".join(
+            f"{key} {value * mib}" for key, value in (
+                ("cache", 8669), ("rss", 4516), ("shmem", 4313), ("inactive_anon", 7821), ("active_anon", 1013),
+                ("inactive_file", 1), ("active_file", 2),  # this level only; the subtree totals below count
+                ("total_cache", 8669), ("total_shmem", 4313), ("total_inactive_anon", 7821),
+                ("total_inactive_file", 1101), ("total_active_file", 3254))) + "\nhierarchical_memory_limit x\n")
+        headroom, source = bulk.memory_headroom(self.base / "proc", self.base / "cg")
+        self.assertEqual(headroom, (240 + 1101 + 3254) * mib)
+        self.assertIn("4355 MiB reclaimable file cache", source)
+        # a cgroup without the hierarchical totals (memory.use_hierarchy off) falls back to its own counters
+        self.write("cg/memory/a/memory.stat", f"shmem {4313 * mib}\ninactive_file {mib}\nactive_file {2 * mib}\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg")[0], 243 * mib)
+        # the cache never counts for more than the usage
+        self.write("cg/memory/a/memory.stat", f"total_inactive_file {20000 * mib}\ntotal_active_file 0\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg")[0], 13674 * mib)
+
+    def test_memory_headroom_v2_counts_file_minus_shmem_as_free(self):
+        self.write("proc/self/cgroup", "0::/user/x\n")
+        self.write("cg/user/x/memory.max", "10000\n")
+        self.write("cg/user/x/memory.current", "9000\n")
+        # v2 "file" includes tmpfs and shared memory: 5000 file of which 3000 shmem gives back 2000
+        self.write("cg/user/x/memory.stat", "anon 1000\nfile 5000\nshmem 3000\nactive_file 1500\ninactive_file 500\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg")[0], 1000 + 2000)
+        self.write("cg/user/x/memory.stat", "anon 1000\nshmem 3000\n")  # no file field: nothing comes back
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg")[0], 1000)
 
     def test_memory_headroom_v2_and_the_meminfo_fallback(self):
         self.write("proc/self/cgroup", "0::/user/x\n")

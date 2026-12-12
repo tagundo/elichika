@@ -35,8 +35,9 @@ reached the step (a later run resumes it); --keep-work keeps everything of every
 
 Space: before each song the driver checks the free space of the work root and of the intake root (host dataRoot)
 against --min-free (default: the host's diskFloorBytes, port_song's own floor, plus SONG_WORK_BYTES, one group song's
-WORK), and the memory headroom of its cgroup (the lowest limit minus usage up the cgroup v1 or v2 hierarchy, else
-MemAvailable) against --min-memory (default: PEAK_RSS_BYTES, plus SONG_WORK_BYTES when the work root or the intake root
+WORK), and the memory headroom of its cgroup (the lowest limit minus usage up the cgroup v1 or v2 hierarchy, with the
+reclaimable file cache in that usage counted as free and tmpfs / shared memory counted as used, else MemAvailable)
+against --min-memory (default: PEAK_RSS_BYTES, plus SONG_WORK_BYTES when the work root or the intake root
 is on tmpfs, whose files are charged to that memory). When either is short the run stops before that song with one
 message (exit status 3, summary "stopped"); the songs not run stay "pending", and a later run continues there.
 Neither check coordinates with other workloads that share the disk or the cgroup.
@@ -242,10 +243,32 @@ def on_tmpfs(path, mounts="/proc/mounts"):
     return kind == "tmpfs"
 
 
+def reclaimable_file_cache(folder, version):
+    """Bytes of the page cache a memory cgroup's usage counts that the kernel reclaims under pressure (its
+    memory.stat): v1 total_inactive_file + total_active_file (the hierarchical totals, as memory.usage_in_bytes counts
+    the subtree; shmem and tmpfs pages sit on the anon lists, so they are not in these), v2 file minus shmem (v2 "file"
+    includes tmpfs and shared memory). Shared memory and tmpfs files (a WORK on /dev/shm) stay counted as used. 0 when
+    memory.stat is missing or lacks the fields."""
+    stat = {}
+    try:
+        for line in (Path(folder) / "memory.stat").read_text().splitlines():
+            key, _, value = line.partition(" ")
+            if value.strip().isdigit():
+                stat[key] = int(value)
+    except OSError:
+        return 0
+    if version == 1:
+        inactive = stat.get("total_inactive_file", stat.get("inactive_file"))
+        active = stat.get("total_active_file", stat.get("active_file"))
+        return inactive + active if inactive is not None and active is not None else 0
+    return max(0, stat["file"] - stat.get("shmem", 0)) if "file" in stat else 0
+
+
 def memory_headroom(proc="/proc", cgroup_root="/sys/fs/cgroup"):
-    """(bytes, source) of the memory this process tree may still use: the lowest limit minus usage of its memory
-    cgroup and the cgroups above it (v2 memory.max / memory.current, v1 memory.limit_in_bytes / memory.usage_in_bytes;
-    usage counts tmpfs files), else MemAvailable of /proc/meminfo."""
+    """(bytes, source) of the memory this process tree may still use: the lowest headroom of its memory cgroup and the
+    cgroups above it, each limit minus usage plus the reclaimable file cache in that usage (reclaimable_file_cache;
+    v2 memory.max / memory.current, v1 memory.limit_in_bytes / memory.usage_in_bytes; tmpfs files and shared memory
+    stay counted as used), else MemAvailable of /proc/meminfo."""
     found = []
     try:
         lines = Path(proc, "self/cgroup").read_text().splitlines()
@@ -257,9 +280,10 @@ def memory_headroom(proc="/proc", cgroup_root="/sys/fs/cgroup"):
             continue
         _, controllers, rel = parts
         if controllers == "":
-            base, names = Path(cgroup_root), ("memory.max", "memory.current")
+            base, names, version = Path(cgroup_root), ("memory.max", "memory.current"), 2
         elif "memory" in controllers.split(","):
-            base, names = Path(cgroup_root) / "memory", ("memory.limit_in_bytes", "memory.usage_in_bytes")
+            base, names, version = (Path(cgroup_root) / "memory", ("memory.limit_in_bytes", "memory.usage_in_bytes"),
+                                    1)
         else:
             continue
         level = Path("/") / rel.lstrip("/")
@@ -271,7 +295,9 @@ def memory_headroom(proc="/proc", cgroup_root="/sys/fs/cgroup"):
             except (OSError, ValueError):
                 continue
             if limit.isdigit() and int(limit) < 1 << 60:
-                found.append((int(limit) - usage, str(folder)))
+                cache = min(usage, reclaimable_file_cache(folder, version))
+                found.append((int(limit) - usage + cache,
+                              f"{folder}, {cache >> 20} MiB reclaimable file cache counted as free"))
     if found:
         return min(found)
     try:
