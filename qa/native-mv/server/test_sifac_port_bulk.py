@@ -38,6 +38,10 @@ if song == "0007":  # hangs with a child of its own: the driver must stop the wh
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     Path(sys.argv[0]).with_name("grandchild.pid").write_text(str(child.pid))
     time.sleep(120)
+if song == "0008" and "old" in ((work / "config.json").read_text() if (work / "config.json").is_file() else ""):
+    print("Traceback (most recent call last):")  # port_song derive_config on a WORK made under an older config
+    print(f"port_song.PortError: {work / 'config.json'} holds another config; use a fresh WORK or the config form")
+    sys.exit(1)
 if song == "0003":
     print("Traceback (most recent call last):")
     print("PortError: 0003 on st101: the stage cue lane for this series is not decoded (gap G4b)")
@@ -425,6 +429,64 @@ class Driver(unittest.TestCase):
         rc, _ = self.main("--songs", "0001", "--stage", "0001=st011")  # room again: continues, the stop is cleared
         self.assertEqual(rc, 0)
         self.assertNotIn("stopped", json.loads(self.summary.read_text()))
+
+    def old_work(self, song):
+        """A WORK left by a failed run under an older config (pruned to FAILED_KEEP), and its intake."""
+        work = self.root / song
+        (work / "steps").mkdir(parents=True)
+        intake = self.fake.parent / "data" / song / song
+        intake.mkdir(parents=True)
+        (work / "config.json").write_text(json.dumps({"old": True, "inputs": {"p0": str(intake)}}))
+        (work / "steps/P0.json").write_text("{}")
+        (work / "p1.log").write_text("old compose log")
+        return work, intake
+
+    def test_a_work_under_another_config_is_started_fresh(self):
+        work, intake = self.old_work("0008")
+        rc, _ = self.main("--songs", "0008", "--stage", "0008=st011")
+        self.assertEqual(rc, 0)
+        self.assertEqual([call["song"] for call in self.calls()], ["0008", "0008"])  # refused, then run fresh
+        row = json.loads(self.summary.read_text())["songs"]["0008"]
+        self.assertEqual(row["status"], "ok")
+        fresh = row["freshWork"]
+        self.assertIn(bulk.STALE_CONFIG, fresh["reason"])
+        self.assertEqual((fresh["previous"]["status"], fresh["previous"]["step"]), ("failed", "PC"))
+        archive = Path(fresh["archive"])
+        self.assertEqual(archive.parent, self.root.resolve() / "logs")
+        self.assertIn('"old": true', (archive / "config.json").read_text())
+        self.assertEqual((archive / "p1.log").read_text(), "old compose log")
+        self.assertTrue((archive / "steps/P0.json").is_file())
+        self.assertNotIn("old", (work / "config.json").read_text())
+        log = (self.root / "logs/0008.log").read_text()
+        self.assertEqual(log.count("==== "), 2)  # the old log section is kept
+        self.assertIn(bulk.STALE_CONFIG, log)
+
+    def test_a_pruned_failed_work_is_started_fresh_and_keep_work_moves_it_aside(self):
+        rc, _ = self.main("--songs", "0004", "--stage", "0004=st011")
+        self.assertEqual(rc, 1)
+        first = json.loads(self.summary.read_text())["songs"]["0004"]
+        self.assertTrue(first["pruned"])
+        self.main("--songs", "0004", "--stage", "0004=st011")
+        row = json.loads(self.summary.read_text())["songs"]["0004"]
+        fresh = row["freshWork"]
+        self.assertEqual(fresh["previous"], {key: first[key] for key in ("status", "step", "error", "endUtc")})
+        self.assertTrue((Path(fresh["archive"]) / "p1/compose/report.json").is_file())
+        self.assertEqual(len(self.calls()), 2)
+        # --keep-work: the pruned WORK is renamed aside, not deleted; the failed WORK of that run is not pruned, so the
+        # next run resumes it.
+        self.main("--songs", "0004", "--stage", "0004=st011", "--keep-work")
+        row = json.loads(self.summary.read_text())["songs"]["0004"]
+        self.assertTrue((Path(row["freshWork"]["movedTo"]) / "p1/compose/report.json").is_file())
+        self.assertNotIn("pruned", row)
+        self.main("--songs", "0004", "--stage", "0004=st011", "--keep-work")
+        self.assertNotIn("freshWork", json.loads(self.summary.read_text())["songs"]["0004"])
+        work, intake = self.old_work("0008")
+        self.main("--songs", "0008", "--stage", "0008=st011", "--keep-work")
+        fresh = json.loads(self.summary.read_text())["songs"]["0008"]["freshWork"]
+        self.assertTrue(Path(fresh["movedTo"]).name.startswith("0008.stale-"))
+        self.assertIn('"old": true', (Path(fresh["movedTo"]) / "config.json").read_text())
+        self.assertTrue(Path(fresh["intakeMovedTo"]).is_dir())
+        self.assertTrue((work / "pack/a.sifasmv").is_file())
 
     def test_a_second_driver_on_the_work_root_is_refused(self):
         self.root.mkdir()
