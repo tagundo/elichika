@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 import unittest
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -146,8 +147,16 @@ class TemplateRules(unittest.TestCase):
                               "shells": {p: {"sha256": sha256(data).hexdigest()} for p, data in shells.items()}}}
         payloads = {"static/pa": b"a", "static/pi": b"i"}
         p7 = {"effects": {"stageSlot": receipt["stageSlot"]}}
-        result = effects.gate_effects(out, shell_catalog("mvstagefx_0123456789abcdef", {"android": "pa", "ios": "pi"}),
-                                      payloads, duration=97.5, p7=p7, p9=p9)
+        catalog = shell_catalog("mvstagefx_0123456789abcdef", {"android": "pa", "ios": "pi"})
+        # Receipt and payload agree, but neither is the pinned shell. A missing platform must also be reported.
+        missing = shell_catalog("mvstagefx_0123456789abcdef", {"android": "pa", "ios": "pi"})
+        del missing["catalogs"]["asset_i_en.db"]
+        invalid = effects.gate_effects(out, missing, payloads, duration=97.5, p7=p7, p9=p9)
+        self.assertIn("no ios stage-effect catalog", invalid["findings"])
+        self.assertEqual(sum("not the neutral shell" in issue for issue in invalid["findings"]), 2)
+        pins = {p: sha256(data).hexdigest() for p, data in shells.items()}
+        with mock.patch.object(effects, "SHELL_SHA256", pins):
+            result = effects.gate_effects(out, catalog, payloads, duration=97.5, p7=p7, p9=p9)
         self.assertEqual(result["durationMode"], 1)
         self.assertEqual(result["findings"], [f"donor clips remain under the quality categories: {sorted(ambient)}"])
         wrong = effects.gate_effects(raw, shell_catalog("x", {"android": "pa", "ios": "pb"}, bound="`fg"),

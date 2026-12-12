@@ -273,17 +273,24 @@ def gate_effects(timeline, catalog, payloads, *, duration, p7, p9):
                                            for _, values in assets["rows"]]
         if bound != [key]:
             findings.append(f"m_live_3d_asset binds stage effects {bound}, not {key}")
+        present = set()
         for name, tables in sorted(catalog["catalogs"].items()):
             if not name.startswith("asset_"):
                 continue
             platform = "android" if name.startswith("asset_a_") else "ios"
+            present.add(platform)
             block = tables.get("stage_effect")
             rows = [] if block is None else [dict(zip(block["columns"], values)) for _, values in block["rows"]]
-            if [row.get("asset_path") for row in rows] != [key] or rows[0]["pack_name"] != shell["packs"][platform]:
-                findings.append(f"{name}: stage_effect rows {rows} do not bind {key} to {shell['packs'][platform]}")
-        for platform, pack in shell["packs"].items():
-            data = payloads.get(f"static/{pack}")
-            if data is None or sha256(data).hexdigest() != shell["shells"][platform]["sha256"]:
+            pack = shell["packs"].get(platform)
+            if [row.get("asset_path") for row in rows] != [key] or rows[0].get("pack_name") != pack:
+                findings.append(f"{name}: stage_effect rows {rows} do not bind {key} to {pack}")
+        for platform, expected in SHELL_SHA256.items():
+            if platform not in present:
+                findings.append(f"no {platform} stage-effect catalog")
+            pack = shell["packs"].get(platform)
+            data = payloads.get(f"static/{pack}") if pack else None
+            recorded = shell["shells"].get(platform, {}).get("sha256")
+            if data is None or recorded != expected or sha256(data).hexdigest() != expected:
                 findings.append(f"the {platform} stage-effect payload {pack} is not the neutral shell")
     return {"gate": "G-FX", "pass": not findings, "findings": findings,
             "rules": [DETACH_RULE, DURATION_RULE, SHELL_RULE], "stageSlot": slot,

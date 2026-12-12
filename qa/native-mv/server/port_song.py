@@ -1405,7 +1405,7 @@ def step_plan(run):
                          "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE],
                          **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),
-        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/2",
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/3",
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},
          lambda: ["gates.json"], p11_gates),
     ]
