@@ -544,7 +544,7 @@ class FakeRun:
     def path(self, *parts):
         if self.preview_dir is not None and parts[:1] == ("p6",) and parts[-1].startswith(self.sheet + "_SABI."):
             return self.preview_dir / parts[-1]
-        return (self.out if parts[0] == "p9-fixture" else self.source).joinpath(*parts)
+        return (self.out if parts[0] in ("p9-fixture", "p9-stage-effect.json") else self.source).joinpath(*parts)
 
 
 @unittest.skipUnless(GROUP_RUN and GROUP_CONFIG and MASTERDATA, "Set SIFAC_TEST_GROUP_0220_RUN, "
@@ -555,6 +555,9 @@ class Group0220Register(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run = FakeRun(config, GROUP_RUN, folder)
             receipt = port_song.p9_register(run)
+            effect = json.loads((Path(folder) / "p9-stage-effect.json").read_text())
+            for platform in ("android", "ios"):
+                self.assertEqual(receipt["stageEffect"]["shells"][platform]["sha256"], effect[platform]["sha256"])
             fixture = Path(folder) / "p9-fixture"
             with sqlite3.connect(f"file:{fixture / 'assets/db/gl/masterdata.db'}?mode=ro", uri=True) as db:
                 menu = db.execute("SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?",

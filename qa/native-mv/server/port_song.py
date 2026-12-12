@@ -923,7 +923,10 @@ def stage_effect_shells(run):
     """The neutral stage-effect shell of both platforms (sifac_port_effects.SHELL_RULE), built from the stock '`fg'."""
     import sifac_port_effects as effects
 
-    shells, receipt = effects.stage_effect_shells(run.config["stock"])
+    if "stageEffectShells" in run.config:
+        shells, receipt = effects.local_shells(run.config)
+    else:
+        shells, receipt = effects.stage_effect_shells(run.config["stock"])
     run.path("p9-stage-effect.json").write_text(json.dumps(receipt, indent=1) + "\n")
     return shells
 
@@ -1393,8 +1396,8 @@ def step_plan(run):
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
-                        "effects": effects.SHELL_RULE},
-         lambda: ["p9-fixture/registration.json"], p9_register),
+                        "effects": effects.SHELL_RULE, **effects.shell_inputs(c)},
+         lambda: ["p9-fixture/registration.json", "p9-stage-effect.json"], p9_register),
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),

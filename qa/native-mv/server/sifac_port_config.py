@@ -25,6 +25,7 @@ live_datas.bin) or from the source tables; nothing is typed per song:
 - stage: the stage registry entry the caller names, after the series check (stage_datas +0x28 == s_music_datas +0x10),
   resolved by sifac_stage_registry.config_entry: pinned files under the host's stage data root, the song's controller
   palette from the entry's palette rule and its slots, the compose command and its composeArgs.
+Optional host stageEffectShells supplies the two pinned plaintext neutral shells (android and ios paths) for P9.
 Host paths (stock root, Blender, the ZIPs, the stage data root) come from a host file, never from the song. The tools
 are this checkout, its gitlinked ModTools and the pinned noesis tools (sifac_port_tools.resolve refuses any other tree).
 """
@@ -204,6 +205,7 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1, tools=None, r
         "buildEpoch": int(host["buildEpoch"]),
         "sifasMatchLive": sifas_match_live(record),
         "stock": host["stock"],
+        **({"stageEffectShells": host["stageEffectShells"]} if "stageEffectShells" in host else {}),
         "blender": host["blender"],
         "python": host["python"],
         "diskFloorBytes": int(host["diskFloorBytes"]),

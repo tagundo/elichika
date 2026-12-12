@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -86,6 +87,28 @@ class Synthetic(unittest.TestCase):
         self.assertIn("detached", by_track["/StageEffect/Expert/Coloring/LED/inner"]["reason"])
         self.assertEqual(by_track["/StageEffect/Expert/Control/slot"]["decision"], "keep")
         self.assertEqual(donor_rows(tracks)[0]["decision"], "undecided")  # without the rule: an unmuted donor
+
+    def test_detached_subtree_and_muted_face_lanes(self):
+        root = "/MemberEffect/Expert/Post"
+        tracks = [(root + "/Eye", "MemberEyeTrack", 1, 1),
+                  (root + "2/Eye", "MemberEyeTrack", 1, 1),
+                  ("/Member1/Eye", "MemberEyeTrack", 1, 0),
+                  ("/Member1/Lip", "MemberLipSyncTrack", 1, 4)]
+        rows = donor_rows(tracks, detached=[root])
+        self.assertEqual([row["decision"] for row in rows], ["strip", "undecided", "strip", "undecided"])
+
+    def test_local_shells_require_both_pinned_files(self):
+        self.assertEqual(effects.SHELL_SHA256, HAND_MADE_SHELL)
+        self.assertEqual(effects.shell_inputs({}), {})
+        with self.assertRaisesRegex(effects.EffectsError, "both"):
+            effects.local_shells({"stageEffectShells": {"ios": "only"}})
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "wrong"
+            path.write_bytes(b"wrong")
+            config = {"stageEffectShells": {platform: str(path) for platform in HAND_MADE_SHELL}}
+            self.assertEqual(effects.shell_inputs(config), {"shell_ios": path, "shell_android": path})
+            with self.assertRaisesRegex(effects.EffectsError, "differs"):
+                effects.local_shells(config)
 
     def test_the_duration_must_be_a_song_length(self):
         for bad in (0, -1, float("nan"), 4000):

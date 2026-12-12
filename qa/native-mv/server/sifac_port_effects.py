@@ -30,6 +30,7 @@ category roots, the shell bound with its rows and payload bytes on both platform
 
 from hashlib import sha256
 import math
+from pathlib import Path
 import re
 
 SCHEMA = "sifac-port-effects/1"
@@ -49,7 +50,7 @@ SHELL_RULE = ("sifac-port-effects/shell/1: m_live_3d_asset.stage_effect_asset_pa
 FLARE_RULE = ("decision D22 (deferred): the SIFAC lens flare (stage op 100: a camera-locked textured quad, ModTools "
               "sifac_stage_flare) has no SIFAS source mapping; LiveFlareTrack is a quality-controlled lens post effect "
               "under StageEffect Post, and an approximation would need new Timeline objects the native MV install "
-              "check does not accept (only camera copies and stored stage takes)")
+              "check does not accept (only camera and facial clip copies and stored stage takes)")
 P7_RULE = f"{DETACH_RULE}; {DURATION_RULE}"
 STOCK_EFFECT = "`fg"  # the stock 12035 stage effect the shell is built from (pinned by its sha256 per platform)
 CATALOGS = {"android": "asset_a_en.db", "ios": "asset_i_en.db"}
@@ -148,6 +149,32 @@ def apply_timeline_rules(raw, *, duration):
 
 
 # ---- stage-effect shell (SHELL_RULE)
+
+# Plaintext neutral shells, identical across R18c, R29, R6 and R19.
+SHELL_SHA256 = {"android": "ad94df89c66d7a8386809d9cb5a38ab338568c9cf36c4e4a66d895f65d5e3f2f",
+                "ios": "fdfb6a68fbe3434aeffc8693bccc1707d97d790dc208fb2e967277c137ed9760"}
+
+
+def shell_inputs(config):
+    """Optional host stageEffectShells maps android and ios to plaintext files. P9 hashes each file on resume."""
+    if "stageEffectShells" not in config:
+        return {}
+    paths = config["stageEffectShells"]
+    check(isinstance(paths, dict) and set(paths) == set(CATALOGS), "Provide both android and ios stageEffectShells.")
+    return {f"shell_{platform}": Path(path) for platform, path in paths.items()}
+
+
+def local_shells(config):
+    """Reuse only the exact cross-song neutral shells. An invalid local source never falls back to a download."""
+    shells, receipt = {}, {"rule": SHELL_RULE, "source": "stageEffectShells"}
+    paths = shell_inputs(config)
+    for platform, expected in SHELL_SHA256.items():
+        raw = paths[f"shell_{platform}"].read_bytes()
+        check(sha256(raw).hexdigest() == expected, f"The {platform} neutral stage-effect shell differs from its pin.")
+        shells[platform] = raw
+        receipt[platform] = {"sha256": expected, "bytes": len(raw)}
+    return shells, receipt
+
 
 def stage_effect_shells(stock, *, pack_roots=()):
     """({"android": shell bytes, "ios": shell bytes}, receipt): the neutral shell built from the stock '`fg' prefab of
