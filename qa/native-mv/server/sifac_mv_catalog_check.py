@@ -21,7 +21,12 @@ Checks (all against the installed catalogs):
               the stage effect and the prop skeleton (when named) resolve, and their packs are in live:<asset> or main;
               the bgm and chorus cue sheets resolve with their packs in music:<live> or main; the jacket resolves with
               its pack in main; every package named holds pack_num mapping rows and every pack is in m_asset_pack
-Notes: a chorus sheet that is the bgm sheet or is not in main (stock: a separate _SABI sheet in main).
+  chorus      chorus_bgm_path is a sheet of its own (not bgm_path) whose packs are in main: every stock MV live has a
+              separate _SABI sheet there, and so does every device-proven pack (0540 R29, 0550 R6, Susume R19, Daring
+              R18c, R14, R5); the MV screen plays it before the song's packages are downloaded. The first port_song
+              packs (chorus = the full song sheet, packs only in music:<live>) included the 0690 B1 pack that loaded
+              forever, so this is a failure, not a note.
+Notes: none are produced by the checks above today (the field stays for differences the MV mode is not known to need).
 """
 
 import argparse
@@ -150,10 +155,10 @@ def _asset_findings(catalog, label, live, assets, master, add, note, used_packag
             if not where & music:
                 add("assets", f"{label}: {column} {sheet!r} pack {pack} is in none of {sorted(music)}")
             elif column == "chorus_bgm_path" and "main" not in where:
-                note("chorus", f"{label}: the chorus sheet {sheet!r} is not in main (stock: a separate _SABI sheet "
-                               "in main, played before the song's packages are downloaded)")
+                add("chorus", f"{label}: the chorus sheet {sheet!r} pack {pack} is not in main (stock: a separate "
+                              "_SABI sheet in main, played before the song's packages are downloaded)")
     if live["chorus_bgm_path"] == live["bgm_path"]:
-        note("chorus", f"{label}: the chorus sheet is the song sheet (stock: a separate _SABI sheet)")
+        add("chorus", f"{label}: the chorus sheet is the song sheet (stock: a separate _SABI sheet)")
     jacket = catalog.pack("texture", live["jacket_asset_path"])
     if jacket is None:
         add("assets", f"{label}: jacket {live['jacket_asset_path']!r} is not in texture")

@@ -28,7 +28,7 @@ from pathlib import Path
 args = sys.argv[1:]
 song, stage, work = args[args.index("--song") + 1], args[args.index("--stage") + 1], None
 rest = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in
-        ("--song", "--stage", "--host", "--stages", "--until"))]
+        ("--song", "--stage", "--host", "--stages", "--until", "--neighbour-pack"))]
 work = Path(rest[0])
 calls = Path(sys.argv[0]).with_name("calls.jsonl")
 with calls.open("a") as stream:
@@ -380,6 +380,44 @@ class Driver(unittest.TestCase):
         self.assertEqual(self.calls()[-1]["stage"], "st101")
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             self.main("--songs", "0001", "--stage", "0001=st110")
+
+    def test_g_install_gets_the_latest_ok_ports_of_the_same_stage(self):
+        self.main("--inventory", str(self.inventory))
+        calls = {call["song"]: call["args"] for call in self.calls()}
+
+        def neighbours(args):
+            return [args[index + 1] for index, item in enumerate(args) if item == "--neighbour-pack"]
+
+        first = str(self.root.resolve() / "0001/pack/a.sifasmv")
+        self.assertEqual(neighbours(calls["0001"]), [])  # the first port of st011
+        self.assertEqual(neighbours(calls["0002"]), [first])
+        self.assertEqual(neighbours(calls["0004"]), [first])  # 0002 failed its gates: never a neighbour
+        self.assertEqual(neighbours(calls["1500"]), [])  # st101: its only earlier song (0003) failed
+        songs = json.loads(self.summary.read_text())["songs"]
+        self.assertEqual(songs["0002"]["neighbours"], [first])
+        self.assertNotIn("neighbours", songs["0001"])
+
+    def test_neighbour_packs_are_the_newest_ok_full_runs_on_the_stage_still_on_disk(self):
+        folder = Path(self.temp.name)
+
+        def row(name, end, status="ok", stage="st011", **extra):
+            path = folder / f"{name}.sifasmv"
+            path.write_bytes(b"p")
+            return {"status": status, "stage": stage, "endUtc": end, "pack": {"path": str(path)}, **extra}
+
+        summary = {"songs": {"0001": row("a", "2026-12-12T01:00:00Z"), "0002": row("b", "2026-12-12T03:00:00Z"),
+                             "0003": row("c", "2026-12-12T02:00:00Z"), "0004": row("d", "2026-12-12T04:00:00Z"),
+                             "0005": row("e", "2026-12-12T05:00:00Z", stage="st101"),
+                             "0006": row("f", "2026-12-12T06:00:00Z", status="gates-failed"),
+                             "0007": row("g", "2026-12-12T07:00:00Z", until="P7"),
+                             "0008": {"status": "pending", "stage": "st011"}}}
+        (folder / "d.sifasmv").unlink()  # pruned or deleted: skipped
+        self.assertEqual(bulk.neighbour_packs(summary, "0009", "st011"),
+                         [str(folder / "b.sifasmv"), str(folder / "c.sifasmv")])
+        self.assertEqual(bulk.neighbour_packs(summary, "0002", "st011", limit=5),
+                         [str(folder / "c.sifasmv"), str(folder / "a.sifasmv")])  # never the song itself
+        self.assertEqual(bulk.neighbour_packs(summary, "0009", "st101"), [str(folder / "e.sifasmv")])
+        self.assertEqual(bulk.neighbour_packs(summary, "0009", "st110"), [])
 
     def test_until_keeps_the_work_and_passes_the_registry(self):
         registry = Path(self.temp.name) / "r.json"

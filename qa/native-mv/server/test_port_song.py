@@ -10,6 +10,7 @@ ZIP of the sound/ folder, which also lets it check the dlc/ banks); either may b
 """
 from contextlib import closing
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -928,6 +929,27 @@ class ResumeRules(unittest.TestCase):
             run.state["P0"]["score"] = "score_0220_00_y_ch1.scd"
             self.assertEqual(port_song.score_name(run), "score_0220_00_y_ch1.scd")
 
+    def test_neighbour_packs_reach_g_install_and_its_inputs(self):
+        import port_song
+
+        with tempfile.TemporaryDirectory() as folder:
+            other = Path(folder) / "other.sifasmv"
+            other.write_bytes(b"pack")
+            run = self.run_in(folder)
+            run.state.update(P10={"pack": "pack/a.sifasmv"})
+            plan = {name: inputs for name, inputs, _, _ in port_song.step_plan(run)}
+            self.assertNotIn("neighbours", plan["P11"]())  # none: the receipt of an older WORK still matches
+            run.neighbours = [other.resolve()]
+            self.assertEqual(plan["P11"]()["neighbours"], [sha256(b"pack").hexdigest()])
+            with self.assertRaises(FileNotFoundError):
+                port_song.Run(run.config, Path(folder) / "work", neighbours=[Path(folder) / "missing.sifasmv"])
+            (Path(folder) / "c.json").write_text("{}")
+            calls = []
+            with mock.patch.object(port_song, "Run", side_effect=lambda *a: calls.append(a) or 1 / 0), \
+                    self.assertRaises(ZeroDivisionError):
+                port_song.main([str(Path(folder) / "c.json"), str(Path(folder) / "w"), "--neighbour-pack", str(other)])
+            self.assertEqual(calls[0][3], [other])
+
     def test_p0_and_p9_inputs_carry_their_rule(self):
         import port_song
 
@@ -948,6 +970,101 @@ class ResumeRules(unittest.TestCase):
             self.assertIn("live_member_mapping_id", port_song.P9_RULE)
             self.assertIn("picker stage", port_song.P9_RULE)
             self.assertIn("sifac-port-deck/1", port_song.P9_RULE)
+            self.assertIn("sifac-port-stage-key/2", port_song.P9_RULE)
+            self.assertIn(port_song.PREVIEW_RULE.split(":")[0], port_song.P9_RULE)
+
+
+class ChorusSheet(unittest.TestCase):
+    """PREVIEW_RULE: P6 cuts music_<id>_SABI at the source preview window candidate, P9 registers it as the chorus."""
+
+    WINDOW = [58000000, 86000000]  # 0690 s_music_datas +0x114 / +0x118
+
+    def run_in(self, folder):
+        import port_song
+
+        config = {"song": "0690", "inputs": {"p0": str(Path(folder) / "p0"), "awb": "music.awb"},
+                  "tools": {"elichikaServer": str(HERE), "modtools": "/modtools"}, "score": "score_0690_00_x_ch1.scd"}
+        run = port_song.Run(config, Path(folder) / "work")
+        run.state["P0"] = {"music": {"previewWindowCandidateUs": list(self.WINDOW)}}
+        return run
+
+    def test_the_start_is_the_source_window_start(self):
+        import port_song
+
+        self.assertEqual(port_song.preview_start({"previewWindowCandidateUs": self.WINDOW}), 58.0)
+        for bad in (None, [86000000, 58000000], [-1, 5], [5, 5], [1.5, 3], [1]):
+            with self.subTest(window=bad), self.assertRaisesRegex(port_song.PortError, "preview window"):
+                port_song.preview_start({"previewWindowCandidateUs": bad})
+
+    def test_p6_cuts_the_sabi_sheet_from_the_p2_chorus_template(self):
+        import port_song
+
+        calls = []
+        receipt = {"music": "music_90690", "preview": "music_90690_SABI", "previewStartSample": 1}
+
+        def trusted(config, paths, script, args, log, timeout=3600):
+            calls.append([str(item) for item in args])
+            return "built\n" + json.dumps(receipt)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(port_song, "run_trusted", trusted):
+            run = self.run_in(folder)
+            result = port_song.p6_audio(run)
+            args = calls[0]
+            self.assertEqual(args[args.index("--preview-acb") + 1], str(run.path("cache/preview-template.acb")))
+            self.assertEqual(args[args.index("--preview-awb") + 1], str(run.path("cache/preview-template.awb")))
+            self.assertEqual(float(args[args.index("--preview-start") + 1]), 58.0)
+            self.assertEqual(result, {**receipt, "previewRule": port_song.PREVIEW_RULE})
+            receipt.pop("preview")
+            with self.assertRaisesRegex(port_song.PortError, "no _SABI chorus sheet"):
+                port_song.p6_audio(run)
+            plan = {name: inputs for name, inputs, _, _ in port_song.step_plan(run)}
+            inputs = plan["P6"]()
+            self.assertEqual(inputs["rule"], port_song.PREVIEW_RULE)
+            self.assertEqual(inputs["previewWindow"], json.dumps(self.WINDOW))
+
+    def test_p9_registers_the_sabi_sheet_as_the_preview(self):
+        import port_song
+        import sifac_port_register as register
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = self.run_in(folder)
+            stock_stage = Path(folder) / "stock-stage"
+            stock_stage.write_bytes(b"stock")
+            run.config.update(stock=str(Path(folder) / "stock"), buildEpoch=1,
+                              stage={"stockStage": str(stock_stage), "pickerStage": 1000601})
+            run.state["P0"].update(title="Aki", inputs={}, music={**run.state["P0"]["music"], "slots": [6],
+                                                                 "group": 0, "unit": -1})
+            run.state["P2"] = {"template": {"liveId": 12035}, "roster": [[1, 6, 100061001]], "bodies": ["b1"]}
+            run.state["P6"] = {"music": "music_90690", "preview": "music_90690_SABI"}
+            for name in ("p6/music_90690.acb", "p6/music_90690.awb", "p6/music_90690_SABI.acb",
+                         "p6/music_90690_SABI.awb", "p1/compose/timeline.unity3d", "cache/timeline.unity3d",
+                         "p3/body1.unity3d", "p1/layers/r6-stage.unity3d"):
+                run.path(name).parent.mkdir(parents=True, exist_ok=True)
+                run.path(name).write_bytes(name.encode())
+            seen = {}
+            with mock.patch.object(register, "build_fixture", lambda *a, **k: seen.update(k) or {"liveId": 93690}), \
+                    mock.patch.object(port_song, "source_x", lambda run: [0.0]):
+                port_song.p9_register(run)
+                self.assertEqual(seen["audio"], {"music": (b"p6/music_90690.acb", b"p6/music_90690.awb"),
+                                                 "preview": (b"p6/music_90690_SABI.acb", b"p6/music_90690_SABI.awb")})
+                run.state["P6"].pop("preview")  # a P6 receipt from before PREVIEW_RULE
+                with self.assertRaisesRegex(port_song.PortError, "no _SABI chorus sheet; rerun P6"):
+                    port_song.p9_register(run)
+
+    def test_the_ledger_row_of_the_window(self):
+        music = {"unit": -1, "sourceFrameAtAudioZero": 786.0, "fieldsAt0x10C": [2000000, 2000000],
+                 "previewWindowCandidateUs": self.WINDOW}
+        preview = {"preview": "music_90690_SABI", "previewStartSeconds": 58.0, "previewStartSample": 2557800,
+                   "previewSamples": 661500}
+        found = {item["record"]: item for item in rows.music_rows("0690", music, preview=preview)}
+        window = found["song:0690/music/+0x114"]
+        self.assertEqual(window["state"], "approximated")
+        self.assertEqual(window["target"], {"sheet": "music_90690_SABI", "startSeconds": 58.0,
+                                            "startSample": 2557800, "samples": 661500})
+        self.assertIn("gap G7", window["reason"])
+        self.assertEqual(found["song:0690/music/+0x114"]["kind"], "music.preview")
+        old = {item["record"]: item for item in rows.music_rows("0690", music)}
+        self.assertEqual(old["song:0690/music/+0x114"]["state"], "input-missing")
 
 
 class LiveIds(unittest.TestCase):
@@ -1096,6 +1213,67 @@ class InstallGate(unittest.TestCase):
         self.assertFalse(removed["ok"])
         self.assertIn("masterdata.db/m_jacket", removed["error"])
         self.assertTrue(self.scenario(result, "reinstall")["ok"])
+
+
+    def neighbour(self, live, *, shared_stage_key=False):
+        """Another song's pack. shared_stage_key: its stage row has this song's stage model key but its own stage pack
+        (the old port_song key, sha256 of the stage bytes alone: the same st011 bytes in every mu's port)."""
+        real_hex = pack_fixture._hex
+
+        def hexes(length, *parts):
+            if shared_stage_key and parts[:2] == (live, "stage"):
+                return real_hex(length, self.LIVE, *parts[1:])
+            return real_hex(length, *parts)
+
+        with mock.patch.object(pack_fixture, "_hex", hexes):
+            song = pack_fixture.Song(live)
+        if shared_stage_key:
+            self.assertEqual(song.stage_model, pack_fixture.Song(self.LIVE).stage_model)
+        return pack_fixture.write_pack(self.base / "packs" / f"{live}.sifasmv", song)
+
+    def test_a_neighbour_port_installs_first_and_survives_the_removal(self):
+        other = self.neighbour(93581)
+        result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work, neighbours=[other])
+        self.assertTrue(result["pass"], result["scenarios"])
+        self.assertEqual([row["scenario"] for row in result["scenarios"]],
+                         ["neighbour-0", "fresh", "repeat", "remove", "reinstall"])
+        self.assertEqual(self.scenario(result, "neighbour-0")["install"]["liveId"], 93581)
+        # After the removal the catalogs are those with the neighbour installed, and the neighbour is still whole.
+        self.assertEqual(self.scenario(result, "remove")["neighboursIntact"], {"93581": []})
+        self.assertEqual(self.checked, [self.LIVE, 93581, self.LIVE])
+
+    def test_a_neighbour_with_the_same_stage_key_and_its_own_pack_fails_the_fresh_install(self):
+        """The bulk 1212 failure: 0690 B1 installed, then 0200 / 0510 B1 refused at asset_a_en.db/stage."""
+        other = self.neighbour(93581, shared_stage_key=True)
+        result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work, neighbours=[other])
+        self.assertFalse(result["pass"])
+        self.assertTrue(self.scenario(result, "neighbour-0")["ok"])
+        error = self.scenario(result, "fresh")["error"]
+        self.assertIn("Conflicting installed row in asset_a_", error)
+        self.assertIn("/stage at", error)
+        # Alone, the same pack passes: only a neighbour shows the shared row.
+        self.assertTrue(gates.gate_install(self.stock, self.pack, self.LIVE, self.work)["pass"])
+
+    def test_a_removal_that_deletes_a_neighbour_file_fails(self):
+        import mv_song_remove
+
+        real = mv_song_remove.remove
+        other = self.neighbour(93581)
+
+        def remove_and_a_neighbour_file(root, live_id, **options):
+            done = real(root, live_id, **options)
+            (Path(root) / "static" / pack_fixture.Song(93581).packs["timeline"]).unlink()
+            return done
+
+        with mock.patch.object(mv_song_remove, "remove", remove_and_a_neighbour_file):
+            result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work, neighbours=[other])
+        self.assertFalse(result["pass"])
+        self.assertIn("deleted pack files that were there before the install", self.scenario(result, "remove")["error"])
+
+    def test_the_song_itself_is_no_neighbour(self):
+        result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work, neighbours=[self.pack])
+        self.assertFalse(result["pass"])
+        self.assertIn("is not another song's pack", self.scenario(result, "neighbour-0")["error"])
 
 
 class DriverCli(unittest.TestCase):

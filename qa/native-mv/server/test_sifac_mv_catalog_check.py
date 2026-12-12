@@ -106,12 +106,16 @@ def build_stock(root):
 
 
 def add_song(gl, deck=(1000601, 1000702, 1000801), unit=3, deck_name="k.m_dic_group_name_lily_white",
-             copyright="k.elichika_mv_studio_93690", timeline_dependency="sh"):
-    """The song as port_song installs it: one 3D asset on its own stage, the deck on that asset."""
+             copyright="k.elichika_mv_studio_93690", timeline_dependency="sh", chorus="main"):
+    """The song as port_song installs it: one 3D asset on its own stage, the deck on that asset. chorus: "main" (a
+    music_90690_SABI sheet with its packs in main, port_song PREVIEW_RULE), "music" (that sheet with its packs in
+    music:<live>) or None (chorus_bgm_path = bgm_path, the first port_song packs)."""
+    chorus_sheet = "music_90690" if chorus is None else "music_90690_SABI"
     with closing(sqlite3.connect(gl / "masterdata.db")) as db:
         db.execute("INSERT INTO _elichika_mv_studio_song VALUES (?)", (SONG,))
-        db.execute("INSERT INTO m_live VALUES (?,0,90690,'music_90690','music_90690',?,'k.elichika_mv_studio_93690',"
-                   "'k.elichika_mv_studio_93690',1,?,?,?,NULL,'jk4','SI',2)", (SONG, SONG, unit, deck_name, copyright))
+        db.execute("INSERT INTO m_live VALUES (?,0,90690,'music_90690',?,?,'k.elichika_mv_studio_93690',"
+                   "'k.elichika_mv_studio_93690',1,?,?,?,NULL,'jk4','SI',2)",
+                   (SONG, chorus_sheet, SONG, unit, deck_name, copyright))
         db.executemany("INSERT INTO m_live_mv VALUES (?,?,?,?)",
                        [(SONG, stage, position, SONG_ASSET) for position, stage in enumerate(deck, 1)])
         db.execute("INSERT INTO m_live_3d_asset VALUES (?,'song_tl',1900093690,'fx',NULL,3,NULL)", (SONG_ASSET,))
@@ -125,7 +129,13 @@ def add_song(gl, deck=(1000601, 1000702, 1000801), unit=3, deck_name="k.m_dic_gr
         db.execute("INSERT INTO stage VALUES ('song_stage','p_song_stage',0,1,0,0)")
         db.execute("INSERT INTO m_asset_sound VALUES ('music_90690','p_song_a','p_song_b')")
         package(db, f"live:{SONG_ASSET}", ["p_song_tl", "p_song_stage", "p_fx"])
-        package(db, f"music:{SONG}", ["p_song_a", "p_song_b"])
+        package(db, f"music:{SONG}", ["p_song_a", "p_song_b", *(["p_sabi_a", "p_sabi_b"] if chorus == "music" else [])])
+        if chorus is not None:
+            db.execute("INSERT INTO m_asset_sound VALUES ('music_90690_SABI','p_sabi_a','p_sabi_b')")
+        if chorus == "main":
+            db.execute("DELETE FROM m_asset_package WHERE package_key='main'")
+            db.execute("DELETE FROM m_asset_package_mapping WHERE package_key='main'")
+            package(db, "main", ["p_main_shader", "p_jk", "p_s4a", "p_s4b", "p_sabi_a", "p_sabi_b"])
         db.commit()
 
 
@@ -146,15 +156,31 @@ class CatalogCheck(unittest.TestCase):
         report = check.stock_report(self.root)
         self.assertEqual((report["lives"], report["decks"], report["failed"]), (1, [[1, 2, 3]], {}))
 
-    def test_a_full_deck_song_passes_with_a_chorus_note(self):
+    def test_a_full_deck_song_with_its_sabi_chorus_in_main_passes(self):
         add_song(self.gl)
         result = check.findings(self.root, SONG)
         self.assertEqual(result["failures"], [])
         self.assertEqual(result["deck"], [[1000601, 1, SONG_ASSET], [1000702, 2, SONG_ASSET],
                                           [1000801, 3, SONG_ASSET]])
-        self.assertEqual({item["check"] for item in result["notes"]}, {"chorus"})
+        self.assertEqual(result["notes"], [])
         # MV-only songs never count as stock: the song's own deck does not widen the conventions.
         self.assertEqual(check.stock_lives(sqlite3.connect(self.gl / "masterdata.db")), [STOCK])
+
+    def test_a_chorus_that_is_the_song_sheet_fails(self):
+        """The first port_song packs (among them the 0690 B1 pack that loaded forever): chorus = bgm, in
+        music:<live> only."""
+        add_song(self.gl, chorus=None)
+        failures = check.findings(self.root, SONG)["failures"]
+        self.assertEqual({item["check"] for item in failures}, {"chorus"})
+        details = " | ".join(item["detail"] for item in failures)
+        self.assertIn("the chorus sheet is the song sheet", details)
+        self.assertIn("'music_90690' pack p_song_a is not in main", details)
+        with self.assertRaisesRegex(ValueError, "lacks what every stock MV live has.*chorus"):
+            gates.mv_catalog(self.root, SONG)
+
+    def test_a_sabi_chorus_outside_main_fails(self):
+        add_song(self.gl, chorus="music")
+        self.assertEqual(self.checks(), ["chorus", "chorus"])  # its ACB and AWB packs
 
     def test_a_one_row_deck_fails(self):
         add_song(self.gl, deck=(1000601,))
