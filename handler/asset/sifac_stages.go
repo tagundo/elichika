@@ -63,6 +63,8 @@ var (
 	errSIFACStageSlice      = errors.New("a SIFAC stage pack is a whole file; no pack can be a slice of one")
 	// ErrNoSIFACStages is returned before any disk or network access when the build lists no stage.
 	ErrNoSIFACStages = errors.New("this build lists no SIFAC stages yet; nothing to download")
+	// ErrNoSIFACStageThumbnail: the build does not list the stage, or pins no thumbnail for it.
+	ErrNoSIFACStageThumbnail = errors.New("this build pins no thumbnail for that SIFAC stage")
 )
 
 type sifacStageSource struct{ name, url string }
@@ -591,6 +593,55 @@ func serveSIFACStage(ctx *gin.Context, name string) {
 	ctx.File(p) // http.ServeFile: Range and 206 work as for every other whole pack
 }
 
+// SIFACStageThumbnail returns a verified local path of a stage's thumbnail (assetdata
+// SIFACStage.ThumbnailFile). A thumbnail that is not on disk is fetched like a stage file: from the
+// archive.org item, then the GitHub release, checked against its pinned size and SHA-256 and stored
+// in the pack folder; never from the CDN. The admin page (SIFAC stages) shows it.
+func SIFACStageThumbnail(ctx context.Context, stageID string) (string, error) {
+	stage, listed := sifacStageLibrary.Lookup(stageID)
+	if !listed {
+		return "", ErrNoSIFACStageThumbnail
+	}
+	file, pinned := stage.ThumbnailFile()
+	if !pinned {
+		return "", ErrNoSIFACStageThumbnail
+	}
+	SweepSIFACStageTempsAtStartup()
+	return ensureSIFACStage(ctx, file)
+}
+
+// downloadSIFACStageThumbnails fetches the thumbnails of stages that are not verified on disk. A
+// thumbnail that no source delivers is logged and counted in failed: the admin page then shows that
+// stage by name, so it does not fail the stage download. A local write error (a full disk, an
+// unwritable pack folder) is returned, like for stage files.
+func downloadSIFACStageThumbnails(ctx context.Context, stages []assetdata.SIFACStage) (fetched, failed int, err error) {
+	for _, stage := range stages {
+		file, pinned := stage.ThumbnailFile()
+		if !pinned {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return fetched, failed, err
+		}
+		_, downloaded, err := ensureSIFACStageLocked(ctx, file, nil)
+		switch {
+		case err == nil:
+			if downloaded {
+				fetched++
+			}
+		case ctx.Err() != nil:
+			return fetched, failed, ctx.Err()
+		case errors.As(err, new(sifacStageLocalError)):
+			return fetched, failed, fmt.Errorf("SIFAC stage thumbnails stopped at %s: %w", stage.ID, err)
+		default:
+			failed++
+			log.Printf("download_sifac_stages: the thumbnail of %s was not downloaded (the admin page shows the stage by name): %v\n",
+				stage.ID, err)
+		}
+	}
+	return fetched, failed, nil
+}
+
 // DownloadSIFACStages is the download_sifac_stages CLI entry point.
 func DownloadSIFACStages(workers int, ids []string) error {
 	return DownloadSIFACStagesContext(context.Background(), workers, ids, nil)
@@ -729,6 +780,16 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 		group.Wait()
 		close(stop)
 		reporter.Wait()
+	}
+	// Each selected stage's thumbnail comes with it (small files, one at a time, after the stages).
+	if ctx.Err() == nil && stopped == nil {
+		thumbnails, thumbnailsFailed, err := downloadSIFACStageThumbnails(ctx, selected)
+		if err != nil && ctx.Err() == nil {
+			stopped = err
+		}
+		if thumbnails+thumbnailsFailed != 0 {
+			log.Printf("download_sifac_stages: thumbnails - %d downloaded, %d not downloaded\n", thumbnails, thumbnailsFailed)
+		}
 	}
 
 	stage := "finished"

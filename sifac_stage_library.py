@@ -9,9 +9,19 @@ It uses only the standard library and never touches the network.
 
   python3 -I sifac_stage_library.py add --out NEW_DIR [--manifest PATH]
           [--archive-item ITEM] [--github-tag TAG] [--relocate-files DIR]
-          --stage ID SOURCE PACK_FILE [--stage ID SOURCE PACK_FILE ...]
+          [--stage ID SOURCE PACK_FILE ...] [--thumbnail ID PNG_FILE ...]
   python3 -I sifac_stage_library.py check [--manifest PATH] [--files DIR [--only-present]]
   python3 -I sifac_stage_library.py format [--manifest PATH]
+
+A stage entry may pin a thumbnail: one PNG picture of the stage, rendered from the stage's own 3D
+data with the same fixed camera for every stage (qa/native-mv/server/sifac_stage_thumbnail.py). It
+is published next to the stage file (same archive.org item and GitHub release, never committed) as
+sifacstage_<id>_thumb_<sha256[:16]>.png and pinned by size and SHA-256 like the stage file:
+
+  "thumbnail": {"file": "sifacstage_st011_thumb_0123456789abcdef.png", "size": 61234, "sha256": "..."}
+
+The server admin page (SIFAC stages) shows it next to each stage choice; a stage without one, or
+whose thumbnail cannot be fetched, is shown by name only. A new stage version keeps its thumbnail.
 
 See docs/sifac_stage_library.ko.md. The validation rules match assetdata/sifac_stages.go; the
 shared cases in tests/fixtures/sifac_stage_library_cases.json keep them identical.
@@ -52,7 +62,9 @@ MAX_STAGES = 512
 MAX_VERSION = 999999
 MAX_LINK_BYTES = 64 << 10
 MAX_LINK_DEPTH = 32
+MAX_THUMBNAIL_SIZE = 4 << 20
 CHUNK = 1 << 20
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # The same archive.org identifier rule as tools/archive_inventory (5 to 80 characters). That tool
 # does not adopt the stage item as it is; the stage upload workflow (ci/sifac_stage_upload.py)
@@ -67,7 +79,8 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 
 LIBRARY_KEYS = ("schema", "archive_item", "archive_session", "github_release_tag", "stages")
 STAGE_KEYS = ("id", "source", "version", "platform", "pack_name", "file", "size", "sha256")
-OPTIONAL_STAGE_KEYS = ("link",)
+OPTIONAL_STAGE_KEYS = ("link", "thumbnail")
+THUMBNAIL_KEYS = ("file", "size", "sha256")
 
 
 def pack_name(stage_id, version, sha):
@@ -76,6 +89,28 @@ def pack_name(stage_id, version, sha):
 
 def file_name(name):
     return name + ".bin"
+
+
+def thumbnail_name(stage_id, sha):
+    """The thumbnail's name in the stage namespace (no extension); its file adds ".png"."""
+    return f"sifacstage_{stage_id}_thumb_{sha[:16]}"
+
+
+def thumbnail_file(stage_id, sha):
+    return thumbnail_name(stage_id, sha) + ".png"
+
+
+def thumbnail_files(manifest):
+    """Every pinned thumbnail in manifest order, in the shape of a stage entry (id, source, version,
+    platform of the stage; pack_name, file, size, sha256 of the picture), like link files."""
+    files = []
+    for stage in manifest["stages"]:
+        thumbnail = stage.get("thumbnail")
+        if thumbnail is not None:
+            files.append({"id": stage["id"], "source": stage["source"], "version": stage["version"],
+                          "platform": stage["platform"], "pack_name": thumbnail_name(stage["id"], thumbnail["sha256"]),
+                          "file": thumbnail["file"], "size": thumbnail["size"], "sha256": thumbnail["sha256"]})
+    return files
 
 
 def sha256_file(path):
@@ -214,6 +249,18 @@ def _validate_stage(stage):
         if not isinstance(link, dict):
             raise ValueError("link must be an object or null")
         _check_link(link)
+    thumbnail = stage.get("thumbnail")
+    if thumbnail is not None:
+        _keys(thumbnail, THUMBNAIL_KEYS, (), "thumbnail")
+        size = _integer(thumbnail["size"], "thumbnail size")
+        if not 1 <= size <= MAX_THUMBNAIL_SIZE:
+            raise ValueError(f"thumbnail size {size} is outside 1-{MAX_THUMBNAIL_SIZE}")
+        sha = _string(thumbnail["sha256"], "thumbnail sha256")
+        if not SHA256.fullmatch(sha):
+            raise ValueError("thumbnail sha256 must be 64 lowercase hex digits")
+        want = thumbnail_file(stage_id, sha)
+        if _string(thumbnail["file"], "thumbnail file") != want:
+            raise ValueError(f"thumbnail file {thumbnail['file']!r} must be {want!r}")
 
 
 def validate(manifest):
@@ -256,14 +303,20 @@ def validate(manifest):
 
 
 def dump_manifest(manifest):
-    """Canonical bytes: fixed key order, 2-space indent, UTF-8, `"link": null` when absent."""
+    """Canonical bytes: fixed key order, 2-space indent, UTF-8, `"link": null` when absent; a
+    thumbnail is written only when the stage has one."""
+    def entry(stage):
+        items = [(key, stage[key]) for key in STAGE_KEYS] + [("link", stage.get("link"))]
+        if stage.get("thumbnail") is not None:
+            items.append(("thumbnail", {key: stage["thumbnail"][key] for key in THUMBNAIL_KEYS}))
+        return dict(items)
+
     ordered = {
         "schema": manifest["schema"],
         "archive_item": manifest["archive_item"],
         "archive_session": manifest["archive_session"],
         "github_release_tag": manifest["github_release_tag"],
-        "stages": [dict([(key, stage[key]) for key in STAGE_KEYS] + [("link", stage.get("link"))])
-                   for stage in manifest["stages"]],
+        "stages": [entry(stage) for stage in manifest["stages"]],
     }
     return (json.dumps(ordered, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
@@ -393,11 +446,26 @@ def _hashed_input(path):
     return sha256_file(path)
 
 
-def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate_files=None):
-    """Add or update stages. Creates the new folder DIR with files/ (this run's new or updated stage
-    files, for every host), relocate/ (existing files that a new archive item or GitHub tag lacks,
-    for that host only), SHA256SUMS and entries.json, then writes the manifest last; any earlier
-    error leaves the manifest byte-identical and DIR absent. Returns entries.json."""
+def _hashed_thumbnail(path):
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"{path}: not a regular file")
+    size = path.stat().st_size
+    if not 1 <= size <= MAX_THUMBNAIL_SIZE:
+        raise ValueError(f"{path}: {size} bytes is outside the 1-{MAX_THUMBNAIL_SIZE}-byte thumbnail limit")
+    with path.open("rb") as stream:
+        if stream.read(len(PNG_SIGNATURE)) != PNG_SIGNATURE:
+            raise ValueError(f"{path}: not a PNG file")
+    return sha256_file(path)
+
+
+def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate_files=None, thumbnails=()):
+    """Add or update stages and stage thumbnails. Creates the new folder DIR with files/ (this run's
+    new or updated stage files and thumbnails, for every host), relocate/ (existing files that a new
+    archive item or GitHub tag lacks, for that host only), SHA256SUMS and entries.json, then writes
+    the manifest last; any earlier error leaves the manifest byte-identical and DIR absent.
+    thumbnails is [(stage id, PNG path)] for stages in the manifest or added in this run. Returns
+    entries.json."""
     manifest_path, out = Path(manifest_path), Path(out)
     if _inside(out, REPOSITORY):
         raise ValueError(f"--out {out} is inside the repository; choose a folder outside it so stage files are never committed")
@@ -430,6 +498,15 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         seen.add(stage_id)
         size, sha = _hashed_input(path)
         inputs.append((stage_id, source, Path(path), size, sha))
+    pictures, seen = [], set()
+    for stage_id, path in thumbnails:
+        if not STAGE_ID.fullmatch(stage_id):
+            raise ValueError(f"invalid stage id {stage_id!r} for a thumbnail (use st011, st101, ...)")
+        if stage_id in seen:
+            raise ValueError(f"the thumbnail of {stage_id} was given twice")
+        seen.add(stage_id)
+        size, sha = _hashed_thumbnail(path)
+        pictures.append((stage_id, Path(path), size, sha))
 
     # Source URLs come from one item and one tag, so a new host needs every current file uploaded.
     # Those relocated files go to the new host only: the unchanged host already has them.
@@ -450,7 +527,7 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         if old is None:
             if source in sources_in_use:
                 raise ValueError(f"source {source} already belongs to {sources_in_use[source]}")
-            version, link = 1, None
+            version, link, thumbnail = 1, None, None
             added.append(stage_id)
         elif old["source"] != source:
             raise ValueError(f"{stage_id} has source {old['source']}, not {source}; rename it in the manifest by hand")
@@ -461,28 +538,53 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
                 relocated.append(stage_id)
             continue
         else:
-            version, link = old["version"] + 1, old.get("link")
+            version, link, thumbnail = old["version"] + 1, old.get("link"), old.get("thumbnail")
             if version > MAX_VERSION:
                 raise ValueError(f"{stage_id} has no version left")
             updated.append(stage_id)
         name = pack_name(stage_id, version, sha)
         current[stage_id] = {"id": stage_id, "source": source, "version": version, "platform": "android",
-                             "pack_name": name, "file": file_name(name), "size": size, "sha256": sha, "link": link}
+                             "pack_name": name, "file": file_name(name), "size": size, "sha256": sha, "link": link,
+                             "thumbnail": thumbnail}
         staged[file_name(name)] = (path, size, sha)
 
-    pending = [stage_id for stage_id in sorted(current)
-               if current[stage_id]["file"] not in staged and current[stage_id]["file"] not in relocating]
+    pictured, pictures_unchanged = [], []
+    for stage_id, path, size, sha in pictures:
+        stage = current.get(stage_id)
+        if stage is None:
+            raise ValueError(f"the thumbnail of {stage_id}: {stage_id} is not in the manifest; add the stage with --stage")
+        old = stage.get("thumbnail")
+        if old is not None and old["sha256"] == sha:
+            pictures_unchanged.append(stage_id)
+            if moved:
+                relocating[old["file"]] = (path, size, sha)
+            continue
+        thumbnail = {"file": thumbnail_file(stage_id, sha), "size": size, "sha256": sha}
+        current[stage_id] = dict(stage, thumbnail=thumbnail)
+        staged[thumbnail["file"]] = (path, size, sha)
+        pictured.append(stage_id)
+
+    # Every current file the hosts serve: (stage id, what, file, size, sha256).
+    served = []
+    for stage_id in sorted(current):
+        stage = current[stage_id]
+        served.append((stage_id, f"{stage_id} v{stage['version']}", stage["file"], stage["size"], stage["sha256"]))
+        if stage.get("thumbnail") is not None:
+            picture = stage["thumbnail"]
+            served.append((stage_id, f"the thumbnail of {stage_id}", picture["file"], picture["size"], picture["sha256"]))
+    pending = [item for item in served if item[2] not in staged and item[2] not in relocating]
     if moved and pending and relocate_files is None:
-        raise ValueError("a new archive item or GitHub tag needs every current stage file on the new host: "
-                         "pass --relocate-files DIR (or --stage for each of " + " ".join(pending) + ")")
+        raise ValueError("a new archive item or GitHub tag needs every current stage file and thumbnail on the new host: "
+                         "pass --relocate-files DIR (or --stage / --thumbnail for each of "
+                         + " ".join(sorted({item[0] for item in pending})) + ")")
     if relocate_files is not None:
-        for stage_id in pending:
-            stage = current[stage_id]
-            path = Path(relocate_files) / stage["file"]
-            if not path.is_file() or sha256_file(path) != (stage["size"], stage["sha256"]):
-                raise ValueError(f"{path}: missing, or not the pinned bytes of {stage_id} v{stage['version']}")
-            relocating[stage["file"]] = (path, stage["size"], stage["sha256"])
-            relocated.append(stage_id)
+        for stage_id, what, name, size, sha in pending:
+            path = Path(relocate_files) / name
+            if not path.is_file() or sha256_file(path) != (size, sha):
+                raise ValueError(f"{path}: missing, or not the pinned bytes of {what}")
+            relocating[name] = (path, size, sha)
+            if stage_id not in relocated:
+                relocated.append(stage_id)
 
     result = {"schema": SCHEMA, "archive_item": item, "archive_session": session, "github_release_tag": tag,
               "stages": [current[stage_id] for stage_id in sorted(current)]}
@@ -491,6 +593,7 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
 
     upload, archive_upload, github_upload = [], [], []
     by_file = {stage["file"]: stage for stage in result["stages"]}
+    by_file.update((picture["file"], picture) for picture in thumbnail_files(result))
     for folder, files, hosts in (("files", staged, {"archive.org": bool(item), "github": bool(tag)}),
                                  ("relocate", relocating, {"archive.org": archive_moved, "github": github_moved})):
         for name in sorted(files):
@@ -506,7 +609,8 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
     metadata = archive_metadata(session) if item else None
     entries = {"archive_item": item, "github_release_tag": tag, "archive_item_new": archive_new,
                "github_release_new": github_new, "added": added, "updated": updated, "unchanged": unchanged,
-               "relocated": relocated, "upload": upload, "archive_upload": archive_upload,
+               "relocated": relocated, "thumbnails": pictured, "thumbnails_unchanged": pictures_unchanged,
+               "upload": upload, "archive_upload": archive_upload,
                "github_upload": github_upload, "archive_metadata": metadata}
     _stage_upload_folder(out, {"files": staged, "relocate": relocating}, entries)
 
@@ -530,7 +634,7 @@ def check(manifest_path, files=None, only_present=False):
         problems.append(f"{manifest_path}: not in canonical form; run: python3 -I sifac_stage_library.py format")
     if files is not None:
         present = 0
-        for stage in manifest["stages"]:
+        for stage in manifest["stages"] + thumbnail_files(manifest):
             path = Path(files) / stage["file"]
             if not path.is_file():
                 if not only_present:
@@ -630,6 +734,8 @@ def main(argv=None):
     add_command.add_argument("--github-tag")
     add_command.add_argument("--relocate-files", type=Path, help="folder with every current stage file, needed when the item or tag changes")
     add_command.add_argument("--stage", nargs=3, action="append", default=[], metavar=("ID", "SOURCE", "PACK_FILE"))
+    add_command.add_argument("--thumbnail", nargs=2, action="append", default=[], metavar=("ID", "PNG_FILE"),
+                             help="pin this stage's thumbnail (qa/native-mv/server/sifac_stage_thumbnail.py)")
     check_command = commands.add_parser("check", help="validate the manifest and optionally a folder of stage files")
     check_command.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     check_command.add_argument("--files", type=Path)
@@ -656,11 +762,12 @@ def main(argv=None):
                 _atomic_write(args.manifest, canonical)
             print(f"{args.manifest}: canonical")
             return 0
-        entries = add(args.manifest, args.out, args.stage, args.archive_item, args.github_tag, args.relocate_files)
+        entries = add(args.manifest, args.out, args.stage, args.archive_item, args.github_tag, args.relocate_files,
+                      args.thumbnail)
     except (OSError, ValueError) as error:
         print(f"sifac_stage_library: {error}", file=sys.stderr)
         return 1
-    for label in ("added", "updated", "unchanged", "relocated"):
+    for label in ("added", "updated", "unchanged", "relocated", "thumbnails", "thumbnails_unchanged"):
         if entries[label]:
             print(f"{label}: {' '.join(entries[label])}")
     print(f"{len(entries['upload'])} file(s) to upload in {_shell_path(args.out)}")

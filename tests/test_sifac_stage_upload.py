@@ -228,11 +228,18 @@ class StageUploadTests(unittest.TestCase):
              ("stage", "mvstage_c3846dfc4003c049", "mvstudio_6d4e4505ec0d48f1_2b5576671960")), files)]
         stage["link"] = {"format": links.FORMAT, "stage_sha256": stage["sha256"],
                          "songs": [{"live_id": 93580, "base": "b" * 64, "gates": "c" * 64, "assets": rows}]}
+        picture = hashlib.sha256(b"thumbnail").hexdigest()
+        stage["thumbnail"] = {"file": library.thumbnail_file(stage["id"], picture), "size": 600, "sha256": picture}
         data = library.dump_manifest(library.parse_manifest(json.dumps(manifest).encode()))
         self.manifest.write_bytes(data)
         _, checkout, commit = self.dispatch_repo(data)
         plan, _ = self.quiet(job.preflight, checkout / job.MANIFEST_PATH, self.root / "plan.json", self.environ(commit, data),
                              repo=checkout)
+        # The stage thumbnail is planned like a link file, after them.
+        thumbnail = plan["stages"].pop()
+        self.assertEqual((thumbnail["file"], thumbnail["size"], thumbnail["sha256"], thumbnail["github_url"]),
+                         (stage["thumbnail"]["file"], 600, picture,
+                          f"https://github.com/tagundo/elichika/releases/download/{TAG}/{stage['thumbnail']['file']}"))
         linked = links.link_files(library.parse_manifest(data))
         self.assertEqual([item["file"] for item in plan["stages"]],
                          [stage["file"] for stage in self.library["stages"]] + [item["file"] for item in linked])

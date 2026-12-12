@@ -53,7 +53,10 @@ const (
 	// count, so Go and sifac_stage_library.py accept exactly the same manifests.
 	SIFACStageMaxLinkBytes = 64 << 10
 	SIFACStageMaxLinkDepth = 32
-	sifacStagePrefix       = "sifacstage_"
+	// A stage thumbnail (one PNG picture, qa/native-mv/server/sifac_stage_thumbnail.py) is published
+	// next to the stage file and pinned like it; the admin page (SIFAC stages) shows it.
+	SIFACStageMaxThumbnailSize = 4 << 20
+	sifacStagePrefix           = "sifacstage_"
 )
 
 var (
@@ -68,6 +71,7 @@ var (
 
 	sifacLibraryKeys = []string{"schema", "archive_item", "archive_session", "github_release_tag", "stages"}
 	sifacStageKeys   = []string{"id", "source", "version", "platform", "pack_name", "file", "size", "sha256"}
+	sifacThumbKeys   = []string{"file", "size", "sha256"}
 )
 
 type SIFACStage struct {
@@ -80,6 +84,35 @@ type SIFACStage struct {
 	Size     int64           `json:"size"`
 	SHA256   string          `json:"sha256"`
 	Link     json.RawMessage `json:"link,omitempty"`
+	// Thumbnail is the stage's pinned picture, or nil.
+	Thumbnail *SIFACStageThumbnail `json:"thumbnail,omitempty"`
+}
+
+// SIFACStageThumbnail pins a stage's thumbnail: SIFACStageThumbnailName(id, SHA256) + ".png".
+type SIFACStageThumbnail struct {
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// SIFACStageThumbnailName is a thumbnail's name in the stage namespace, without the ".png".
+func SIFACStageThumbnailName(id, sha256 string) string {
+	if len(sha256) > 16 {
+		sha256 = sha256[:16]
+	}
+	return sifacStagePrefix + id + "_thumb_" + sha256
+}
+
+// ThumbnailFile is the stage's thumbnail in the shape of a stage entry (ID, Source, Version and
+// Platform of the stage; PackName, File, Size and SHA256 of the picture), so handler/asset fetches,
+// checks and stores it like a stage file. ok is false when the stage has no thumbnail.
+func (s SIFACStage) ThumbnailFile() (file SIFACStage, ok bool) {
+	if s.Thumbnail == nil {
+		return SIFACStage{}, false
+	}
+	return SIFACStage{ID: s.ID, Source: s.Source, Version: s.Version, Platform: s.Platform,
+		PackName: SIFACStageThumbnailName(s.ID, s.Thumbnail.SHA256), File: s.Thumbnail.File,
+		Size: s.Thumbnail.Size, SHA256: s.Thumbnail.SHA256}, true
 }
 
 type SIFACStageLibrary struct {
@@ -290,7 +323,7 @@ func ParseSIFACStageLibrary(data []byte) (SIFACStageLibrary, error) {
 
 func parseSIFACStage(raw json.RawMessage) (SIFACStage, error) {
 	var stage SIFACStage
-	fields, err := strictJSONObject(raw, sifacStageKeys, []string{"link"})
+	fields, err := strictJSONObject(raw, sifacStageKeys, []string{"link", "thumbnail"})
 	if err != nil {
 		return stage, err
 	}
@@ -361,7 +394,41 @@ func parseSIFACStage(raw json.RawMessage) (SIFACStage, error) {
 		}
 		stage.Link = json.RawMessage(compact.Bytes())
 	}
+	if raw, present := fields["thumbnail"]; present && string(raw) != "null" {
+		thumbnail, err := parseSIFACStageThumbnail(stage.ID, raw)
+		if err != nil {
+			return stage, fmt.Errorf("thumbnail: %w", err)
+		}
+		stage.Thumbnail = &thumbnail
+	}
 	return stage, nil
+}
+
+func parseSIFACStageThumbnail(id string, raw json.RawMessage) (SIFACStageThumbnail, error) {
+	var thumbnail SIFACStageThumbnail
+	fields, err := strictJSONObject(raw, sifacThumbKeys, nil)
+	if err != nil {
+		return thumbnail, err
+	}
+	if thumbnail.Size, err = strictJSONInt(fields["size"], "size"); err != nil {
+		return thumbnail, err
+	}
+	if thumbnail.Size < 1 || thumbnail.Size > SIFACStageMaxThumbnailSize {
+		return thumbnail, fmt.Errorf("size %d is outside 1-%d", thumbnail.Size, SIFACStageMaxThumbnailSize)
+	}
+	if thumbnail.SHA256, err = strictJSONString(fields["sha256"], "sha256"); err != nil {
+		return thumbnail, err
+	}
+	if !sifacStageSHA256Pattern.MatchString(thumbnail.SHA256) {
+		return thumbnail, errors.New("sha256 must be 64 lowercase hex digits")
+	}
+	if thumbnail.File, err = strictJSONString(fields["file"], "file"); err != nil {
+		return thumbnail, err
+	}
+	if want := SIFACStageThumbnailName(id, thumbnail.SHA256) + ".png"; thumbnail.File != want {
+		return thumbnail, fmt.Errorf("file %q must be %q", thumbnail.File, want)
+	}
+	return thumbnail, nil
 }
 
 // strictJSONObject decodes exactly one JSON object. Keys are matched exactly (encoding/json alone

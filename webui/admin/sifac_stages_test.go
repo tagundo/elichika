@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -71,14 +72,29 @@ func sifacPageEnv(t *testing.T) (string, *gin.Engine) {
 	db.Close()
 	library := assetdata.SIFACStageLibrary{Schema: 1, GitHubReleaseTag: "sifac-stages", Stages: []assetdata.SIFACStage{
 		sifacPageStage(t, "st001", ""), sifacPageStage(t, "st004", receipt), sifacPageStage(t, "st019", sifacPageSHA("older"))}}
-	previous := []any{sifacStageLibrary, sifacStageChoicesPath, sifacStageGLDir}
+	// st004 pins a thumbnail; its fake host copy is a file in dir.
+	picture := []byte("\x89PNG\r\n\x1a\nst004")
+	pictureSHA := sifacPageSHA(string(picture))
+	library.Stages[1].Thumbnail = &assetdata.SIFACStageThumbnail{File: assetdata.SIFACStageThumbnailName("st004", pictureSHA) + ".png",
+		Size: int64(len(picture)), SHA256: pictureSHA}
+	if err := os.WriteFile(filepath.Join(dir, "st004-thumbnail"), picture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := []any{sifacStageLibrary, sifacStageChoicesPath, sifacStageGLDir, sifacStageThumbnailPath}
 	sifacStageLibrary = func() assetdata.SIFACStageLibrary { return library }
 	sifacStageChoicesPath = func() string { return filepath.Join(dir, upgrades.SIFACStageChoicesFile) }
 	sifacStageGLDir = func() string { return gl + string(filepath.Separator) }
+	sifacStageThumbnailPath = func(_ context.Context, id string) (string, error) {
+		if id != "st004" {
+			return "", os.ErrNotExist
+		}
+		return filepath.Join(dir, "st004-thumbnail"), nil
+	}
 	t.Cleanup(func() {
 		sifacStageLibrary = previous[0].(func() assetdata.SIFACStageLibrary)
 		sifacStageChoicesPath = previous[1].(func() string)
 		sifacStageGLDir = previous[2].(func() string)
+		sifacStageThumbnailPath = previous[3].(func(context.Context, string) (string, error))
 	})
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -87,6 +103,7 @@ func sifacPageEnv(t *testing.T) (string, *gin.Engine) {
 		"T": func(lang, text string) string { return i18n.T(lang, text) }})
 	engine.LoadHTMLFiles("logged_in_admin.html")
 	engine.GET("/webui/admin/sifac_stages", SIFACStages)
+	engine.GET("/webui/admin/sifac_stage_thumbnail", SIFACStageThumbnail)
 	engine.POST("/webui/admin/set_sifac_stage", SetSIFACStage)
 	return dir, engine
 }
@@ -116,8 +133,12 @@ func TestSIFACStagesPageOffersOnlyGatePassingBuildsOfTheInstalledVersion(t *test
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status %d", recorder.Code)
 	}
-	for _, want := range []string{`Koi no Signal &lt;SIFAC 0580&gt; (93580)`, `<option value="" selected>Own stage</option>`,
-		`<option value="st004">st004 · st004_hall</option>`, `Built for another version of this MV: st019`} {
+	for _, want := range []string{`Koi no Signal &lt;SIFAC 0580&gt; (93580)`,
+		`<label class="sifac-stage-choice"><input type="radio" name="stage_id" value="" checked/><span>Own stage</span></label>`,
+		`<label class="sifac-stage-choice"><input type="radio" name="stage_id" value="st004"/>` +
+			`<img src="./sifac_stage_thumbnail?stage=st004" alt="" loading="lazy" width="240" height="135" onerror="this.remove()"/>` +
+			`<span>st004 · st004_hall</span></label>`,
+		`Built for another version of this MV: st019`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the page lacks %q:\n%s", want, page)
 		}
@@ -150,7 +171,7 @@ func TestSetSIFACStageSavesOnlyOfferedChoices(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, httptest.NewRequest("GET", "/webui/admin/sifac_stages", nil))
-	if page := recorder.Body.String(); !strings.Contains(page, `<option value="st004" selected>`) || !strings.Contains(page, "changes after a restart") {
+	if page := recorder.Body.String(); !strings.Contains(page, `value="st004" checked/>`) || !strings.Contains(page, "changes after a restart") {
 		t.Fatalf("the page does not show the saved choice:\n%s", page)
 	}
 	if message := sifacPagePost(t, engine, "93580", ""); !strings.HasPrefix(message, "Saved") {
@@ -158,5 +179,26 @@ func TestSetSIFACStageSavesOnlyOfferedChoices(t *testing.T) {
 	}
 	if choices, err := upgrades.ReadSIFACStageChoices(path); err != nil || len(choices) != 0 {
 		t.Fatalf("own stage: %v %v", choices, err)
+	}
+}
+
+func TestSIFACStageThumbnailRoute(t *testing.T) {
+	dir, engine := sifacPageEnv(t)
+	want, err := os.ReadFile(filepath.Join(dir, "st004-thumbnail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest("GET", "/webui/admin/sifac_stage_thumbnail?stage=st004", nil))
+	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "image/png" || recorder.Body.String() != string(want) {
+		t.Fatalf("st004: %d %q %d bytes", recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.Len())
+	}
+	// No pinned thumbnail, an unknown or malformed id: 404, so the page shows the name only.
+	for _, query := range []string{"stage=st001", "stage=st999", "stage=../st004", "stage=", ""} {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest("GET", "/webui/admin/sifac_stage_thumbnail?"+query, nil))
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("%q: status %d", query, recorder.Code)
+		}
 	}
 }

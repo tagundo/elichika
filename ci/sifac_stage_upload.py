@@ -369,8 +369,9 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
                        "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
                        **({"md5": stage["md5"]} if "md5" in stage else {}),
                        "archive_url": urls["archive.org"], "github_url": urls["github"]})
-    # song x stage link files live next to the stage files (stage library only)
-    for linked in (sifac_stage_links.link_files(manifest) if ENTRIES == "stages" else ()):
+    # Song x stage link files and stage thumbnails live next to the stage files (stage library only).
+    extra = sifac_stage_links.link_files(manifest) + library.thumbnail_files(manifest) if ENTRIES == "stages" else []
+    for linked in extra:
         urls = dict(library.source_urls(manifest, linked))
         stages.append({"id": linked["id"], "version": linked["version"], "file": linked["file"], "size": linked["size"],
                        "sha256": linked["sha256"], "archive_url": urls["archive.org"], "github_url": urls["github"]})

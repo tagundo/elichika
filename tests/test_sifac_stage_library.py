@@ -155,6 +155,71 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertEqual((second / "SHA256SUMS").read_text(), f"{stage['sha256']}  files/{stage['file']}\n")
         self.assertEqual((self.out / "files" / old["file"]).read_bytes(), b"version one")
 
+    def png(self, name, payload=b""):
+        return self.pack(name, library.PNG_SIGNATURE + b"picture " + payload)
+
+    def test_thumbnails_are_pinned_like_stage_files(self):
+        stage = self.pack("a", os.urandom(3000))
+        picture = self.png("st011.png")
+        entries = self.add(("st011", "011_grandcastle", str(stage)), archive_item="elichika-sifac-stages",
+                           github_tag="sifac-stages", thumbnails=[("st011", str(picture))])
+        manifest = library.load_manifest(self.manifest)
+        sha = hashlib.sha256(picture.read_bytes()).hexdigest()
+        thumbnail = manifest["stages"][0]["thumbnail"]
+        self.assertEqual(thumbnail, {"file": f"sifacstage_st011_thumb_{sha[:16]}.png", "size": picture.stat().st_size,
+                                     "sha256": sha})
+        self.assertEqual(self.manifest.read_bytes(), library.dump_manifest(manifest))
+        self.assertEqual((entries["added"], entries["thumbnails"]), (["st011"], ["st011"]))
+        self.assertEqual((self.out / "files" / thumbnail["file"]).read_bytes(), picture.read_bytes())
+        self.assertIn(f"{sha}  files/{thumbnail['file']}", (self.out / "SHA256SUMS").read_text().splitlines())
+        self.assertIn("files/" + thumbnail["file"], entries["archive_upload"])
+        self.assertIn("files/" + thumbnail["file"], entries["github_upload"])
+        self.assertEqual(library.check(self.manifest, self.out / "files"), [])
+        self.assertEqual(library.thumbnail_files(manifest), [{
+            "id": "st011", "source": "011_grandcastle", "version": 1, "platform": "android",
+            "pack_name": f"sifacstage_st011_thumb_{sha[:16]}", "file": thumbnail["file"], "size": thumbnail["size"],
+            "sha256": sha}])
+        # The same picture again changes nothing; a new stage version keeps the thumbnail.
+        before = self.manifest.read_bytes()
+        entries = self.add(thumbnails=[("st011", str(self.png("copy.png")))], out=self.root / "again")
+        self.assertEqual((entries["thumbnails_unchanged"], entries["upload"]), (["st011"], []))
+        self.assertEqual(self.manifest.read_bytes(), before)
+        self.add(("st011", "011_grandcastle", str(self.pack("b", os.urandom(3000)))), out=self.root / "v2")
+        stage = library.load_manifest(self.manifest)["stages"][0]
+        self.assertEqual((stage["version"], stage["thumbnail"]), (2, thumbnail))
+        # Only a new picture is uploaded; a missing thumbnail file is a check problem.
+        entries = self.add(thumbnails=[("st011", str(self.png("new.png", b"2")))], out=self.root / "new")
+        newer = library.load_manifest(self.manifest)["stages"][0]["thumbnail"]
+        self.assertEqual([entry["file"] for entry in entries["upload"]], [newer["file"]])
+        self.assertTrue(any("is missing" in problem for problem in library.check(self.manifest, self.out / "files")))
+
+    def test_thumbnail_inputs_are_checked(self):
+        self.add(("st011", "011_grandcastle", str(self.pack("a", os.urandom(1000)))), archive_item="elichika-sifac-stages")
+        before = self.manifest.read_bytes()
+        cases = [([("st101", str(self.png("a.png")))], "not in the manifest"),
+                 ([("st011", str(self.pack("jpeg", b"\xff\xd8\xff")))], "not a PNG"),
+                 ([("st011", str(self.pack("big.png", library.PNG_SIGNATURE + bytes(library.MAX_THUMBNAIL_SIZE))))],
+                  "thumbnail limit"),
+                 ([("st011", str(self.png("b.png"))), ("st011", str(self.png("c.png")))], "twice"),
+                 ([("x11", str(self.png("d.png")))], "invalid stage id")]
+        for index, (thumbnails, message) in enumerate(cases):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.add(thumbnails=thumbnails, out=self.root / f"bad{index}")
+            self.assertEqual(self.manifest.read_bytes(), before)
+            self.assertFalse((self.root / f"bad{index}").exists())
+
+    def test_new_host_needs_every_thumbnail(self):
+        stage = self.pack("a", os.urandom(2000))
+        self.add(("st011", "011_grandcastle", str(stage)), archive_item="elichika-sifac-stages",
+                 thumbnails=[("st011", str(self.png("st011.png")))])
+        with self.assertRaisesRegex(ValueError, "thumbnail"):
+            library.add(self.manifest, self.root / "unused", [("st011", "011_grandcastle", str(stage))],
+                        github_tag="sifac-stages")
+        entries = library.add(self.manifest, self.root / "moved", [], github_tag="sifac-stages",
+                              relocate_files=self.out / "files")
+        self.assertEqual(len(entries["github_upload"]), 2)
+        self.assertEqual(entries["archive_upload"], [])
+
     def test_rejects_bad_inputs(self):
         data = os.urandom(1000)
         self.add(("st011", "011_grandcastle", str(self.pack("a", data))), archive_item="elichika-sifac-stages")
