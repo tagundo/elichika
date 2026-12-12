@@ -116,6 +116,14 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(links.main(["check", "--manifest", str(self.manifest)]), 1)
         self.assertIn("rows must be sorted", output.getvalue())
 
+    def test_cli_runs_isolated(self):
+        import subprocess
+
+        done = subprocess.run([sys.executable, "-I", str(ROOT / "sifac_stage_links.py"), "check", "--manifest",
+                               str(self.manifest)], cwd=self.manifest.parent, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("song links OK", done.stdout)
+
     def test_stale_link_offers_nothing(self):
         stage = stage_entry(data=b"stage v2")
         stage["link"] = link_for(stage_entry(), self.files)

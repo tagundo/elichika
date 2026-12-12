@@ -30,7 +30,13 @@ import re
 import sqlite3
 import sys
 
-import sifac_stage_library as library
+# Under `python3 -I` the script's folder is not on sys.path. The repository root goes last, so it can
+# never hide a standard library module.
+REPOSITORY = Path(__file__).resolve().parent
+if str(REPOSITORY) not in sys.path:
+    sys.path.append(str(REPOSITORY))
+
+import sifac_stage_library as library  # noqa: E402
 
 FORMAT = "elichika.sifac-stage-link/1"
 MAX_SONGS = 512

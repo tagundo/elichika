@@ -284,6 +284,44 @@ GitHub 환경 `sifac-stage-archive`의 비밀값에만 두므로 이 컴퓨터�
 - 작업이 끝날 때까지 그 커밋으로 만든 빌드는 archive.org에서 받지 못하고 GitHub에서 받습니다.
   이 사이에는 앱 릴리스를 내지 않는 것이 좋습니다.
 
+## 7. 스테이지 썸네일
+
+관리 페이지(SIFAC stages, `docs/sifac_stage_switch.ko.md`)는 스테이지마다 썸네일 한 장을 보여 줍니다. 우리가 가진 SIFAC
+데이터에는 스테이지 선택 그림이 없어서, 스테이지의 3D 데이터로 직접 그립니다. 모든 스테이지가 같은 카메라·크기·셰이딩이라
+그림의 차이는 스테이지뿐입니다.
+
+- 카메라: 가져온 스테이지(Blender Z-up)에서 (0, 14, 3) m 위치, (0, -4, 2.5) m를 바라봄, 20 mm 렌즈 / 36 mm 센서,
+  480×270. 스테이지의 glTF/Unity 좌표(Y-up)로는 (0, 3, -14)에서 (0, 2.5, 4)를 봅니다(관객 쪽, 무대 앞 위).
+- 무광(텍스처 색 그대로), 검은 배경, Cycles CPU 32샘플 seed 0, 노이즈 제거 없음. PNG는 Pillow가 메타데이터 없이 다시 써서
+  같은 입력이면 같은 바이트입니다(스레드 수와 무관).
+- 그림은 게임 데이터에서 나온 것이라 저장소에 커밋하지 않습니다. 스테이지 파일처럼 archive.org와 GitHub 릴리스에 올리고
+  매니페스트에 크기와 SHA-256으로 고정합니다(`"thumbnail": {"file", "size", "sha256"}`,
+  파일 이름 `sifacstage_<id>_thumb_<sha256 앞 16자>.png`, 4 MiB 이하 PNG).
+
+그리기 (원본 PAC 폴더, noesis-llsifac `tools` 폴더, Blender 4.x 필요; `--modtools` 기본값은 저장소의 ModTools 서브모듈):
+
+```bash
+THUMBS=~/stage-thumbs/$(date +%Y%m%d-%H%M%S)
+python3 -I -B qa/native-mv/server/sifac_stage_thumbnail.py --pac-dir /경로/stage \
+  --noesis-tools /경로/noesis-llsifac/tools --blender /경로/blender --out "$THUMBS"
+```
+
+`$THUMBS`에 `stNNN.png`, `SHA256SUMS`, `thumbnails.json`(입력 PAC의 SHA-256, 카메라, 도구 버전)이 생깁니다.
+`--stage stNNN`으로 일부만 그릴 수 있습니다. 그리지 못한 스테이지는 `thumbnails.json`의 `failed`에 남고 종료 코드가 1입니다.
+
+고정과 업로드는 `add`의 `--thumbnail`로 합니다. 매니페스트에 있는(또는 같은 실행에서 `--stage`로 추가하는) 스테이지만 됩니다.
+
+```bash
+python3 -I sifac_stage_library.py add --out "$OUT" --thumbnail st011 "$THUMBS/st011.png" --thumbnail st101 "$THUMBS/st101.png"
+```
+
+- 새 그림은 `files/`에 들어가 1–3절처럼 두 곳 모두에 올립니다. 같은 그림이면 아무것도 바뀌지 않습니다.
+- 스테이지에 새 버전이 나와도 썸네일은 그대로 유지됩니다. 다시 그리려면 `--thumbnail`로 새 그림을 줍니다.
+- `check --files`는 썸네일 파일도 확인하고, 아이템이나 태그를 바꿀 때(4절)는 썸네일도 새 곳에 옮겨야 합니다.
+- 업로드 워크플로(6절)는 썸네일과 곡×스테이지 링크 파일도 스테이지 파일처럼 계획에 넣습니다.
+- 앱의 "SIFAC 스테이지 전체 받기"는 스테이지마다 썸네일도 받습니다. 썸네일을 받지 못하면 기록만 남기고 실패로 치지 않습니다
+  (관리 페이지는 그 스테이지를 이름만 보여 줌).
+
 ## 동작 요약
 
 - 게임이 스테이지를 요청하면 Elichika가 디스크에 있는 파일을 주고, 없으면 archive.org → GitHub 순서로 받아
