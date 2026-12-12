@@ -356,6 +356,27 @@ AUDIO_MEMBER = "H/01_AUDIO/sifac_input/sound/dlc/MUSIC_0580.awb"
 REST_MEMBER = "H/02_SOURCE/sifac_extracted_extracted/chr/c05/model/mod_05_rin.bmarc"
 
 
+def mini_stage_registry(root):
+    """(registry, data root) of a sifac-stage-registry/1 document over small pinned files under root/stage-data."""
+    import sifac_stage_registry as registry
+
+    data = Path(root) / "stage-data"
+
+    def pinned(rel):
+        path = data / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(rel.encode())
+        return {"path": rel, "sha256": sha256(rel.encode()).hexdigest()}
+    files = {role: pinned(f"files/{role}.bin") for role in registry.FILE_ROLES}
+    stages = {"st011": {"pac": pinned("stage/st011.pac"), "pickerStage": 1000601,
+                        "ledger": pinned("ledgers/st011.json"), "palette": "centre-member",
+                        "compose": {"profile": "r18c", "takeStorage": "auto"}},
+              "st101": {"pac": pinned("stage/st101.pac"), "pickerStage": 1000601, "ledger": None,
+                        "ledgerMissing": "none yet", "palette": "centre-member", "compose": {"profile": "r18c"}}}
+    return {"schema": registry.SCHEMA, "files": files, "stages": stages,
+            "groupDefaults": {"mu's": "st011", "Aqours": "st101"}}, data
+
+
 def inventory_record(**override):
     record = {
         "id": "0580", "title": {"romaji": "Koi no Signal Rin Rin Rin!"}, "lyric_file_token": "koinosigunarurin",
@@ -390,7 +411,9 @@ class DerivedConfig(unittest.TestCase):
                      "tools": {"t": 1}, "liveDatas": str(root / "live_datas.bin"),
                      "stageDatas": str(root / "stage_datas.bin"), "songsJson": "J", "liveZip": str(root / "live.zip"),
                      "researchZip": str(root / "research.zip"), "dataRoot": str(root / "data")}
-        self.stages = {"stages": {"st011": {"id": "st011"}, "st101": {"id": "st101"}}}
+        self.stages, data = mini_stage_registry(root)
+        self.host["stageDataRoot"] = str(data)
+        self.tools = {"modtools": str(root / "modtools"), "noesisTools": str(root / "noesis/tools"), "t": 1}
         self.root = root
 
     def tearDown(self):
@@ -398,7 +421,7 @@ class DerivedConfig(unittest.TestCase):
 
     def derive(self, record, stage="st011", song="0580"):
         return self.config.derive(song, inventory={"songs": [record]}, host=self.host, stages=self.stages,
-                                  stage_id=stage)
+                                  stage_id=stage, tools=self.tools)
 
     def test_every_song_value_comes_from_the_inventory(self):
         found = self.derive(inventory_record())
@@ -412,8 +435,20 @@ class DerivedConfig(unittest.TestCase):
         self.assertEqual(found["inputs"]["p0Files"], ["MUSIC_0580.awb", "mod_05_rin.bmarc"])
         self.assertEqual(found["inputs"]["restModels"], {"5": "mod_05_rin.bmarc"})
         self.assertEqual(found["inputs"]["intake"]["audio"], {AUDIO_MEMBER: sha256(b"awb").hexdigest()})
-        self.assertEqual(found["stage"], {"id": "st011"})
+        stage = found["stage"]
+        self.assertEqual((stage["id"], stage["palette"], stage["pickerStage"]), ("st011", [5, 5], 1000601))
+        self.assertEqual(stage["paletteRule"], {"rule": "centre-member", "centre": 5, "slot": 1})  # solo: the singer
+        self.assertEqual(Path(stage["compose"]).name, "sifac_stage_compose.py")
+        self.assertEqual(stage["composeArgs"][:2], ["--stage", "st011"])
+        self.assertEqual(Path(stage["ledger"]), Path(self.host["stageDataRoot"]).resolve() / "ledgers/st011.json")
+        self.assertIs(found["tools"], self.tools)
         self.assertIsNone(self.derive(inventory_record(sifas={"matches": []}))["sifasMatchLive"])
+
+    def test_stage_registry_must_be_the_pinned_schema(self):
+        self.stages = {"stages": {"st011": {"id": "st011", "compose": "/scratch/st011_compose.sh"}}}
+        with self.assertRaises(self.config.ConfigError) as caught:
+            self.derive(inventory_record())
+        self.assertIn("sifac-stage-registry/1", str(caught.exception))
 
     def test_refusals(self):
         cases = [
@@ -548,7 +583,7 @@ class MusicAwbEntry(unittest.TestCase):
         import sifac_port_config as config
 
         return config.derive("0580", inventory={"songs": [record], "inputs": {"music_acb": {"sha256": ACB_SHA}}},
-                             host=self.host, stages=self.stages, stage_id="st011")
+                             host=self.host, stages=self.stages, stage_id="st011", tools=self.tools)
 
     def test_cut_is_the_exact_entry_and_the_rewrap_is_the_dlc_layout(self):
         from hashlib import md5
@@ -613,7 +648,7 @@ class MusicAwbEntry(unittest.TestCase):
 
         with self.assertRaises(config.ConfigError) as caught:
             config.derive("0580", inventory={"songs": [music_awb_record()]}, host=self.host, stages=self.stages,
-                          stage_id="st011")
+                          stage_id="st011", tools=self.tools)
         self.assertIn("music.acb sha256", str(caught.exception))
         del self.host["musicAwb"]
         with self.assertRaises(config.ConfigError) as caught:

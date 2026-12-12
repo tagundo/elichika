@@ -22,8 +22,11 @@ live_datas.bin) or from the source tables; nothing is typed per song:
 - title slug: the romaji title's ASCII words, capitalised and joined;
 - SIFAS match: the lowest GL live id of the one SIFAS music the inventory matched (it supplies the audio template sheet
   and the stock jacket); no match means the template live's;
-- stage: the stage registry entry the caller names, after the series check (stage_datas +0x28 == s_music_datas +0x10).
-Host paths (tools, stock root, Blender, the ZIPs) come from a host file, never from the song.
+- stage: the stage registry entry the caller names, after the series check (stage_datas +0x28 == s_music_datas +0x10),
+  resolved by sifac_stage_registry.config_entry: pinned files under the host's stage data root, the song's controller
+  palette from the entry's palette rule and its slots, the compose command and its composeArgs.
+Host paths (stock root, Blender, the ZIPs, the stage data root) come from a host file, never from the song. The tools
+are this checkout, its gitlinked ModTools and the pinned noesis tools (sifac_port_tools.resolve refuses any other tree).
 """
 
 from hashlib import sha256
@@ -155,8 +158,12 @@ def _stage_number(stage_id):
     return int(match.group(1))
 
 
-def derive(song, *, inventory, host, stages, stage_id, revision=1):
-    """The port_song config of one song on one registered stage (inputs.p0 is set by the caller)."""
+def derive(song, *, inventory, host, stages, stage_id, revision=1, tools=None, registry_path=None):
+    """The port_song config of one song on one registered stage (inputs.p0 is set by the caller).
+
+    stages: a sifac-stage-registry/1 document (sifac_stage_registry.load; read from registry_path, default the
+    committed registry). tools: the verified tool trees; None resolves them from host["tools"] with
+    sifac_port_tools.resolve (this checkout, its gitlinked ModTools, the pinned noesis tools)."""
     missing = [key for key in HOST_KEYS if key not in host]
     check(not missing, f"host file lacks {missing}")
     record = song_record(inventory, song)
@@ -167,6 +174,10 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
     source.check_series(music, source.stage_series(Path(host["stageDatas"]).read_bytes(), _stage_number(stage_id)))
     ordered = [member["sifac_chara_id"] for member in sorted(record["members"], key=lambda item: item["slot"])]
     check(ordered == music["slots"], f"{song}: the inventory slots {ordered} differ from s_music_datas {music['slots']}")
+    if tools is None:
+        import sifac_port_tools
+
+        tools = sifac_port_tools.resolve(host["tools"])
     audio = _audio(record, music, inventory)
     rest = _rest_models(record)
     lyrics = _one_file(record["timelines"]["lipsync"], "lip-sync timeline")
@@ -209,9 +220,18 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
         "camera": camera,
         "unusedCameras": unused_cameras,
         "stageBtlb": _one_file(record["timelines"]["stage"], "stage timeline"),
-        "stage": stages["stages"][stage_id],
-        "tools": host["tools"],
+        "stage": _stage_entry(stages, stage_id, host, music["slots"], tools, registry_path),
+        "tools": tools,
     }
+
+
+def _stage_entry(stages, stage_id, host, slots, tools, registry_path):
+    """The registry stage under the host's stage data root (pinned files, palette rule, compose command)."""
+    import sifac_stage_registry as registry
+
+    check(stages.get("schema") == registry.SCHEMA, f"the stage registry is not a {registry.SCHEMA} document")
+    return registry.config_entry(stages, stage_id, root=registry.data_root(host), slots=slots, tools=tools,
+                                 python=host.get("composePython") or host["python"], registry_path=registry_path)
 
 
 def research_rest_members(names, wanted):

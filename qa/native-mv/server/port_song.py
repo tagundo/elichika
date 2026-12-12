@@ -5,9 +5,10 @@ usage: python3 -I -B port_song.py --song ID --stage stNNN --host HOST.json [--st
 options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
 
 With --song the config is derived from the source inventory (sifac_port_config.derive: every song value comes from the
-inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default
-HOST.json's "stages") and written to WORK/config.json; the inputs are streamed out of the supplied ZIPs into the fresh
-directory <host dataRoot>/<ID>/<WORK name> (step PI).
+inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default the
+committed sifac_stage_registry.json read against the host's stage data root, the tools from sifac_port_tools: this
+checkout, its gitlinked ModTools and the pinned noesis tools) and written to WORK/config.json; the inputs are streamed
+out of the supplied ZIPs into the fresh directory <host dataRoot>/<ID>/<WORK name> (step PI).
 
 Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WORK/timing.jsonl with start/end UTC):
   PI  intake      (derived configs) the song PACs from live.zip, the audio and rest models from the research ZIP, each
@@ -46,8 +47,9 @@ and writes WORK/repro.json.
 A group song's P1 compose must run under stage_compose_slot.py (the stage registry's compose script does that), so
 the stage clip goes to the template's own stage slot instead of the 12035 pins. P1 refuses a group song whose registry
 compose script does not name stage_compose_slot.py, and, after the compose, one whose logs (p1.log, p1/compose.log)
-hold no stage slot line from it or a slot other than P7's. The st011 slot-aware compose also uses the A11b compose
-copy with --node-near-fade-budget unity-clip (a host file outside this repository; not checked here).
+hold no stage slot line from it or a slot other than P7's. The registry's compose is sifac_stage_compose.py (it sets the
+slot with stage_compose_slot.set_stage_slot); P1 runs it with the registry entry's composeArgs before the song's
+arguments.
 """
 
 import argparse
@@ -506,7 +508,7 @@ def require_slot_compose(song, stage):
     check(SLOT_RUNNER in compose.read_text(encoding="utf-8", errors="replace"),
           f"{song}: a group port needs a stage compose that runs under {SLOT_RUNNER} (the template's own stage slot); "
           f"the stage registry entry {stage.get('id')!r} names {compose}, which does not. Use a slot-aware compose "
-          "(e.g. the pilot's st011_compose_slot.sh) in the song's stage registry.")
+          "(sifac_stage_compose.py, the committed stage registry's compose) in the song's stage registry.")
 
 
 def compose_stage_slot(*logs):
@@ -532,7 +534,8 @@ def p1_stage(run):
     if group is not None:
         require_slot_compose(c.get("song"), stage)
     brightness_events = stage_brightness_events(run.path("src", c["stageBtlb"]))
-    command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", score_name(run)),
+    command = [stage["compose"], *stage.get("composeArgs", ()),  # the registry's compose options (bulk route)
+               run.path("src", c["stageBtlb"]), run.path("src", score_name(run)),
                run.path("p7-timeline.unity3d"), run.path("cache/body1.unity3d"), repr(p6["durationSeconds"]),
                run.path("src", c["camera"]), str(int(p0["music"]["sourceFrameAtAudioZero"])),
                *map(str, stage["palette"]), out]
@@ -849,12 +852,18 @@ def derive_config(args, work):
     """--song mode: the config from the inventory, host file and stage registry; written to WORK/config.json."""
     sys.path[:0] = [str(Path(__file__).resolve().parent)]
     import sifac_port_config as derive
+    import sifac_port_tools
+    import sifac_stage_registry
 
     host = derive.load_json(args.host)
-    stages = derive.load_json(args.stages or host["stages"])
+    registry_path = (args.stages or sifac_stage_registry.REGISTRY).resolve()
     start, clock = utc(), time.monotonic()
-    config = derive.derive(args.song, inventory=derive.load_json(host["songsJson"]), host=host, stages=stages,
-                           stage_id=args.stage, revision=args.revision)
+    try:
+        stages = sifac_stage_registry.load(registry_path)
+        config = derive.derive(args.song, inventory=derive.load_json(host["songsJson"]), host=host, stages=stages,
+                               stage_id=args.stage, revision=args.revision, registry_path=registry_path)
+    except (derive.ConfigError, sifac_stage_registry.RegistryError, sifac_port_tools.ToolPinError) as error:
+        raise PortError(f"{args.song} on {args.stage}: {error}") from error
     config["inputs"]["p0"] = str(Path(host["dataRoot"]).resolve() / args.song / work.name)
     work.mkdir(parents=True, exist_ok=True)
     target = work / "config.json"
@@ -883,7 +892,7 @@ def main(argv=None):
     parser.add_argument("--song", help="derive the config of this SIFAC song id (needs --stage and --host)")
     parser.add_argument("--stage", help="stage registry id, e.g. st011")
     parser.add_argument("--host", type=Path, help="host file: tool, stock, Blender, ZIP and data paths")
-    parser.add_argument("--stages", type=Path, help="stage registry (default: the host file's 'stages')")
+    parser.add_argument("--stages", type=Path, help="stage registry (default: the committed sifac_stage_registry.json)")
     parser.add_argument("--revision", type=int, default=1, help="base revision n of the pack name -B<n>")
     parser.add_argument("--until", choices=STEPS)
     parser.add_argument("--force", action="append", choices=STEPS, default=[])
