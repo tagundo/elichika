@@ -496,7 +496,7 @@ class StoredEnginePrepareTest(unittest.TestCase):
     its lamppost_light1 _EmissiveColor channel interpolates its two keys, 0.65 and 0.651, with key mode 1, whose ANMT
     sampling is not traced; the skeletal rotation rule mode 1 = mode 0 of research r21 A12 does not cover it)."""
 
-    def build(self, song, groups, records, removal_hold):
+    def build(self, song, groups, records, appeal_switch):
         import stage_scene_motion
         from stage_scene_motion import encode_motion
 
@@ -510,20 +510,24 @@ class StoredEnginePrepareTest(unittest.TestCase):
         budget = receipt["timeVaryingTakes"]["storedBudget"]["K3"]
         self.assertTrue(budget["fits"])
         rules = receipt["engineRules"]
-        self.assertEqual((rules["song"], rules["removalHold"], rules["materialOptions"]["removal_hold"]),
-                         (song, removal_hold, removal_hold))
+        # rule-based, no song table (2026-12-12): the hold is on for every song (no fallback here) and the ending
+        # comes from the song's own score (F69 of chart 00, the switch frame of its scene BTL)
+        self.assertEqual((rules["ruleSet"], rules["removalHold"], rules["materialOptions"]["removal_hold"],
+                          "removalHoldFallback" in rules, rules["ending"],
+                          (rules["appealFrame"], rules["switchFrame"])),
+                         ("e3", True, True, False, "success", appeal_switch))
         packet = encode_motion(motion, 101, "Stage", "Rig")
         self.assertEqual(packet[:8], stage_scene_motion.STORED_TAKES_MAGIC)
         self.assertLessEqual(len(packet), stage_scene_motion.MAX_BYTES)
 
     def test_0510(self):
-        self.build("0510", 3, 12_551, False)
+        self.build("0510", 3, 12_551, (4218, 4218))
 
     def test_0540(self):
-        self.build("0540", 1, 3_505, False)
+        self.build("0540", 1, 3_505, (4608, 4608))
 
     def test_0550(self):
-        self.build("0550", 1, 8_775, True)
+        self.build("0550", 1, 8_775, (5056, 5056))
 
     def test_0340_passes_the_take_step_and_stops_at_the_material_key_timing_refusal(self):
         compiled, error = prepare_engine_song("0340", take_storage="stored", stop_at_takes=False)
