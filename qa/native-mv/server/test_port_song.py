@@ -947,6 +947,7 @@ class ResumeRules(unittest.TestCase):
                 self.assertEqual(calls, ["old", "new"], name)
             self.assertIn("live_member_mapping_id", port_song.P9_RULE)
             self.assertIn("picker stage", port_song.P9_RULE)
+            self.assertIn("sifac-port-deck/1", port_song.P9_RULE)
 
 
 class LiveIds(unittest.TestCase):
@@ -1008,6 +1009,7 @@ class InstallGate(unittest.TestCase):
     m_live_member_mapping rows under mapping id = live id, with a stock costume, and its own stage row."""
 
     LIVE = 93580
+    real_mv_catalog = staticmethod(gates.mv_catalog)
 
     def setUp(self):
         import costume_management
@@ -1026,9 +1028,39 @@ class InstallGate(unittest.TestCase):
         stopped = mock.patch.object(costume_management, "assert_server_stopped", lambda: None)
         stopped.start()
         self.addCleanup(stopped.stop)
+        # The fixture's stock is not shaped like GL's (one-row stock deck, no dictionary keys), so the MV catalog
+        # check (test_sifac_mv_catalog_check) is recorded here, not run: these tests are about install and removal.
+        self.checked = []
+        catalog = mock.patch.object(gates, "mv_catalog", lambda root, live: self.checked.append(live) or {"deck": []})
+        catalog.start()
+        self.addCleanup(catalog.stop)
 
     def scenario(self, result, name):
         return next(row for row in result["scenarios"] if row["scenario"] == name)
+
+    def test_fresh_and_reinstall_check_the_mv_catalog(self):
+        result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work)
+        self.assertTrue(result["pass"], result["scenarios"])
+        self.assertEqual(self.checked, [self.LIVE, self.LIVE])
+        self.assertEqual(self.scenario(result, "fresh")["mvCatalog"], {"deck": []})
+
+        def lacks(root, live):
+            raise ValueError("the installed MV catalog lacks what every stock MV live has (x): deck: positions [1]")
+
+        with mock.patch.object(gates, "mv_catalog", lacks):
+            result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work)
+        self.assertFalse(result["pass"])
+        for name in ("fresh", "reinstall"):
+            self.assertIn("positions [1]", self.scenario(result, name)["error"])
+
+    def test_the_mv_catalog_check_refuses_a_song_without_the_stock_deck(self):
+        """The unstubbed check on this fixture: its song's deck is not the stock live's (one row), so it is refused."""
+        catalog_check = mock.patch.object(gates, "mv_catalog", self.real_mv_catalog)
+        with catalog_check:
+            result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work)
+        error = self.scenario(result, "fresh")["error"]
+        self.assertIn("lacks what every stock MV live has", error)
+        self.assertIn("deck: m_live_mv positions [1, 2]; every stock MV live has one of [[1]]", error)
 
     def test_remove_takes_out_exactly_what_the_install_added(self):
         operator = self.base / "operator-backups"  # Remove MV's backup and pruning must never reach this folder

@@ -46,7 +46,8 @@ def table(columns, rows):
     return {"columns": columns, "primaryKey": columns[:1], "rows": [[None, row] for row in rows]}
 
 
-def song_build(stage_label, *, body_label="own", line_label=None, stage_dependencies=None, member=100051001):
+def song_build(stage_label, *, body_label="own", line_label=None, stage_dependencies=None, member=100051001,
+               deck=((PICKER, ASSET),)):
     """(catalog, files {relative: bytes}) of the song built on a stage, after port_song's layout."""
     stage = blob("stage " + stage_label, 6000 + len(stage_label))
     line = blob("timeline " + (line_label or stage_label), 3000 + len(stage_label))
@@ -97,7 +98,7 @@ def song_build(stage_label, *, body_label="own", line_label=None, stage_dependen
                                  [[ASSET, TIMELINE, SCENE, "`fg"]]),
         "m_live_stage": table(["id", "stage_model_asset_path", "scene_name"], [[SCENE, key, "bg0006_01_s1"]]),
         "m_live_mv": table(["live_id", "live_stage_master_id", "position", "live_3d_asset_master_id"],
-                           [[LIVE, PICKER, 1, ASSET]]),
+                           [[LIVE, stage, position, asset] for position, (stage, asset) in enumerate(deck, 1)]),
         "m_live_member_mapping": table(["mapping_id", "position", "member_master_id"], [[LIVE, 1, member]]),
         "_elichika_mv_studio_song": table(["live_id", "source_live_id", "asset_3d_id", "title", "owned", "fingerprints"],
                                           [[LIVE, 12035, ASSET, TITLE, json.dumps(owned, sort_keys=True),
@@ -302,6 +303,34 @@ class LinkBuildTest(unittest.TestCase):
         self.assertEqual(builds.manifest.read_bytes(), original)
         with self.assertRaisesRegex(build.LinkBuildError, "st099 is not in"):
             builds.run("st099", work=builds.pairs["st004"][0])
+
+    def test_links_a_song_with_the_full_mv_deck(self):
+        # sifac_port_register.DECK_RULE: position 1 is the picker stage, two more stock stages follow on the asset.
+        builds = self.builds
+        deck = ((PICKER, ASSET), (1000702, ASSET), (1000801, ASSET))
+        catalog, files = song_build("own", deck=deck)
+        song = builds.root / "deck/SIFAC-0580-KoiNoSignalRinRinRin-B1.sifasmv"
+        receipt = write_pack(song, catalog, files)
+        pair_catalog, pair_files = song_build("st004", deck=deck, **ST004)
+        work = write_pair(builds.root / "pair-deck", "st004", pair_catalog, pair_files)
+        report = build.build(builds.manifest, "st004", [(song, work)], builds.root / "out-deck")
+        self.assertEqual(report["linked"], {"st004": [LIVE]})
+        (linked,), _, _ = links.parse_link(self.stage_entry("st004"))
+        self.assertEqual(linked["base"], receipt)
+
+    def test_refuses_an_mv_deck_that_is_not_one_deck_of_the_song(self):
+        builds = self.builds
+        cases = {"another asset": ((PICKER, ASSET), (1000702, ASSET + 1)),
+                 "a gap": ((PICKER, ASSET), (1000702, ASSET), None)}
+        for name, deck in cases.items():
+            rows_ = [row for row in deck if row is not None]
+            catalog, files = song_build("st004", deck=rows_, **ST004)
+            if deck[-1] is None:  # positions 1 and 3
+                spec = catalog["catalogs"]["masterdata.db"]["m_live_mv"]
+                spec["rows"][-1][1][2] = 3
+            work = write_pair(builds.root / f"pair-{name.replace(' ', '-')}", "st004", catalog, files)
+            with self.subTest(name), self.assertRaisesRegex(build.LinkBuildError, "not one deck"):
+                builds.run("st004", out=builds.root / f"out-{name.replace(' ', '-')}", work=work)
 
     def test_swap_fixture_is_current(self):
         fixture = swap_fixture(self.builds)
