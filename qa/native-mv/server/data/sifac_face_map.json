@@ -1,0 +1,6636 @@
+{
+ "schema": "sifac-face-map/1",
+ "source": {
+  "facialMapSha256": "986abe89ecb4655a83d50e243a8dc0fa3cbc2c1b7e447bc216bbd9952cefa415",
+  "item": "SIFAC facial id -> SIFAS face carrier map (all members)",
+  "researchZip": "SIFAC_SYNC_CLOUD_STATIC_RESEARCH_2026-11-21.zip",
+  "unproven": [
+   "ARC entry id == the NNN in the filename (54/54 match with facial_datas; no raw chr PAC to read the ids from).",
+   "SIFAC model handedness (3ds Max/Biped, right-handed, -y front) is inferred from Bip001 names; R/L names agree with geometry and eye bones.",
+   "Linear lid closure in SIFAS rests on SetInputWeight (0x27c525c) and the Unity mixer default fill; not device-checked.",
+   "Shape equivalence is not visually checked for 1003, 1011, 1101, 1102/1103, 1110-1114, 1120-1124, 1050/1051 (Rin), 1304/1305.",
+   "op5 listener (vtable+0x48) not traced: whether lyric vowels share the type-0 layers (and are zeroed by 1010/1011) is open.",
+   "Missing-motion handling past the init skip (0x2b5b2/0x2b5f7) is not traced: op17 for mu's and 1304/1305 for mu's are inferred no-ops.",
+   "Whether SIFAS Eye 14-17 shapes also move brow vertices is not checked; the brow substitutes for presets 76/77 are optional.",
+   "Rin mouth_101 target channel (hash 83acea31) is not resolved.",
+   "Blink timer dt unit (frames vs seconds) for synthesising 1100 (from sifasface findings) is still open."
+  ]
+ },
+ "ids": {
+  "1000": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1001": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1002": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1003": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1004": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1005": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1006": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1007": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1010": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 1,
+   "flags": 16
+  },
+  "1011": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 1,
+   "flags": 16
+  },
+  "1050": {
+   "role": "eye/brow special (member-specific)",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 12
+  },
+  "1051": {
+   "role": "mouth",
+   "type": 3,
+   "suppressMask": 1,
+   "flags": 12
+  },
+  "1100": {
+   "role": "eye",
+   "type": 1,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1101": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1102": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1103": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1104": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1105": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1110": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1111": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1112": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1113": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1114": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1115": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1120": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1121": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1122": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1123": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1124": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1125": {
+   "role": "eye",
+   "type": 3,
+   "suppressMask": 2,
+   "flags": 2
+  },
+  "1200": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1201": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1210": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1211": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1212": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1220": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1221": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1222": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1230": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1231": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1232": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1240": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1241": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1242": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1250": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1251": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1252": {
+   "role": "brow",
+   "type": 3,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1300": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1301": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1302": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1303": {
+   "role": "mouth",
+   "type": 0,
+   "suppressMask": 0,
+   "flags": 0
+  },
+  "1304": {
+   "role": "eye",
+   "type": 1,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1305": {
+   "role": "eye",
+   "type": 1,
+   "suppressMask": 0,
+   "flags": 2
+  },
+  "1400": {
+   "role": "eye highlight (teary)",
+   "type": 4,
+   "suppressMask": 0,
+   "flags": 32
+  }
+ },
+ "members": {
+  "1": {
+   "name": "honoka",
+   "group": "mu's",
+   "sifasMember": 1,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_100_blink.bmarc",
+     "motionSha256": "1e1f221ca85b10e0e53a8e54b0e0478915dcbefd8a19ed6f14543e0db355ee4a",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_101_eyeopen.bmarc",
+     "motionSha256": "22bd9120a7466e40f8dd543b3da1b0c503705a20a628e7ed79fba481a18d7ac7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_102_Rwink.bmarc",
+     "motionSha256": "76378a034f80ed03a9caffde18b68becd30fd01eb90524b079fdf071bcaa3df4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_103_Lwink.bmarc",
+     "motionSha256": "f6e02635b2ed3685830ff8703cb11779c4add8a65ba7072e6eed94fd25d5a0f4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "beaf2ab07e1da294e6ff26194b69cc8b5c0ec9bbbcc474243f5a2336991fac55",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "e90e7876c99c75fdc9bc55087042b1e75d662cf8cf5a53608243e88a74d4c0d5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.056,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_110_blink10.bmarc",
+     "motionSha256": "b5de2b8e9af785df80001b02ce6d728b7200e6136a8ad60dfe71bc85603a2a68",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.16,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_111_blink20.bmarc",
+     "motionSha256": "4f7cdba649121b8af90de9fd0aa4f16b9ca0a8f5e9af45aa1e8bd04794174d33",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.32,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_112_blink40.bmarc",
+     "motionSha256": "dc98be40050272c98c02206a717f51cad0af4600f650a0c085fe524596705a1b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.479,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_113_blink60.bmarc",
+     "motionSha256": "c937d8f6392682a42580d6e304bfa617d89ef1f7017654a7d1f26a83cddfab88",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_114_blink80.bmarc",
+     "motionSha256": "23bddcaac87a6bf87e9c2ff15f6d6335715f560d0b4688ff83a8e0a9fe3420ac",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_115_blink100.bmarc",
+     "motionSha256": "856c49e1a97eb03fc3f6a428e942f958bf23881b9fcc487ac891adfed49a2561",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_120_smileblink10.bmarc",
+     "motionSha256": "c4f56f7f65d7bf624d5efc57f3d01f6eb0a7138f77b997f772e00eac8eb20fd8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_121_smileblink20.bmarc",
+     "motionSha256": "4dec26dc8189f5a309c05862e8b025b75b48f1a23d46a7d7fc86c9cb18fb9dca",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_122_smileblink40.bmarc",
+     "motionSha256": "13b93c7fc1f7c852a46ff606ff6aa10c501c550a3b41a0a6a186ce2e1c328ff1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_123_smileblink60.bmarc",
+     "motionSha256": "b7baae92e269a7606ff685c7cb6791ccebdd0dc86a6874fd1eaca4da07dbca4b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_124_smileblink80.bmarc",
+     "motionSha256": "bb6ca25e92db551f0e1965dbee5809570132490bff47dd99dc4a946104ae9072",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c01/motion/mot_01_honoka_facial_125_smileblink100.bmarc",
+     "motionSha256": "9952436370e715c61bd73c99f36ebd38290267c3c52e8e79e4db88aea99e02ed",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 4.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "2": {
+   "name": "eli",
+   "group": "mu's",
+   "sifasMember": 2,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_100_blink.bmarc",
+     "motionSha256": "e1203878a835d187069b462a77a7c8553380259ad1b453be733916fc28a4b5a9",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_101_eyeopen.bmarc",
+     "motionSha256": "4c2a418046bb11b377823f4bba1aede0c5c6eefd2381911ffd7ef615739897bf",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_102_Rwink.bmarc",
+     "motionSha256": "3c0901e67676f8e1b1f5eff32293653b0431897740a876ed252ae53e00dc4d43",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_103_Lwink.bmarc",
+     "motionSha256": "61e5b2bddb8c9d560845c8e0e0b35cf04c8ae908f1f62a6b18a4c9770166b65e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "cab3cf8a184392318661599e73cef7aba6135f46d2f07fd7cd4d418c85368b2e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "d350b0269b22a0357ee70c00b6ef3dc51d5eecc6552c431b1d9b4e9d224376dc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_110_blink10.bmarc",
+     "motionSha256": "30ae9615883660f8c27c786ba13e1801048501238d2b439cc95b76eb04c9e2bd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_111_blink20.bmarc",
+     "motionSha256": "c14dcaa2546cb13db331bc753d0dbae498bbabe78f1b68a674e701892c7cb660",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_112_blink40.bmarc",
+     "motionSha256": "258aba43c6ce7750bda77c650b5bf8ac402eb02e9321f7afe6610c6c7c83c65a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_113_blink60.bmarc",
+     "motionSha256": "104b72e77ac2158b4dc2d07843ef771e044bc2d803b43b4caa5f8c18c2221bc8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_114_blink80.bmarc",
+     "motionSha256": "7b17d3eb635716babf4fdc1462bf03b9e73572a915b0c125c80ca7b9ab1df246",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_115_blink100.bmarc",
+     "motionSha256": "6356b07c03451cf6733a27984d899d7883bbb71d6ea5392552cda74c6eb5e9e5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_120_smileblink10.bmarc",
+     "motionSha256": "3c1609cb9c72bfd703a18d4603282171986cb7a91cdfa4b0e2da01e39fa3d5d5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_121_smileblink20.bmarc",
+     "motionSha256": "ee233ea4d1b1997500b931328f0380facf8fef81e55b154ab980ccbac4535a98",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_122_smileblink40.bmarc",
+     "motionSha256": "3c4fcb3429456ebca71bb0b9736053493eba13485d9f616f8a66302c2c01ef35",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_123_smileblink60.bmarc",
+     "motionSha256": "ff5798dd72aa41bc9939782255662969a8d8a4328ef10906887bf38b94ddc6b2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_124_smileblink80.bmarc",
+     "motionSha256": "daae8a1f8384cd53fa59b898f35ea09277edd01eef37e7aff053f7878a24bbad",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c02/motion/mot_02_eli_facial_125_smileblink100.bmarc",
+     "motionSha256": "13154cdc974e34be9752e3ae754d50137a9110295191b9a577ff3b740f539202",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "3": {
+   "name": "kotori",
+   "group": "mu's",
+   "sifasMember": 3,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_100_blink.bmarc",
+     "motionSha256": "272a718d1069bae8041192976ff5ba29d4a89285a1805b26e7476d648cadf289",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_101_eyeopen.bmarc",
+     "motionSha256": "fa4a0e3be1b34402034194bd46ae44e13ae069ab41553573d2524951a7fcfea9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_102_Rwink.bmarc",
+     "motionSha256": "5acb6fee5d7a4e2ff9bf73742db526ee0ca5e538802a0650004062c78fc5c2ed",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_103_Lwink.bmarc",
+     "motionSha256": "116023d71b55e77d9095cc15da8f6b0cb934845fa43a52c0fad1016bd9ea1d70",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "0402a17e7c76a3266bf4f839c8a6241a5484a668b65cfcdb3f059096259baebe",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "ff4219fd74804daf135ad4f634df1eefa00a6280bf3966892c186fe7b956bf66",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.103,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_110_blink10.bmarc",
+     "motionSha256": "d79541b7447e17bc411e1f5d82fe0d520bd43d772fafb9d5083903c34acc6e2a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_111_blink20.bmarc",
+     "motionSha256": "9800e7473ff7dd7f2da6fa9daf3254d739966d6ee9da48ae5f80f726d1883dc0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.405,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_112_blink40.bmarc",
+     "motionSha256": "fa5da4d2d2873667635feea079ea4c2c852b2d020b28d1dccfcf1f5aecf727f6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.596,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_113_blink60.bmarc",
+     "motionSha256": "da2c51bf081f0809db04cf97f2bee6bdfdc0ebcb8e9f91a5f9603bbdd772cdb3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.794,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_114_blink80.bmarc",
+     "motionSha256": "95e04e5b5acecfb73e705387aebd36546110b360d697e0daa0c9ff90bbdb3386",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_115_blink100.bmarc",
+     "motionSha256": "ea5ef18ed474dd63f21787c9e1d650b5b23b122b83476e6fff8308dce5577b5d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_120_smileblink10.bmarc",
+     "motionSha256": "c2d06f5dbab4640e6b78fa50a05d52a8c79de5b138b2b3efceee234c52e60969",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_121_smileblink20.bmarc",
+     "motionSha256": "baceec97ac1080020ad36d60105c9c200ea0fa0f018de78a842e7e6a7a1cfea6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_122_smileblink40.bmarc",
+     "motionSha256": "a6dc06c2bc8dde4b418deb683c11f0eae246f19d65c5abb9c2d10f259992932d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_123_smileblink60.bmarc",
+     "motionSha256": "fe540949fa1fa428b18adafab4b1ea2f23f35db74ff1a22c43c012bc2697fac8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_124_smileblink80.bmarc",
+     "motionSha256": "e719cb7d4df1b57cad8cc43d57383596edfeea80e12287d2d1b9cfe9ecf7cee1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c03/motion/mot_03_kotori_facial_125_smileblink100.bmarc",
+     "motionSha256": "7c679df335c9047ec193b061621b733956910ba36ecfc8760cac9631bd9306c6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "4": {
+   "name": "umi",
+   "group": "mu's",
+   "sifasMember": 4,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_100_blink.bmarc",
+     "motionSha256": "860ff2fc2ab66821c4a061d0c7fc42282966fd671b39e86138ce8dac96c426c6",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_101_eyeopen.bmarc",
+     "motionSha256": "5dee9a03641827545dde595581660a7799c37c003dae7b5830e93ac5b04b72b3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_102_Rwink.bmarc",
+     "motionSha256": "8d6d47ed59a5d863eae2202eb75c107dfbb632d084c0b7de98d0aa9ba71a1eca",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_103_Lwink.bmarc",
+     "motionSha256": "e971bf0c30af58cc2d4a299a1f51cfb68c904a97012c9419723252e395283024",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "0c3e23f82c9ecc12ef62db869b7e2ff757f32db6135e2d045bedead21ee6c0cc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "a11429fc695481a71791ca30e13d6a4806a93fffc9bfdb556ee08ff148f7b413",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_110_blink10.bmarc",
+     "motionSha256": "71d60c085ed07b69d4dbd1c23bfc93e228a422fd3b27b6dd0b3715cebad02520",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_111_blink20.bmarc",
+     "motionSha256": "0a4de759534194afa68771ce5e54cb9a0577e6bdcfebb972b0a99e33ef86029a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_112_blink40.bmarc",
+     "motionSha256": "bf6541f2923895bebbca2daf225e93738ef8951247533627dc006e45016d4939",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_113_blink60.bmarc",
+     "motionSha256": "0b4a9b5e683fa2a45fbff7ae32d511b9757ef07724daf94af62caac54822e667",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_114_blink80.bmarc",
+     "motionSha256": "75454ed17de2b519d218711c2bfe4bd10900a7967417aa713896f9ef6d90e20f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_115_blink100.bmarc",
+     "motionSha256": "b12ebe1b43dc0e9e747ab71bc63da36f7dc9f072060b504a34bc6a516e96f21a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_120_smileblink10.bmarc",
+     "motionSha256": "a1f4f0b1c8ff55cdf71305125687bfa16d186332035adc052f8a456c2ffb67fa",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_121_smileblink20.bmarc",
+     "motionSha256": "35fae3ce890ef2a1e7af9bd5db034e43bc5157bbc225589ea1843abeab92a2c6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_122_smileblink40.bmarc",
+     "motionSha256": "7a48ae16aaef8149233a420bf5277d4475fd911c3b2928821eb01c4fe79817da",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_123_smileblink60.bmarc",
+     "motionSha256": "25355c719c517b3454218d7fb308ad61526e0c9b45d28f224be9c6fdc21dba9f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_124_smileblink80.bmarc",
+     "motionSha256": "3f26f7e4298270e9c266b2b98227c48376dc2b8721e4a8fda37c28aa1fd2ff73",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c04/motion/mot_04_umi_facial_125_smileblink100.bmarc",
+     "motionSha256": "d7f715a4c40ce94f9121211eb72601d5802c4bdc7c6322e6f75a320724188102",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "5": {
+   "name": "rin",
+   "group": "mu's",
+   "sifasMember": 5,
+   "standIn": false,
+   "eye": {
+    "1050": {
+     "index": 101,
+     "indexName": "RinNyaa",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold, snap in/out (flags 0xc)",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_050_eyespecial.bmarc",
+     "motionSha256": "632b8fb668af5c2ca97132a84b71c7ab9ba062fe139412887eeaf3d0a4dc5b50",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 2.0,
+      "peak": 1.0
+     }
+    },
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_100_blink.bmarc",
+     "motionSha256": "186c4d4fe45646eb7e108f5d7dd724bfa76b665c3c056ab534635357bec38452",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_101_eyeopen.bmarc",
+     "motionSha256": "6795312423e9e8beaec46f7080e981c6cbaadc91355f7f8fdfd795416de6fa50",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_102_Rwink.bmarc",
+     "motionSha256": "d59ee88e26b113b953037ab1c3b43382877082441dc6d858442b18c4d65cce97",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_103_Lwink.bmarc",
+     "motionSha256": "cea859b0ca0f67a19f3667731875b26c107f400c593632d1ff51c2a0388a9302",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "a64ca945d91a2b556a1692e388a7e7452860531ff5b020b650f2507e15a8cc63",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "4c4b7d0208b5fabc626bc7e6c913cbb36377d174c4c5c6a3a84fcea0c2d2f46a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.06,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_110_blink10.bmarc",
+     "motionSha256": "feb200cb63d8249b933694d51ea2413f9b0ccfbceb5073bcbb3ead24e5620535",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.12,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_111_blink20.bmarc",
+     "motionSha256": "350526478f221dfa287e940e737d2ba47718247fae79d014863825bc78163d79",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.25,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_112_blink40.bmarc",
+     "motionSha256": "2c12d583629dfbaad29faa133c7d49fce0fa96cfd39d1cfaf550728d621ca0b1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.5,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_113_blink60.bmarc",
+     "motionSha256": "30dde49651d9a702dfb47f3b49a6aec747b1b6df6bbe57dca14a4d9f6d051e56",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_114_blink80.bmarc",
+     "motionSha256": "22a81ffced9feb088143b0946764dd800912d1a5f785930d297a27ceec032d41",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_115_blink100.bmarc",
+     "motionSha256": "a0870bd5f2c6119ca44bb724289de99b9d203b07e095a7c7a41b60e7ffee5e40",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_120_smileblink10.bmarc",
+     "motionSha256": "3400402bc705c0464bc98a0b7ba9059ecf0164cea191252f62df8f0fe070963a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.273,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_121_smileblink20.bmarc",
+     "motionSha256": "b581ff60c23cb680bd44b7f788f47f10963f9202ae5e0d7d23fd280c32ede1b0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.455,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_122_smileblink40.bmarc",
+     "motionSha256": "3c3f358ea87606334aeb13a54c1020d550c8815b35a6a20c27a1adc2c75902a6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.636,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_123_smileblink60.bmarc",
+     "motionSha256": "22947dd382de4b1fb9c84807ddbd50154bd7ce9b99e1a8e177b16b96d29a92ea",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.818,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_124_smileblink80.bmarc",
+     "motionSha256": "29289b08aac6edb2a0270a1fbab76abddf8031119ada7e38a76233f895a47cf0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c05/motion/mot_05_rin_facial_125_smileblink100.bmarc",
+     "motionSha256": "efb0f0fafc47ea1865296b700d8ecbdcae24155ad8497f444c4bd58ccee46752",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "6": {
+   "name": "maki",
+   "group": "mu's",
+   "sifasMember": 6,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_100_blink.bmarc",
+     "motionSha256": "f02fb3d50a6ef9b6e22916074aaa5eafae4a457a7f5e846cf829c033177d687f",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_101_eyeopen.bmarc",
+     "motionSha256": "bfc6a9256d1ae9e229398c648dffeceac23f0f8935fc152ca5d2db7425061a8d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_102_Rwink.bmarc",
+     "motionSha256": "68885e49298bd388e5ef716cb2bd5c690a9b4bbdb8a6b4e1cbe42ac341af5529",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_103_Lwink.bmarc",
+     "motionSha256": "15272c2ae473c7ad029a7fdec7f383f52c9a8c27a70b5487699fd6862cb04fac",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "b0dc5a58be8ec851f32329a3adbb9d254c782dce280fd93fbe9be2a6bd7f88a9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "cbcc1b90ec2a0fc5a9659ace43c43296d1852c3bd624e4942c7be507e9b47306",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.072,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_110_blink10.bmarc",
+     "motionSha256": "1f4f845c2028ad235cbebd7e4fd3302181b012439e52af14a935532f66f162a5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.153,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_111_blink20.bmarc",
+     "motionSha256": "a3c0e30962d0cfb4c47d6bd6407fa3a0a565d96067278bb79558240b4275758e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.255,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_112_blink40.bmarc",
+     "motionSha256": "019695d120ac22321ce95311031e4775acb49d57993180b5571f07e2c291d853",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.455,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_113_blink60.bmarc",
+     "motionSha256": "6b1fd3ed7d42a2562bf12e3eb8356a8a51ee654cc9e4ad3e1bf282e56412785f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.7,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_114_blink80.bmarc",
+     "motionSha256": "0020d5972e41b95d0d04ff9ddd10048b9a1a11888abaed2f67a5e4bf528f514b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_115_blink100.bmarc",
+     "motionSha256": "ba6be6de1aaf7e4a795f057c1f80cdcc8be6a351cdf4f443551e17f7a7016a58",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_120_smileblink10.bmarc",
+     "motionSha256": "0d306ffa9c49da594543028bb39dbeca21259f5f01ac4cbcf49b90dd47affdcf",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_121_smileblink20.bmarc",
+     "motionSha256": "05fb803d4da9df12a326669fa9da51679762ff22a795cc1d2ecbf936bfa6a139",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_122_smileblink40.bmarc",
+     "motionSha256": "9e4a7e61cf399a50b1b2be16e611fdf119ce9992fbe443851a380b2dd5766a90",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_123_smileblink60.bmarc",
+     "motionSha256": "5a40aa7582fdb12ffbbd23f8a568fa87f1eafbc6b1d267345e9f19cad1de1ddd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_124_smileblink80.bmarc",
+     "motionSha256": "5c2abe57444340a9bac415e9f663af6c1c729c6a3d1496a4aeb2bca5eb69eb34",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c06/motion/mot_06_maki_facial_125_smileblink100.bmarc",
+     "motionSha256": "822ac4ef7e2a2a30a0981a3ec52724c1c02cf77922da853e5b3fda2fa377042a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "7": {
+   "name": "nozomi",
+   "group": "mu's",
+   "sifasMember": 7,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_100_blink.bmarc",
+     "motionSha256": "24a638ade710432a4d862b8ecbf2463db08a541e02279aabc5e297a19bdcc367",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_101_eyeopen.bmarc",
+     "motionSha256": "010273d6dc4adcfd3fa166798aeff0e5e9cd7462f4d4f9e014032ee12df9c68c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_102_Rwink.bmarc",
+     "motionSha256": "0a667ed1431570d8c4ea9e05601f2bdbfeed1cf25246e2006fc6803c50871df7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_103_Lwink.bmarc",
+     "motionSha256": "bb022da0bc483910f7b15a2e86ba3c26231f3fe662c385688c627717ddb7839a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "5730a3f758687d41627f0509266660d8564bdab566709661832bf8a447d57823",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "eb5a8c2da6585908ebbbdae75548d0617b305560dcd243c2750dfa3bf44505fd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.08,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_110_blink10.bmarc",
+     "motionSha256": "4ea8ccff3e5c5236fabdab0f02bf6ad98de270a030d8c5b5f1e535a275fe366b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.15,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_111_blink20.bmarc",
+     "motionSha256": "8d62ad9968f91d5e38179ae435c92c8de61ad9b251f018f8ad00c8b0f5dfae57",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.25,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_112_blink40.bmarc",
+     "motionSha256": "3229b0f70947212c5f2a52385562b5ee2bd4e2c1ab272b7dfb1db619372e7817",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.5,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_113_blink60.bmarc",
+     "motionSha256": "6e613db300d67bc4ba120c4f46d11d4e943855fa8457b635d7c48e61e52bac6c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_114_blink80.bmarc",
+     "motionSha256": "9bcafa4a3aa31aa605872c1d1c235e09ced2c8dbd663ef7ad303288073c33a9f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_115_blink100.bmarc",
+     "motionSha256": "245d952b235471ab5448bc7979bf525af01132716cc6225e569822571ab729a1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_120_smileblink10.bmarc",
+     "motionSha256": "69fa5b31aa3af1f0a2bdb4a156f4c1fbd40db8386defc89094035d242ee949c2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_121_smileblink20.bmarc",
+     "motionSha256": "044e792a11f84ff0fb222e9b86b7e0864145939ed768eb1cf38df3e7f8660f9b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_122_smileblink40.bmarc",
+     "motionSha256": "b55d49b88fd2aaffbca308a0433770371baf8b0ad04ed8b23381dd9c0efc248a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_123_smileblink60.bmarc",
+     "motionSha256": "4b3e69d9dd341e10175f758e2d70c5d3ec4c1ec0111d594e258074ef24bbfd91",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_124_smileblink80.bmarc",
+     "motionSha256": "6fbb30334deb9f632736c4fe732d585558287c0a8e8c1f87f6728bb81c74da5b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c07/motion/mot_07_nozomi_facial_125_smileblink100.bmarc",
+     "motionSha256": "8f478090608875ed0a799b00413fc5341a13e27d4170d87616be5788e4d2dae3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "8": {
+   "name": "hanayo",
+   "group": "mu's",
+   "sifasMember": 8,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_100_blink.bmarc",
+     "motionSha256": "39e91036e79a03fc5fba394ab3d68b619207a4a5ee57be1a1266e2d43026b0ac",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_101_eyeopen.bmarc",
+     "motionSha256": "815b62ef3f4a5ee9d6422b68966e2e4789a53ddbbbde75402f561019cd7904c7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_102_Rwink.bmarc",
+     "motionSha256": "0bd2dd3a296f2c6f00db75aa7af94a94e960e2333138dc69ce61878ebab4c47d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_103_Lwink.bmarc",
+     "motionSha256": "218d8d40296bdcc080ba57ae6195bc504870a6b06cb12aa7b4a98816fcfd36b9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "352d5da70c587f82b75e8e8b6d27cecf1d7264f1f7d6bbf704ce18fd05eb201e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "56139f356188e6dc6c0d8bd3ed107d0242b390b23ce3037c9ed68066a536d22d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.07,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_110_blink10.bmarc",
+     "motionSha256": "1eeae15ec9f64f0b05ce84bf5bf7a13f9bab39ffb2b74e6f6ffea52bc8d9f99e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.15,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_111_blink20.bmarc",
+     "motionSha256": "c16847a8ba9117d023cc126f9f623827a0abf3ef0331c97cee18e4c190a7231f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.3,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_112_blink40.bmarc",
+     "motionSha256": "95b1c89d889a30032249d32aea5b1605af2eceb3a49d06400e61f02afb7c51d4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.5,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_113_blink60.bmarc",
+     "motionSha256": "2dcae7fbafa9e0bd722f1f3ea0a99746ffa8b43273c54b3add1fcf24a4d4c47c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_114_blink80.bmarc",
+     "motionSha256": "0d66785fd3b277e25ee339bffa5fb69a112d3f0721cef79a1779cccb09270a91",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_115_blink100.bmarc",
+     "motionSha256": "ff49c2eb282e873e04056ace29de7a2e46e799ad17a9016dbceff6389d8ccb4d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_120_smileblink10.bmarc",
+     "motionSha256": "064855391c8845d9afb744b82fcb74227b7bd479782bcf8400076939c2d6a7bb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_121_smileblink20.bmarc",
+     "motionSha256": "bbe1fbbd12a15e7b82390b3b886256bd75239969fb539054d5fe479fe5fd2af2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_122_smileblink40.bmarc",
+     "motionSha256": "10d2625a1a6add4a9a77c54f86e129e38d85e5763942bcd9d9fd3d352a3b4346",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_123_smileblink60.bmarc",
+     "motionSha256": "bd96e678fb9baad439440bd27aa2f33ac99f26ca906a6b9ec01c21fa0bbc262e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_124_smileblink80.bmarc",
+     "motionSha256": "d2d5f17045c6961471f6d786b40f1acfc38f1263e59298be1dc0fc6574a64838",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c08/motion/mot_08_hanayo_facial_125_smileblink100.bmarc",
+     "motionSha256": "f0f5d8c2ce676ce478ebff3fc41da7fda9fef1761ed2a64002351bc07ada758f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "9": {
+   "name": "nico",
+   "group": "mu's",
+   "sifasMember": 9,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_100_blink.bmarc",
+     "motionSha256": "7206649c35cd74f3cf24a02fbe05dd946a6b8576bbf1e7da23e97c42bada8de9",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_101_eyeopen.bmarc",
+     "motionSha256": "b0b356dbac1e8de7308435e597e6cac163c39d1cb105e25bd351281768f3a559",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_102_Rwink.bmarc",
+     "motionSha256": "59c4898d7371d49e8e21d7b41a1759a6888457b8dc1d3c422eaf8ebeae4b8a3d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_103_Lwink.bmarc",
+     "motionSha256": "78e99543fd384d56dd7f2835a22337d98e6cc8970f65a291e0c2e0c95604ccfc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "c943c9dacf5a19722cf0299d513c216f4bd46b7c0f3830429a7304d47ac965a1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "051ad5eeefc62c2061907d262e8746a9ce627153b061f5a7356a6097b74315dd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.07,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_110_blink10.bmarc",
+     "motionSha256": "cd1619d2ec5cf5c6147327008d07d2b39189ef2424a495cf8e3623f88de8de22",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.12,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_111_blink20.bmarc",
+     "motionSha256": "d867977691f99427552aa448b89929ddfceccef151ac1871f03a325c287a8ef5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.25,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_112_blink40.bmarc",
+     "motionSha256": "125cfd45190c76178675f90d793006acb39381c58b895443c6c685f3dcbfae1d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.45,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_113_blink60.bmarc",
+     "motionSha256": "bfbb1c9d3db94cb73403d4ed06d144711e27820ed7879fc4691268f535668fdb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_114_blink80.bmarc",
+     "motionSha256": "7c881173c208d6e2cc62e0619fe3b713ce734620664e0d40db4b58bedaba36f4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_115_blink100.bmarc",
+     "motionSha256": "49a59f0388bb37d6c9af16e29fb745c9d00d66aa1840eab547efbd906a15fbe8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_120_smileblink10.bmarc",
+     "motionSha256": "d21706e44572eb398a73ae4de23431c3dbf527a12c7d6e215dadb321a1ec0dd1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_121_smileblink20.bmarc",
+     "motionSha256": "c750495a4d5cd850b2534a9155c640d57c462f64cbb7fc8ac50aa8eca255e255",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_122_smileblink40.bmarc",
+     "motionSha256": "58dd463992ab836570106082cc313494afe9a7e104ee2f1d4c0da2f3a16e3428",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_123_smileblink60.bmarc",
+     "motionSha256": "8cc3308df36064125e4418a4b55ca1bd3dc6668b0f2bffb914038284ad90df02",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "low",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_124_smileblink80.bmarc",
+     "motionSha256": "374342f4ab58997e29badf64ec6835812432764522a0b2bc58df39f318ff52c3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c09/motion/mot_09_nico_facial_125_smileblink100.bmarc",
+     "motionSha256": "7975963a6fa27903e58c5c9c02483c37331935d88420e323255e00eb2d8df8bf",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 3.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "11": {
+   "name": "chika",
+   "group": "Aqours",
+   "sifasMember": 101,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_100_blink.bmarc",
+     "motionSha256": "1d19cd7301e8ee0394be1dfe944a80d8ac968c2bc7c186f215d9c5c2b9a36df5",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_101_eyeopen.bmarc",
+     "motionSha256": "1061b2547d4c02f7fd4db37306358e6debf0235dbea9f81b1a635dad066d874a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_102_Rwink.bmarc",
+     "motionSha256": "cfbab564ec371751c05ec0d0ad2b2344cdbb2131cd24527fbf8dc6e0522f6409",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_103_Lwink.bmarc",
+     "motionSha256": "4deb81498dc5bb8a99c517d3ee00dac7a7f40e866337fe18cd71f94f9ddec3f6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "d237dc38640c9676c5291cb99dc97b2946fe3c84d9f4bf00dfdbad2f6417ec54",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "e79db808857ff60c02bba58e7a00ab61d554e77d9cc2b3c864737a4084a562d7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_110_blink10.bmarc",
+     "motionSha256": "7c9c2dfc04dbcfcdf7bafc8e6907e40d2f3e8d34d458b2e45434bc90c87485de",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_111_blink20.bmarc",
+     "motionSha256": "bddf0ec2b031bf502e0c4129db7bd5b798fb4ace1d3d109e4445267d8fd9fca6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_112_blink40.bmarc",
+     "motionSha256": "a882da71dccc9fc551d36b307613ca2b7071ed515b6fa4c999f46d56d5f003db",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_113_blink60.bmarc",
+     "motionSha256": "0fc8a979421ecae5e6b6977e6acbc9c189c17f957b6971021336efe9e9927a7f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_114_blink80.bmarc",
+     "motionSha256": "a4959d924c73b3bc6f9e2216a5e23e9d32b947005aafdb774cc28bae136f33f1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_115_blink100.bmarc",
+     "motionSha256": "e0360fdaf5a902913a372af7cb8459dd35fe93231bd7ac295591d37137a6c9d6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_120_smileblink10.bmarc",
+     "motionSha256": "e258a46ea077e5df4fe79acae00ce4063a0a16a6e69230a4a716ce7541e80610",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_121_smileblink20.bmarc",
+     "motionSha256": "19d35220a938012d5cf344dc8bdd2b465e35942b31b85a8d00335952151592f7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_122_smileblink40.bmarc",
+     "motionSha256": "269f566a3977c23f4fd973d72d5d85aca93d5752548a5c059dfbd5f94d28701c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.55,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_123_smileblink60.bmarc",
+     "motionSha256": "1e9953c1cda313b4634b154d800a9d4f3d2005419d80f4acf2939c05a917970f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_124_smileblink80.bmarc",
+     "motionSha256": "f0ede4b1d6731c9b76bba0b5640250b17b5f4b2719f59acd8ff739c7d5f6fb46",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_125_smileblink100.bmarc",
+     "motionSha256": "fe9d5281b1ebc89dde4e22242e5c6c70d3c2292fb255b075d39f35d8acce5da0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_304_blinkR100.bmarc",
+     "motionSha256": "2da1a9a9a77fa5b3b760d7155aec54587de375e1455ef5a48cde0407d671748b",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c11/motion/mot_11_chika_facial_305_blinkL100.bmarc",
+     "motionSha256": "2ac310ebead1a9d454b9b28544bc3c92ba8fbfab6fe46eb4b5603449fdb8dda5",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "12": {
+   "name": "riko",
+   "group": "Aqours",
+   "sifasMember": 102,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_100_blink.bmarc",
+     "motionSha256": "a56f27ab4ff0d7d68c6e2e6c74df630af6d058415f73fade0465f303c7bbef93",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_101_eyeopen.bmarc",
+     "motionSha256": "659dc4b4cd050744cfc0be5f972d6e3fd1eca922ef955bc8f5f1f024c16fc422",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_102_Rwink.bmarc",
+     "motionSha256": "71fc01bea4355a216253c3aa423fdb5d635aca498eeccccae2d2f23ce3357e5c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_103_Lwink.bmarc",
+     "motionSha256": "ab42a94539f4976617dc94b252a13e8c6f77e8610d57f7950aa8915b1394a013",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "7bc2c591d44246f8e15a72cdce4843fbc2ce5923d1e0b495b5506862d0d06f4c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "ed6115fa9a5bb117c9e28dafc1882e498c6488e475195bd57fa317d6cc865f5a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.11,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_110_blink10.bmarc",
+     "motionSha256": "1a065f97f856cf3fe944d2f3a220b10496241c5929089609ffa252ff67ddb769",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.21,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_111_blink20.bmarc",
+     "motionSha256": "f5e3d07877a27ff43c5210ec0482842fc413195cf713aa8be668dcf101a344dd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.38,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_112_blink40.bmarc",
+     "motionSha256": "340b8472851461e2cc4b5f378dfacde85a6fce2358d657fade04587b87a086ab",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_113_blink60.bmarc",
+     "motionSha256": "081a7bf97d5b45ce66638dd626cf6e94375fc52818978df5dd83e423e0bcbc53",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_114_blink80.bmarc",
+     "motionSha256": "bdb7b9673af886fbfcac0ff1d6bd9dbefbc9503814ebfb7834b163fddaf50d7e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_115_blink100.bmarc",
+     "motionSha256": "c9b46ad2b15b4c814796151464cd7f77f9546e1e596d897c32345966ce0a7528",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_120_smileblink10.bmarc",
+     "motionSha256": "f7f853482aef40db07ac02b134c73e56da948d73810c6a125fbb773dd02d5e3b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_121_smileblink20.bmarc",
+     "motionSha256": "130b4974a527190ebbba8b297db8e3a40688ce34a42b441e5db0da3c6b7859c2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.38,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_122_smileblink40.bmarc",
+     "motionSha256": "f4254f03dcc02ba37e1ad34b22e310db61c39ea407d58e16fe929f9913c38946",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.57,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_123_smileblink60.bmarc",
+     "motionSha256": "f319cc4169dde48e45da00e285291b48cdd099545df224fc1ba1fa040fc47054",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.77,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_124_smileblink80.bmarc",
+     "motionSha256": "b9614c3b0921f6ab13dd6be3c97962742718c39d05b84d453ed52886ff62b25f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_125_smileblink100.bmarc",
+     "motionSha256": "4c47149c2e5e62495661eb1aff6a048da5f0a1fc6a50b455ded4756ddf0a44f8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_304_blinkR100.bmarc",
+     "motionSha256": "5c51aa0b1f4c4f612c192828296a7f8b0e854ce1974f27dfd414992f11af5a11",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c12/motion/mot_12_riko_facial_305_blinkL100.bmarc",
+     "motionSha256": "a7bb587a0f570f41a0313a35abf4ff7727812b15c5b5e5f01974fba68150a96c",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "13": {
+   "name": "kanan",
+   "group": "Aqours",
+   "sifasMember": 103,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_100_blink.bmarc",
+     "motionSha256": "1942297647c5fa240a992e4b9a04c4b9395eb6f6e4589294c92d54bee2741952",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_101_eyeopen.bmarc",
+     "motionSha256": "53aa1c154db2efff2bae63bf245111e5134c08e47163d9118340b1436b203ecb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_102_Rwink.bmarc",
+     "motionSha256": "64f1c0e22d68a700045e8bf6261d9d268ad849727c64828853a1c70eda0e44b7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_103_Lwink.bmarc",
+     "motionSha256": "c7f56036b0cf1228eaf345f9757a3ac16df1830cffe78a8a0366bdc984d81337",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "1609dca6e34976bf3e0a04cc165f0f74bd8f2722271fe2923fcd1ee9d044b4f6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "3cf8956a2562a27ac2b3d25a70577172fcbe5ace424b0284b93baea4a8021db7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_110_blink10.bmarc",
+     "motionSha256": "8c2dec167eb3b7803fb41a5bd1c8f74b68a548fb375b17cd28f2e7420cc2a567",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_111_blink20.bmarc",
+     "motionSha256": "07065c0b43fd6b91fa50744e752fa53d3bf5b59bc4f959ef57313f436040a1c8",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.38,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_112_blink40.bmarc",
+     "motionSha256": "fe9d2c9beea78b84b9cbeabc6b37bcfca7e6ca199355329bd25235d2cfc239ec",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.53,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_113_blink60.bmarc",
+     "motionSha256": "44e734b3026c121ceecf96f297da877608fb6a2bab39239010749ed1a0c0fffe",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.73,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_114_blink80.bmarc",
+     "motionSha256": "7cad3c100ef988b6ec0e93141a0cef35e63641211524ddcad92f907cad6f5d74",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_115_blink100.bmarc",
+     "motionSha256": "dc2fa08fae0564a1dacab5e362ee20bf667f4a312f2cd35e80ad85847e1df2cb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_120_smileblink10.bmarc",
+     "motionSha256": "6c5a0bd1138b381994ced37a3aca54aca3b7e5a316f85b08ba0d7ed7cdb26e4c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_121_smileblink20.bmarc",
+     "motionSha256": "d288d3d4bc2667d8c8c4a6b9f28562a86c833da5146f05a9b81f501f6272d0ad",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_122_smileblink40.bmarc",
+     "motionSha256": "79646aea132434aae01462dc3bd3ac704c2a7bdb5c415c2df7e71d0c76a828a9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.55,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_123_smileblink60.bmarc",
+     "motionSha256": "0c0bd3ce4f785c903249c5a4a3028e4e1d75562df4414dcd9d9dc0f2a8494944",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_124_smileblink80.bmarc",
+     "motionSha256": "b9f0532426336725ba7a2c3dbffe556ad392113ba0f57d3d43c9d0ebbc9a27ff",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_125_smileblink100.bmarc",
+     "motionSha256": "4a65ca55fe920b3ff6dddb213fe9f6a84ea722d5ca9fd61c61954890348f8f56",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_304_blinkR100.bmarc",
+     "motionSha256": "ca80f9255931d54075331ff8b378b675244455806a2c808f6e782eb36625c465",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c13/motion/mot_13_kanan_facial_305_blinkL100.bmarc",
+     "motionSha256": "db918775d09f07225e60070a5151f03e47e16594991550be1e27764214edf610",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "14": {
+   "name": "dia",
+   "group": "Aqours",
+   "sifasMember": 104,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_100_blink.bmarc",
+     "motionSha256": "ee10cd7313829405d91f15fae657f0c2e93cda8c00791403e0cb8fb986810e08",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_101_eyeopen.bmarc",
+     "motionSha256": "96a156529aabc425c110e38b68489ceb3bfb79a6304e6ba0aba2724ead3f2810",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_102_Rwink.bmarc",
+     "motionSha256": "dceaf54fcdc6b910c488d790bcde03fab14633f003a54393430702c8893c2f22",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_103_Lwink.bmarc",
+     "motionSha256": "7af3efa3d46fd8a2cf57b104d3d383aec5f9759ea4c5b1356ae7c0324045523f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "2736a94f15f780a20b743f2e0ad4aaaf371ca9bec8d947a0d0eea933cbf6d02a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "a88595baba177d19a7b3680a5be4749b8c0dd2ee78c3d9a4fb2098004a732dc2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_110_blink10.bmarc",
+     "motionSha256": "e55982b11f3978415e750cc4ff638e59b63132c4f90cc289adf2ef4aa29e588a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_111_blink20.bmarc",
+     "motionSha256": "24654917698f760c61fe94e6b973079a6aa80650b3aef0ff74a10640b2b5e0e9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.38,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_112_blink40.bmarc",
+     "motionSha256": "f88c5363fbba329cbbe8c0d2695b5c080feab52a54fa0498bb6f97b53265a266",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.57,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_113_blink60.bmarc",
+     "motionSha256": "0aa84fad77d6f952114938ea9266e43d5b9d9c4573ff2efcb5fbdb6b79f606f4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.77,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_114_blink80.bmarc",
+     "motionSha256": "ca7b960dc2b424f62462d68a0757ad2f695be96f57b22f30144554029fd072a5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_115_blink100.bmarc",
+     "motionSha256": "498c01cad70992ae12cfaf9f6bcb2c2fa41370769f0b24f15464553df173f803",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_120_smileblink10.bmarc",
+     "motionSha256": "205daeeafb27d97ee2832092156bd8ec1e9836e77b35402490b6bfb0ec24a716",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_121_smileblink20.bmarc",
+     "motionSha256": "598df5b31b50f0ba56a10ba47df7ae679901c6c191785a4a5786aace3218a641",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.37,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_122_smileblink40.bmarc",
+     "motionSha256": "b601ac4bfff87c17cef75a674e7c9b1065ef59f8da27c1a66d27b1ce28f6fc80",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.58,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_123_smileblink60.bmarc",
+     "motionSha256": "593279c3a045d190fb2b87c1ea1ada2bd04c745cb9aa2a407ff35114f10ecb5a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.77,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_124_smileblink80.bmarc",
+     "motionSha256": "5df02b57fe2cda459fefadcda5d33f667e8b2cb029614337da11cd4ffece63f3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_125_smileblink100.bmarc",
+     "motionSha256": "bccfa932ba2cfb054e69d71a700cd46f65f29181585b707d65c9d387d9357397",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 20.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_304_blinkR100.bmarc",
+     "motionSha256": "1c094ee9fda919c456f1114104968f45414507131184ee7152a2fe07cd4d2bd0",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c14/motion/mot_14_dia_facial_305_blinkL100.bmarc",
+     "motionSha256": "311705f0df6cedc0147661c76248f44b2aec150cc14679f9e59c754aae5cbd66",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "15": {
+   "name": "you",
+   "group": "Aqours",
+   "sifasMember": 105,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_100_blink.bmarc",
+     "motionSha256": "3f1ee546d84b641ca4cc3921cc99a74fda99a2415d311ccf613826da81f2f290",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_101_eyeopen.bmarc",
+     "motionSha256": "f4f2df7708d6a0c70f7f7a615c3f8ee5c57b295a96b1cf00848ca4feb06e47f0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_102_Rwink.bmarc",
+     "motionSha256": "4230cabd7d74e920097d036d582f1e7da6163a97abbd5f6a5196d021decb33a1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_103_Lwink.bmarc",
+     "motionSha256": "9ba80f07f0fd9d263c1424cce187d8b6e447c13b5e30467e8f89e5190c505980",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "166b040f7e4f97a84744718b228af84b138271436d5ba4d7d8f1dd2f3b1399cd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "04cfac3a6f10c119f8c880670fc58e3cd7f0bf6e232881bb37fef90ba5a6a523",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_110_blink10.bmarc",
+     "motionSha256": "4271698f3caf4a459ec7e33e2de7f4fef71625524659e854714827e64cc5b1fc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_111_blink20.bmarc",
+     "motionSha256": "f3143fd6c10d86215a1f08393de823b29932e72a40becf0155987ad09bd507bb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.38,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_112_blink40.bmarc",
+     "motionSha256": "add9825671699a3b50a51c24c668253f7093f6d964294ebaac895e341e1d94f7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.57,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_113_blink60.bmarc",
+     "motionSha256": "dfb3f8967c18ead24a08bb22c805b740995dda1d7070fea149b326d752a998f6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_114_blink80.bmarc",
+     "motionSha256": "589636d13080494cbdd7b86120f09026e37725985d7d06ff6d1d18b7ec045245",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_115_blink100.bmarc",
+     "motionSha256": "507e47bcac8b26cf25e28b77afbcdfbb19ada98b820bce608e35b6edacb64c4c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_120_smileblink10.bmarc",
+     "motionSha256": "2f287a20160b83a1a67659b514ad481f70f05c7ff4cd88710064cc0c44b8948c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_121_smileblink20.bmarc",
+     "motionSha256": "7bdd2e0210ad8a73ca9e1a311a431820e9257273e61bccf6ae0677f38feaada0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.37,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_122_smileblink40.bmarc",
+     "motionSha256": "efce923904ed97379cd35c82e6f22fe0c1302044ad130325761ab16a09dd8799",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.57,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_123_smileblink60.bmarc",
+     "motionSha256": "acaf6828fc2131f9da49df0d7f04bb413e599aabdd39cee4bf93a96400e884a0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_124_smileblink80.bmarc",
+     "motionSha256": "81df2c702ddfc058d55ae993c839c3bd91e255cbf7b01de2c9abc377830f5252",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_125_smileblink100.bmarc",
+     "motionSha256": "718d15e4fca4f637597b517f017dbeebf679d173c488d927c1fd1335a4cf3c77",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_304_blinkR100.bmarc",
+     "motionSha256": "cdfdddeb115c2f6f98cf2f6ae0d567192879f4f3f0dc447e865d643540d6f55e",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c15/motion/mot_15_you_facial_305_blinkL100.bmarc",
+     "motionSha256": "1e74cf27b1dc24b4f68427688510b76e11d5ef5ee4a206f0fe57cdb837a378de",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "16": {
+   "name": "yoshiko",
+   "group": "Aqours",
+   "sifasMember": 106,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_100_blink.bmarc",
+     "motionSha256": "ecb4d325a29e1728cb49a473277afe9a4d8407a74b01428e0dac950ae5530e8b",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_101_eyeopen.bmarc",
+     "motionSha256": "9330c30c9ccc688e68804dac1735fc165bc0618e823e7db199e1ee8240498434",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_102_Rwink.bmarc",
+     "motionSha256": "b1bed81be985005bea16d870ba88fe8096b71af32a2d2305961b6c6795f1b72f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_103_Lwink.bmarc",
+     "motionSha256": "f8d6c5f394eda2debd8dc01637a50f92cbcf4ce50d715df392143e2b9e211e83",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "0187d0c8cde181e799ac6cbcfbc14a4add48caddafea8d724e54e4b93442f028",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "df5748e976f3c9f88b4da0259898baa4e23f4c71dd3276aa22d731f34717a329",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_110_blink10.bmarc",
+     "motionSha256": "352d53fa429f5a996b1a122a03b5985bf83eef7d4dabf7184247fd0afa765463",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_111_blink20.bmarc",
+     "motionSha256": "f47bff54d0d30bac14d88e8f0741748159fc919fabb873259db67355c6a4e724",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_112_blink40.bmarc",
+     "motionSha256": "d1a8a650628cd00b37430e2584bc21f65d2a8088767689ef48f1f24f7c3f9220",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_113_blink60.bmarc",
+     "motionSha256": "4faf8210d187c4148e0e12783d93f08b3c9ad4c18b150620573a03f61afa255d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_114_blink80.bmarc",
+     "motionSha256": "d3c97ac074073b5de70ced1611807c1a77922c6f5fc3c96ea18b8b84bd8fec4f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_115_blink100.bmarc",
+     "motionSha256": "3b2d1cb1bbeda7e6d26039790a38199c19819d025140a8048ba82fd8a9fb61e9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_120_smileblink10.bmarc",
+     "motionSha256": "8dad6ea2e6b2cc05c3bb3596a548bff582af6e1bdf019f017b614e5c52fc7cd1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_121_smileblink20.bmarc",
+     "motionSha256": "bdefb926da65f58bc01e576f3e0f540cb816aa44382f8302081d3289b93c008f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_122_smileblink40.bmarc",
+     "motionSha256": "490dc6f51f067731eecbb4420e0853e5370324c6870b1efd2b0a4b384589dce6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_123_smileblink60.bmarc",
+     "motionSha256": "6f41454ceb24eb987144ad06c8f16df952937b262fec0497446c3b352fca94c3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_124_smileblink80.bmarc",
+     "motionSha256": "21be892e8cc3b95046cd54e1478b298428234822d3d707b49386fdcb278b2f45",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_125_smileblink100.bmarc",
+     "motionSha256": "96bd5591371782e1ed65d3a43ca3c4fa112e6c01a73de362b554ef8b2070df8f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_304_blinkR100.bmarc",
+     "motionSha256": "4071a290b02ffc448058fd568e5be37f90e2b10f61623b27bfb858ab384f1992",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c16/motion/mot_16_yoshiko_facial_305_blinkL100.bmarc",
+     "motionSha256": "3f82bcceac06220b8e6e910d87e16b7e31070f19bf9a64268d1a3c0a4fe29b18",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "17": {
+   "name": "hanamaru",
+   "group": "Aqours",
+   "sifasMember": 107,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_100_blink.bmarc",
+     "motionSha256": "8bc7a7cad9f60b2450901762e61d4004c968550fe2d9a51234c2e1a60120e17a",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_101_eyeopen.bmarc",
+     "motionSha256": "751a194fe0d6d26b4785803e63f9b89d9f39d83ecf70d2876d902b5f24ab2988",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_102_Rwink.bmarc",
+     "motionSha256": "6e790839def86fee54c185af24da8cf08d9d18a4956f0dba6488289cd15eb608",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_103_Lwink.bmarc",
+     "motionSha256": "9e28f38ea20b768c87475adad42f755639c0c391fa7342ea24a45adcb1abe074",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "0a19ac399ef2df50146604ee115268299e586794b785270bb4b93c2314553c9d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "834e3d4af41d80a2c7be0b808e5f42b7c0354edc4e6165e4c3dfe00fc39199c2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_110_blink10.bmarc",
+     "motionSha256": "10aa5b3dafb7ec4ea6c9f1cb3729b26b764f16e1577c97d4fff1aa055a319d65",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_111_blink20.bmarc",
+     "motionSha256": "667c2cd6d4c516e0c7171be4a59c0dd7a267a18d5c71714e8df0c8434750dbdb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.401,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_112_blink40.bmarc",
+     "motionSha256": "86a6e464a7a313ee2ca9b938c8446793f85b3fb0d433ed19908ea11ec067ccfb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.601,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_113_blink60.bmarc",
+     "motionSha256": "3b7946e699fadb4f8617582bd38655b31497d601973f210ab4a7348071068588",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_114_blink80.bmarc",
+     "motionSha256": "1164cc3d7f5167cac247a00104150ffadd7ed0e3e663d75b9a3e8efe6e1a7b74",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_115_blink100.bmarc",
+     "motionSha256": "ba2dc66c785523096b0c9eded8a0943b8c107c8c1a4d86543f13822a87da612a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_120_smileblink10.bmarc",
+     "motionSha256": "b8a6300d7eef6df56b667d2f41a1f3d8a1342eac84a06f88c5f1fa97c7e44f46",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_121_smileblink20.bmarc",
+     "motionSha256": "aef99e8b5be1dd7fd87a78a078966588cddf31a4684be3621ead057f76edbd51",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.381,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_122_smileblink40.bmarc",
+     "motionSha256": "9fcf4fe1fb065e4df11c6e539fb38a7da43d57955ab5972b50fd4eb7314dc671",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.581,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_123_smileblink60.bmarc",
+     "motionSha256": "634145dd8d6c5edeb0357e0907db5bdfd515878009b8341b3e6090214c2ca871",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_124_smileblink80.bmarc",
+     "motionSha256": "efafebbf30e9296fd3589a36ffe232ad11d5b81dc959755433e27e53b4db3c73",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_125_smileblink100.bmarc",
+     "motionSha256": "08d72e43e08a75eef02d72b6b1b2bdbd9bdc3e74549b5e8db80917637e67360e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_304_blinkR100.bmarc",
+     "motionSha256": "71a35a5e1ad6e63c9df98c2a141c112b1609978ed91c72bf08450596e4bc45f6",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c17/motion/mot_17_hanamaru_facial_305_blinkL100.bmarc",
+     "motionSha256": "0f2ce4c9245e8cba0c073ece754f06cf3b047df688f8e547ca046fcb19daaaf1",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "18": {
+   "name": "mari",
+   "group": "Aqours",
+   "sifasMember": 108,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_100_blink.bmarc",
+     "motionSha256": "6615c997d2ad3ff2914d0fe278854c948c6f2f3331732560e04e70cda69c2367",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_101_eyeopen.bmarc",
+     "motionSha256": "ac35f2889abebd7409fa78ae0d3c8c6184524702c32ef91939e8dfe4014a5616",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 0.648
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_102_Rwink.bmarc",
+     "motionSha256": "26761384a2c7028acb52127354fdf6bf9d39c38c3183c2d1d6dc32de8d181d77",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_103_Lwink.bmarc",
+     "motionSha256": "ff78ce144ab830042c835674866040eb48f78b35762aead9268535d79fe1815d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "1349cd4572020fee81f2b518862bd0cf7e7f422cae5e4b12338920fbcf5b5c4e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "3a796db8e4ec6fe30819450535292efa130509e2658d392a6fc32bcf20d97089",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_110_blink10.bmarc",
+     "motionSha256": "b135f16079e26dbfc4ce442125fb8e88f2ebac0606365559f78ddeedbacae575",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_111_blink20.bmarc",
+     "motionSha256": "e01d30703c13f00944c672b420a07267ae6662c92c436664bba0fcaecec3140d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.35,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_112_blink40.bmarc",
+     "motionSha256": "a0dd4b30df97511ddd949deccee4408bc694269c03bfb43a8a1618ef610b47af",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.501,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_113_blink60.bmarc",
+     "motionSha256": "b4b31bf59f5eef066705680abb8d2b52302c05e31401c20ce51f6bf7334a4276",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.7,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_114_blink80.bmarc",
+     "motionSha256": "5bc84c2354fc69bfedd8e06873426927968f4d9d9633d6612d0639efaade9f81",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_115_blink100.bmarc",
+     "motionSha256": "7038eaf51afc196d695205cdce67e46ee0b6b7e82c5ac9a8ccf201623e053081",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_120_smileblink10.bmarc",
+     "motionSha256": "eb3d55f9c7b6de6cdb1b57a9a2e43c9eb840609f51e0d8199bcb3a3b240dbe5f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_121_smileblink20.bmarc",
+     "motionSha256": "b8c48822ae958d5ca54eb7c09b352f15f1f19c86787f69d0329e2ff34a636e21",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.37,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_122_smileblink40.bmarc",
+     "motionSha256": "b401f9846df060b557ac55489994cf8ea56a4d15925915dfa6904e91bacd986f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.571,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_123_smileblink60.bmarc",
+     "motionSha256": "3ef55ef0e97b912676925e3d22179eae388fae164ba335f055f8ee293c245c97",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.701,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_124_smileblink80.bmarc",
+     "motionSha256": "331fd8c4bba26f4a374639d92cd10beae3e1942cd43eedf982dcdff2392278a7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_125_smileblink100.bmarc",
+     "motionSha256": "5b74c5631171403772ac6aef12fc82643161101a9f84a350e0476f35d95af11d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_304_blinkR100.bmarc",
+     "motionSha256": "78cd39f0924e437a46b94bed3267384ac4a29205907c0a43af7f0fcf4f8d8965",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c18/motion/mot_18_mari_facial_305_blinkL100.bmarc",
+     "motionSha256": "8519eac97ba1c842e8dc7e5885a5773d0c90f5f07d1ceb0a39187a2a6d9e4203",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "19": {
+   "name": "ruby",
+   "group": "Aqours",
+   "sifasMember": 109,
+   "standIn": false,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_100_blink.bmarc",
+     "motionSha256": "40abd32af8d38f10476fc8d629f2a97e0737e2418ed5cbe0879329ad5ef7e20c",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_101_eyeopen.bmarc",
+     "motionSha256": "ba4a37281091a3dc9f464168a585cebf1d15158a7b5c16812765c448ff2639bb",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_102_Rwink.bmarc",
+     "motionSha256": "6a8b9905f5b5edde390ef6b3ca285bad0a87d2c30a358cac60d0541e73dbee04",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_103_Lwink.bmarc",
+     "motionSha256": "27497ddd50ac74cc56e3ca8561a412d9bc27bc250963db3ed0c31c33bbf3349e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "a0950a55bdde5af744f75a3be8299e485e536db77368293e91e49eaa8a03a410",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-high",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "dffe7d5f1fb2cbc8cc7b609c88000ffbea9745b46dc535aa55b93f37b7ba5dac",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_110_blink10.bmarc",
+     "motionSha256": "66c72bec7a1f02afc4f8cdfb15c07fd94d4bb8d15ba6722e3ad1af16876ad4b9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_111_blink20.bmarc",
+     "motionSha256": "0be1e98301069e72aa58c02cf5c7ecabbf2bb70affd7b23c09939d1e2b1a0023",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_112_blink40.bmarc",
+     "motionSha256": "8645719ffd25ac92a91c722d51f3399106c0471f1bed4e6345ace369a83fc217",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.56,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_113_blink60.bmarc",
+     "motionSha256": "3d40727a915605696853645bf81f46f9b26a4545a004cd12eabf726c6f200591",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.73,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_114_blink80.bmarc",
+     "motionSha256": "5c8ad6c98690bfcf119e2a5344085548edb27aca412677b6b1868e73b0681987",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_115_blink100.bmarc",
+     "motionSha256": "7086d478be50c50e44fa76f2f8dbeb249be7d8c0f24947929b027c87e6f57342",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_120_smileblink10.bmarc",
+     "motionSha256": "51d6db9077919670a2c10e42818549f5e0a344d2865bd5e58364dc58879b526f",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_121_smileblink20.bmarc",
+     "motionSha256": "faedcaab19af37d3adca513a0b74639dee0e374957238f562ddb2c57fa266863",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_122_smileblink40.bmarc",
+     "motionSha256": "519d3ffcf411647229b4d3148450a754118125d5f4b51d41f1af000912ea1ebe",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.55,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_123_smileblink60.bmarc",
+     "motionSha256": "a8041a0e806ad387392d8fa2a26de4181c01c1c1b067b7fd2b16a9e1176111a9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_124_smileblink80.bmarc",
+     "motionSha256": "e490494841049f18283d777a31f89844a36cc1c22ab58e51ba6a1dc22ae51bb3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "high",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_125_smileblink100.bmarc",
+     "motionSha256": "6ccb980662eae9236f561cbe7aed4f9216ab875b113edd97d0275bf0410ac143",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_304_blinkR100.bmarc",
+     "motionSha256": "059f9879384f8bdb13c81d013e901369e738c32ab8c4d8a0b1941fd8cd60e91e",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "medium-low",
+     "standIn": false,
+     "motion": "c19/motion/mot_19_ruby_facial_305_blinkL100.bmarc",
+     "motionSha256": "64b7cd9a44b8d633ce3077339e845441b7518574c13235489c861f6dfe131bdc",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "21": {
+   "name": "sarah",
+   "group": "Saint Snow",
+   "sifasMember": null,
+   "standIn": true,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_100_blink.bmarc",
+     "motionSha256": "7b38f5d651f1aac06e7eb41b2942832402840fd9866ed25ae6bcbdfc6574f4cd",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_101_eyeopen.bmarc",
+     "motionSha256": "3e4d66bce3cd850c6f7b3ac474801445805efa4f80c4ff62b780d79c1979071c",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_102_Rwink.bmarc",
+     "motionSha256": "310f2b734b8934b4bdba475f17c81dbc517da95659f0ccb5a2a0c4570c08d108",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_103_Lwink.bmarc",
+     "motionSha256": "c733ab81be33bff80bfdc7f4f95bf93a9ac7ab3faabd1b15820d440e3109eb71",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "2636f9cd8731e6ad9eaa9a9b903bd1021ba83eea13ae7e0607fb6f1ca18db870",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "e2c3e161516c96940092f942dbd33f025818895132b9509fa5c198d1e705f9e3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_110_blink10.bmarc",
+     "motionSha256": "e8fd395e7e054655a41a7839fd65492806ff7eb531d70a85639680fde97534e5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_111_blink20.bmarc",
+     "motionSha256": "6ca6488dc68293bd2c84ca03caafe9d711f2f9ac119c5db705141c96692f08b1",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_112_blink40.bmarc",
+     "motionSha256": "f7c75fa0b5157691654a2ce6083668b48a42546f0d056c7a0b069fa465f9680e",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_113_blink60.bmarc",
+     "motionSha256": "a5d59ed94a0bcc6084ef6c8f98c6ed143c7cd2e6770998558b1527ff7fad6b71",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_114_blink80.bmarc",
+     "motionSha256": "a9e17c5f586cfff5b23bfd946ddb21ed09210a501810f789fafa10dec5316ca7",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_115_blink100.bmarc",
+     "motionSha256": "58e541a417133221e1bdbf5eebb6d193aa37f82e11df175b984854796de18c97",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_120_smileblink10.bmarc",
+     "motionSha256": "369f04f38147b79e46220422eb1f92ce714cbdb84acfa963717c404415be307a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_121_smileblink20.bmarc",
+     "motionSha256": "5813c2fa0bc5fa415268d4313ea003614ad5f88e01284857544d9074c000b953",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_122_smileblink40.bmarc",
+     "motionSha256": "2a3aade6968a163bd5bf4693c50f38d5c5a3374f4a1c6bff20699a382f945cf5",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.55,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_123_smileblink60.bmarc",
+     "motionSha256": "5ed81cc6e51f93ce595f8c96984ae020590387ae1d59020ead861b23c640619b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_124_smileblink80.bmarc",
+     "motionSha256": "a731e9c8754ed60551eaa9c875d09eed871214279787a81f20cf5a0ab0f0c4c9",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_125_smileblink100.bmarc",
+     "motionSha256": "5a7d888530cc1856822964d09c9060bca28a91ea5e3ac33d4c0ee68134951bbc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_304_blinkR100.bmarc",
+     "motionSha256": "09079d79c73913f2c110c518714e17c356782de403248065b436a031b14d5ec9",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c21/motion/mot_21_sarah_facial_305_blinkL100.bmarc",
+     "motionSha256": "332dc98e811c3e78e5e15a4895d36b48961b9c4e371a25434f354cfddb726065",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    }
+   }
+  },
+  "22": {
+   "name": "leah",
+   "group": "Saint Snow",
+   "sifasMember": null,
+   "standIn": true,
+   "eye": {
+    "1100": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": "pulse: 0,.5,1,.74,.26,0 over 10 frames (timer plays it at rate 0.8)",
+     "timing": "two sources: the SIFAC blink timer (must be synthesised) and song data via preset 60 (op10, additive path 0x2c660)",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_100_blink.bmarc",
+     "motionSha256": "8bc7a386261fd114a60d7970e1cf34bb5d32a16adb5bf49d8cca45b8a66833e3",
+     "curve": {
+      "kind": "pulse",
+      "endFrame": 10.0,
+      "peak": 1.0
+     }
+    },
+    "1101": {
+     "index": 4,
+     "indexName": "WideOpen",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_101_eyeopen.bmarc",
+     "motionSha256": "c8f44ec537e7c6e2eee1d876d229282d334c7b8ca8caa82aa28474397b065d02",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1102": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_102_Rwink.bmarc",
+     "motionSha256": "81a9d416ac2289e366dcfabe46f0b40a4afbbd96f9b0c6446d74620677c37ad0",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1103": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_103_Lwink.bmarc",
+     "motionSha256": "02f845639f327d1d1eee66b250884fa570281992d586e39825202aaf1ea35432",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1104": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_104_Rsmilewink.bmarc",
+     "motionSha256": "0e1ccec400f6cfb6b29a7215c241d5dc3357ec3dfc6d88eb258f7c50a85b78c4",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1105": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_105_Lsmilewink.bmarc",
+     "motionSha256": "3dc3e0a07a83bb65381051d533b825b7831d972be66bb997004758dfd94634dc",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1110": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_110_blink10.bmarc",
+     "motionSha256": "74f05a2efe20a17d82a424782aad0f392f058afbfdef853f0f15ed9c773b581a",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1111": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_111_blink20.bmarc",
+     "motionSha256": "cf0970b26d9fa373cf7485f02e677f31614ffe1a03a84a2eaa9d2ecd7c1a6835",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1112": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_112_blink40.bmarc",
+     "motionSha256": "9d81a086e9f437354ef8dbc2cded2e6b44ecd9586c8a6d42c7c9340b2a502fc3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1113": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.6,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_113_blink60.bmarc",
+     "motionSha256": "ff5bb65c515eaeb700c2ed7dc1be9ca96c0407a1406cad32a13fcf5eaae372d2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1114": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 0.8,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_114_blink80.bmarc",
+     "motionSha256": "5f8c182537ed523f276edf1bb2f33d828877e31e5e5d3b6ae82330cffdf63545",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1115": {
+     "index": 1,
+     "indexName": "Close",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_115_blink100.bmarc",
+     "motionSha256": "9d21e1a1b51d3eb15c0525f03165bf638d5af79533abb13e1e85e4c6ea9a1eb6",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1120": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.1,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_120_smileblink10.bmarc",
+     "motionSha256": "65c563e4dffd0956d3dbfb9475852fe13e0b36f1cb60129053db5da4c18e9dac",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1121": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.2,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_121_smileblink20.bmarc",
+     "motionSha256": "cbaa10a77721df6cfa3e8e21f19c71f6d75aef66494bdf71397d78a549476a52",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1122": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.4,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_122_smileblink40.bmarc",
+     "motionSha256": "2235ce9f5b7b0a27f9ef9a4cab87043a27107f1b541a52403a42ab0ea9bf932d",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1123": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.55,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_123_smileblink60.bmarc",
+     "motionSha256": "3340d747429cda1ff8b10e18a5b706a003ee45b146a89f8d7b1e3b386bbbd26b",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1124": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 0.75,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_124_smileblink80.bmarc",
+     "motionSha256": "0f1a775ae2e66ba058e5ca118ab1b57f8e53da1a6e1c9054348e96302f9272f3",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1125": {
+     "index": 5,
+     "indexName": "CloseSmile",
+     "weight": 1.0,
+     "weightNote": null,
+     "timing": "hold",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_125_smileblink100.bmarc",
+     "motionSha256": "bd2fbcee225d8bed7958af651b917ce87a1ea278f15f4188ddf336ecc28ce429",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1304": {
+     "index": 12,
+     "indexName": "WinkR",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_304_blinkR100.bmarc",
+     "motionSha256": "afbfdc68655ebd87ca7020a5f2c24ccb57ab42e841cf42b790387a6606dac7f2",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    },
+    "1305": {
+     "index": 13,
+     "indexName": "WinkL",
+     "weight": 1.0,
+     "weightNote": "pulse (10 frames; Leah ramps and holds)",
+     "timing": "timer only: chosen while the other eye winks",
+     "confidence": "none",
+     "standIn": true,
+     "motion": "c22/motion/mot_22_leah_facial_305_blinkL100.bmarc",
+     "motionSha256": "d4e35953a2407933028439bdd7b7149bb8121ace4148b6728f650329af8596bd",
+     "curve": {
+      "kind": "ramp-hold",
+      "endFrame": 6.0,
+      "peak": 1.0
+     }
+    }
+   }
+  }
+ },
+ "sha256": "2d2c9707668b68a428dcb4cdf954f943f4b6371b64cbfd653340c9843a01ac2f"
+}
