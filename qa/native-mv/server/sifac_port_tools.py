@@ -96,10 +96,3 @@ def resolve(host_tools, *, checkout=CHECKOUT, noesis_pin=NOESIS_TOOLS_PIN):
             "nodescaleGate": str(server / "nodescale_safe.py"),
             "pins": {"elichika": head, "elichikaModified": dirty, "modtools": pin, "noesis": noesis_pin}}
 
-
-def verify(tools, *, checkout=CHECKOUT):
-    """Check a config "tools" entry (from resolve) still matches the trees: the same checkout, ModTools at this
-    checkout's gitlink, noesis at its recorded pin. Returns the entry re-resolved."""
-    found = resolve({"elichika": tools["elichika"], "elichikaServer": tools["elichikaServer"],
-                     "modtools": tools["modtools"], "noesisTools": tools["noesisTools"]}, checkout=checkout)
-    return found

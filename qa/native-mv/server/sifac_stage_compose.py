@@ -470,6 +470,8 @@ def compose(args):
             return data, {"applied": True, "rule": "sifac_stage_diffusion.apply_stage_overlay (sharedAssets passes)",
                           **overlay}
         final, report["diffusion"] = phase("diffusion", diffusion)
+        if args.keep_intermediates:
+            (out / "compose/stage.unity3d").write_bytes(stage_bytes)
         del stage_bytes
         cube = compose_entry.get("cubeLookup")
         report["cubeLookup"] = (phase("cube_lookup", lambda: check_source_cube_lookup(
@@ -505,13 +507,15 @@ def compose(args):
         (out / "bundles.sha256").write_text("\n".join(lines) + "\n")
         (scratch / "stage.unity3d").unlink()
         report["complete"] = True
-    except Exception:  # noqa: BLE001 - recorded in its phase
+    except Exception as error:  # noqa: BLE001 - recorded in its phase, or here when it is outside one
         report["complete"] = False
+        if all(row.get("ok", True) for row in report["phases"]):
+            report.update(error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()[-4000:])
     finally:
         (out / "compose/report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n")
     print(json.dumps({"complete": report["complete"],
-                      "phases": [{k: v for k, v in row.items() if k != "traceback"} for row in report["phases"]]},
-                     indent=1), flush=True)
+                      "phases": [{k: v for k, v in row.items() if k != "traceback"} for row in report["phases"]],
+                      **({"error": report["error"]} if "error" in report else {})}, indent=1), flush=True)
     return report
 
 
