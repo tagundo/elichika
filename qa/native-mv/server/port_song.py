@@ -1329,7 +1329,7 @@ def step_plan(run):
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
-                         "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE},
+                         "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE},
          lambda: ["ledger.json"], p12_ledger),
         ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"),
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},

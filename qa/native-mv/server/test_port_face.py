@@ -298,7 +298,10 @@ class GrowAndTrim(unittest.TestCase):
         fallback = {"lanes": {**lanes, "gaze": {"label": "Member1/Gaze", "clips": 0, "copies": 0,
                                                 "trimCause": "no clip to copy"}},
                     "trimmed": [{"kind": "gaze"}] * 2}
-        _, trim = face.lane_rows(stub, "song:1210/slot1/face", fallback)
+        growth, trim = face.lane_rows(stub, "song:1210/slot1/face", fallback)
+        self.assertIn("Cues trimmed after fitting both lanes: 0.", grown["reason"])
+        self.assertIn("Cues trimmed after fitting both lanes: 2.", growth["reason"])
+        self.assertNotIn("every cue has a clip", growth["reason"])
         self.assertEqual((trim["record"], trim["kind"], trim["state"]),
                          ("song:1210/slot1/face/trim", "face.trim", "approximated"))
         self.assertEqual(trim["target"], {"dropped": {"gaze": 2}, "causes": {"gaze": "no clip to copy"}})

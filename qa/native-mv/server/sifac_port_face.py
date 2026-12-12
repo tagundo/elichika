@@ -1118,8 +1118,9 @@ def lane_rows(row, prefix, entry):
                      reason=f"Eye and Gaze lanes {', '.join(lane['label'] for lane in lanes.values())}: "
                             f"{sum(lane['copies'] for lane in lanes.values())} clips added as byte copies of the lane's "
                             "own first clip (its MemberEyeClip / MemberGazeClip playable; only index/weight or "
-                            "target/weightForDirection and the clip timing are set per cue), so every cue has a clip "
-                            f"({GROW_RULE}). That SIFAS plays an Eye or Gaze lane grown past its template clip count "
+                            "target/weightForDirection and the clip timing are set per cue). "
+                            f"Cues trimmed after fitting both lanes: {len(entry['trimmed'])}. "
+                            "That SIFAS plays an Eye or Gaze lane grown past its template clip count "
                             "is a device-check item.",
                      target=grown))
     if entry["trimmed"]:
