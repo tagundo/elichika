@@ -205,9 +205,12 @@ def detached_paths(p7):
     return tuple(item["track"] for item in (p7.get("effects") or {}).get("detached", ()))
 
 
-def gate_effects(timeline, catalog, payloads, *, duration, p9):
-    """G-FX on the shipped pack: Timeline length, no donor clip under the category roots, the shell bound."""
-    from sifac_port_group_timeline import _graph, stage_clip_slot
+def gate_effects(timeline, catalog, payloads, *, duration, p7, p9):
+    """G-FX on the shipped pack: Timeline length, no donor clip under the category roots, the shell bound.
+
+    The stage slot is the one P7 kept (p7["effects"]["stageSlot"]): after P1 it may hold stored takes as children, so
+    stage_clip_slot no longer finds it in the shipped Timeline; it and every track under it are the port's own."""
+    from sifac_port_group_timeline import _graph
 
     findings = []
     _, _, names, trees, tracks, reachable, paths = _graph(timeline)
@@ -215,7 +218,10 @@ def gate_effects(timeline, catalog, payloads, *, duration, p9):
     if root["m_DurationMode"] != 1 or not math.isclose(root["m_FixedDuration"], duration, abs_tol=1e-6):
         findings.append(f"Timeline length mode {root['m_DurationMode']} fixed {root['m_FixedDuration']}, "
                         f"not FixedLength {duration}")
-    slot = stage_clip_slot(timeline)["trackPath"]
+    slot = (p7.get("effects") or {}).get("stageSlot")
+    if not slot:
+        findings.append("the P7 receipt names no stage slot (it predates the donor-effect rule)")
+        slot = "\0"  # matches no track: every clip under the categories is reported
     live = []
     for pid in reachable:
         path, track = paths[pid], tracks[pid]

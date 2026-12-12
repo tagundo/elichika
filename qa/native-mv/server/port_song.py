@@ -1193,7 +1193,8 @@ def gate_fx(run, pack, catalog, shipped):
     import sifac_port_effects as effects
 
     return effects.gate_effects(shipped, catalog, nodescale_safe.pack_payloads(pack),
-                                duration=run.state["P6"]["durationSeconds"], p9=run.state["P9"])
+                                duration=run.state["P6"]["durationSeconds"], p7=run.state["P7"],
+                                p9=run.state["P9"])
 
 
 def folder_timeline_rows(song, timelines, *, stage_source=None):
@@ -1401,7 +1402,7 @@ def step_plan(run):
                          "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE],
                          **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),
-        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/1",
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/2",
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},
          lambda: ["gates.json"], p11_gates),
     ]

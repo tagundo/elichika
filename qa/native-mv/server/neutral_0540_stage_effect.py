@@ -1,4 +1,11 @@
-"""Build the 0540 stage-effect prefab shell required by the original client."""
+"""Build the neutral stage-effect prefab shell the original client requires (first made for 0540).
+
+The shell is song-independent: from the stock '`fg' prefab (the 12035 / so2035 stage effect, pinned per platform by
+SOURCE_SHA256) it keeps only the native LiveCoreStageEffect and LiveCoreStageAmbient on an empty root (no effect,
+display, light, prop or material), 3069 bytes per platform. Every hand-made pack (0540 R29, Daring R18c, 0550 R6,
+Susume R19, the last on the 10015 group template) ships these exact bytes, and every bulk port binds them under its
+own key (sifac_port_effects.SHELL_RULE); only the stage_effect key differs per song, never the bundle.
+"""
 
 from hashlib import sha256
 

@@ -122,14 +122,20 @@ class TemplateRules(unittest.TestCase):
         p9 = {"stageEffect": {"key": "mvstagefx_0123456789abcdef", "packs": {"android": "pa", "ios": "pi"},
                               "shells": {p: {"sha256": sha256(data).hexdigest()} for p, data in shells.items()}}}
         payloads = {"static/pa": b"a", "static/pi": b"i"}
+        p7 = {"effects": {"stageSlot": receipt["stageSlot"]}}
         result = effects.gate_effects(out, shell_catalog("mvstagefx_0123456789abcdef", {"android": "pa", "ios": "pi"}),
-                                      payloads, duration=97.5, p9=p9)
+                                      payloads, duration=97.5, p7=p7, p9=p9)
         self.assertEqual(result["durationMode"], 1)
         self.assertEqual(result["findings"], [f"donor clips remain under the quality categories: {sorted(ambient)}"])
         wrong = effects.gate_effects(raw, shell_catalog("x", {"android": "pa", "ios": "pb"}, bound="`fg"),
-                                     {"static/pa": b"z"}, duration=97.5, p9=p9)
+                                     {"static/pa": b"z"}, duration=97.5, p7=p7, p9=p9)
         self.assertFalse(wrong["pass"])
         self.assertEqual(len(wrong["findings"]), 7)  # length, donors, binding, two rows, two payloads
+        # A stored-take Timeline: P1 adds child tracks under the slot (stage_clip_slot then finds no slot); the gate
+        # takes the slot from the P7 receipt, so the takes under it are the port's own.
+        unknown = effects.gate_effects(out, shell_catalog("mvstagefx_0123456789abcdef", {"android": "pa", "ios": "pi"}),
+                                       payloads, duration=97.5, p7={}, p9=p9)
+        self.assertIn("the P7 receipt names no stage slot (it predates the donor-effect rule)", unknown["findings"])
         return receipt
 
     @unittest.skipUnless(TEMPLATE_12035, "Set SIFAC_TEST_TEMPLATE_12035.")
