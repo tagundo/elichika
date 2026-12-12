@@ -550,7 +550,7 @@ _SONG = os.environ.get("SIFAC_TEST_0540_SONG_DIR")
 _TOOLS = os.environ.get("SIFAC_TOOLS_DIR")
 
 # (stage, song): unrolled keys (the old MAX_KEYS refusal), K1 main transform keys, K2 largest chunk per-axis keys,
-# K3 stored source records, K4 stored take stream bytes (take + rest clips of every child track),
+# K3 stored source records, K4 stored take stream bytes (takes + only referenced rests),
 # {group: (targets, per-clip per-axis keys, per-clip source records, Timeline clips)}
 SONGS = {
     ("st003", "0510"): {
@@ -575,7 +575,7 @@ SONGS = {
             "ElichikaTake/grass_ray#0": (1, [6], [4], 5),
         }},
     ("st014", "0510"): {
-        "unrolledKeys": 71638, "K1": 6, "K2": 2580, "K3": 2718, "K4": 134860,
+        "unrolledKeys": 71638, "K1": 6, "K2": 2580, "K3": 2718, "K4": 132932,
         "groups": {
             "ElichikaTake/bg_sway#0": (2, [1198], [479], 16),
             "ElichikaTake/flag#0": (22, [2580], [1276], 13),
@@ -584,7 +584,7 @@ SONGS = {
             "ElichikaTake/sail_rear_sway#0": (3, [843], [241], 28),
         }},
     ("st014", "0540"): {
-        "unrolledKeys": 80134, "K1": 6, "K2": 2580, "K3": 2718, "K4": 134860,
+        "unrolledKeys": 80134, "K1": 6, "K2": 2580, "K3": 2718, "K4": 132932,
         "groups": {
             "ElichikaTake/bg_sway#0": (2, [1198], [479], 11),
             "ElichikaTake/flag#0": (22, [2580], [1276], 23),
@@ -593,7 +593,7 @@ SONGS = {
             "ElichikaTake/sail_rear_sway#0": (3, [843], [241], 18),
         }},
     ("st015", "0510"): {
-        "unrolledKeys": 350933, "K1": 0, "K2": 11861, "K3": 14530, "K4": 487464,
+        "unrolledKeys": 350933, "K1": 0, "K2": 11861, "K3": 14530, "K4": 471856,
         "groups": {
             "ElichikaTake/015_balloon#0": (50, [11861], [5881], 28),
             "ElichikaTake/015_flag#0": (3, [732], [363], 28),
@@ -601,7 +601,7 @@ SONGS = {
             "ElichikaTake/015_kanransya#0": (1, [1120], [280], 14),
         }},
     ("st015", "0540"): {
-        "unrolledKeys": 209144, "K1": 0, "K2": 11861, "K3": 14530, "K4": 487464,
+        "unrolledKeys": 209144, "K1": 0, "K2": 11861, "K3": 14530, "K4": 471856,
         "groups": {
             "ElichikaTake/015_balloon#0": (50, [11861], [5881], 18),
             "ElichikaTake/015_flag#0": (3, [732], [363], 18),
@@ -674,8 +674,14 @@ class StoredVsUnrolledSongTest(unittest.TestCase):
         rigs = base.transforms_of(stage["hierarchy"]["nodes"])
         motion = {"duration": duration, "curves": curves, "storedTakes": document}
         rest, tracks = prepare_take_tracks(motion, rigs, (curves,))
-        total = sum(stream_bytes((track["rest"] if i is None else track["clips"][i])["motion"])
-                    for track in tracks for i in {row["clip"] for row in track["rows"]})
+        # These stages use every motion. Only rest poses without a rest window may be omitted.
+        total = 0
+        for track in tracks:
+            used = {row["clip"] for row in track["rows"]}
+            self.assertEqual(used - {None}, set(range(len(track["clips"]))))
+            total += sum(stream_bytes(clip["motion"]) for clip in track["clips"])
+            if None in used:
+                total += stream_bytes(track["rest"]["motion"])
         donor = os.environ.get("ELICHIKA_TEST_TIMELINE_DONOR")
         if donor:
             main = stream_motion(motion, rigs, generated_curves=(rest,))
