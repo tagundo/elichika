@@ -192,7 +192,8 @@ def ledger_run(folder, formation_receipt):
         "P6": {"scoreLeadMs": 0},
         "P7": {"group": {"lips": [{"slot": 1, "phonemeCues": 3}, {"slot": 2, "phonemeCues": 4}],
                          "camera": {"shots": 2, "mutedOffsets": []}}},
-        "P9": {"formation": formation_receipt, "profile": None, "profileLive": None}})
+        "P9": {"formation": formation_receipt, "profile": None, "profileLive": None},
+        "P3": {"bodies": []}})  # P3 always runs before P12; no dropped motion tracks here
     return run
 
 
