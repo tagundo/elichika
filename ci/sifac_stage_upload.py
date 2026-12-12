@@ -72,6 +72,7 @@ if str(REPOSITORY) not in sys.path:
     sys.path.append(str(REPOSITORY))
 
 import sifac_stage_library as library  # noqa: E402
+import sifac_stage_links  # noqa: E402
 
 MANIFEST_PATH = "assetdata/sifac_stage_library.json"
 ENTRIES, NOUN = "stages", "stage"
@@ -345,7 +346,7 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
     if _sha256_hex(data) != wanted:
         raise Refused(f"{MANIFEST_PATH} at {commit or 'this commit'} is not the reviewed manifest: its SHA-256 differs "
                       "from the manifest_sha256 input")
-    problems = library.check(manifest_path)
+    problems = library.check(manifest_path) + (sifac_stage_links.check(manifest_path) if ENTRIES == "stages" else [])
     if problems:
         raise Refused("; ".join(problems))
     manifest = library.parse_manifest(data)
@@ -368,6 +369,11 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
                        "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
                        **({"md5": stage["md5"]} if "md5" in stage else {}),
                        "archive_url": urls["archive.org"], "github_url": urls["github"]})
+    # song x stage link files live next to the stage files (stage library only)
+    for linked in (sifac_stage_links.link_files(manifest) if ENTRIES == "stages" else ()):
+        urls = dict(library.source_urls(manifest, linked))
+        stages.append({"id": linked["id"], "version": linked["version"], "file": linked["file"], "size": linked["size"],
+                       "sha256": linked["sha256"], "archive_url": urls["archive.org"], "github_url": urls["github"]})
     plan = {"commit": commit, "branch": branch, "item": item, "session": session, "tag": tag,
             "metadata": library.archive_metadata(session), "stages": stages}
     _write_json(plan_path, plan)

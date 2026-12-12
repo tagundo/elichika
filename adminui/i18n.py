@@ -923,6 +923,10 @@ _MV_REMOVE_STRINGS = {
     "Stop the game server before removing an MV-only song.": [
         "MV 전용 곡을 삭제하기 전에 게임 서버를 멈추세요.", "MV専用曲を削除する前にゲームサーバーを停止してください。"],
     "Select a song registered by MV Studio.": ["MV Studio에 등록된 곡을 고르세요.", "MV Studioに登録された楽曲を選んでください。"],
+    # sifac_stage_links (Install MV and Remove MV while the server plays a chosen SIFAC stage)
+    "This MV plays a SIFAC stage chosen in the server admin page (SIFAC stages). Choose its own stage there and restart the server once, then try again.": [
+        "이 MV는 서버 관리 페이지(SIFAC stages)에서 고른 SIFAC 스테이지로 재생됩니다. 그곳에서 원래 스테이지를 고르고 서버를 한 번 다시 시작한 뒤 다시 시도하세요.",
+        "このMVはサーバー管理ページ（SIFAC stages）で選んだSIFACステージで再生されます。そこで元のステージを選び、サーバーを一度再起動してから、やり直してください。"],
 }
 for _source, _values in _MV_REMOVE_STRINGS.items():
     for _lang, _text in zip(("ko", "ja"), _values):

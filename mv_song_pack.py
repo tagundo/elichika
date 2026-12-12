@@ -19,6 +19,7 @@ from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
 import mv_song_ledger
 import mv_song_stage_review
+import sifac_stage_links
 from mv_studio_native_assets import jacket_format
 
 
@@ -521,6 +522,7 @@ def install_package(root, path, *, target=None, expected_sha256=None):
         _recover_removals(root)
         reviewed_stat = os.fstat(archive.fp.fileno()) if expected_sha256 is not None else None
         package = _read_package(archive)
+        sifac_stage_links.require_own_stage(root, package.live_id)  # not while it plays a chosen library stage
         target = _selected_target(root, archive, package, target)
         profile = package.profiles[target]
         delta, scope, picker_stage = _catalog(archive, package, target, profile)

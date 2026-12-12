@@ -569,7 +569,7 @@ func ensureSIFACStage(ctx context.Context, stage assetdata.SIFACStage) (string, 
 // serveSIFACStage runs for every name in the reserved namespace, before any catalog lookup.
 func serveSIFACStage(ctx *gin.Context, name string) {
 	SweepSIFACStageTempsAtStartup()
-	stage, known := sifacStageLibrary.Find(name)
+	stage, known := sifacStageLibrary.FindFile(name) // a stage file or a song x stage link file
 	if !known {
 		// A superseded or unknown name: disk only. No network, never the CDN.
 		if p, ok := localPath(name); ok {
