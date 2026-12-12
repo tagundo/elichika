@@ -375,6 +375,10 @@ def p2_stock(run):
     template, pick = (group_template(run, stock, candidates, len(members), sifas_group) if len(members) > 1 else
                       (stock.template_for(candidates, len(members), sifas_group), None))
     bodies = stock.template_body(gl / "masterdata.db", gl / "asset_a_en.db", template)
+    if "projection" in template:
+        check(len(bodies) == template["stockMembers"] == len(set(bodies)), "Unexpected stock body dependencies.")
+        template["preloadOnly"] = bodies[len(members):]
+        bodies = bodies[:len(members)]
     check(len(bodies) == len(members), f"The template has {len(bodies)} body dependencies for {len(members)} slots.")
     cache = run.path("cache")
     cache.mkdir(exist_ok=True)
@@ -421,6 +425,7 @@ def group_template(run, stock, candidates, members, sifas_group):
     """(template, pick receipt) of a group song: sifac_port_template_pick.pick_template with the song's P7 phoneme cue
     count per slot (the source cue length from the inventory). Any refusal is a PortError."""
     import sifac_port_template_pick as template_pick
+    import sifac_port_slots as slot_plan
     from sifac_port_config import song_record
 
     c = run.config
@@ -429,6 +434,11 @@ def group_template(run, stock, candidates, members, sifas_group):
         cues = template_pick.song_cues(run.path("src", c["lyrics"]), run.path("src", score_name(run)),
                                        list(enumerate(run.state["P0"]["music"]["slots"], 1)),
                                        template_pick.source_duration(record))
+        if c["song"] in slot_plan.CASTS:
+            return slot_plan.pick_template(
+                c["song"], run.state["P0"]["music"]["slots"], candidates, cues,
+                lambda row: stock.fetch(c["stock"], "live_timeline", row[4], "timeline",
+                                        pack_roots=c.get("packRoots", ()))[0])
         return template_pick.pick_template(
             candidates, members, sifas_group, cues,
             lambda row: stock.fetch(c["stock"], "live_timeline", row[4], "timeline",
@@ -441,9 +451,13 @@ def ready_group_template(run):
     """The P2 template Timeline with its stage slot ready (sifac_port_template_pick.ready_template), and the receipt
     of a slot move (None when the template is used as stored)."""
     import sifac_port_template_pick as template_pick
+    import sifac_port_slots as slot_plan
 
     live = run.state["P2"]["template"]["liveId"]
     try:
+        if run.config["song"] in slot_plan.CASTS:
+            return slot_plan.prepare(run.path("cache/timeline.unity3d").read_bytes(), run.config["song"],
+                                     run.state["P0"]["music"]["slots"])
         return template_pick.ready_template(run.path("cache/timeline.unity3d").read_bytes(), live)
     except template_pick.SlotSourceError as error:
         raise PortError(f"{run.config['song']}: template live {live}: {error}") from error
@@ -453,9 +467,12 @@ def slot_rule(run):
     """P7 input: the slot-move rule version of a group song whose template gets its stage slot (else nothing, so
     every other WORK keeps its P7 inputs digest)."""
     import sifac_port_template_pick as template_pick
+    import sifac_port_slots as slot_plan
 
     live = run.state["P2"]["template"]["liveId"]
     multi = len(run.state["P2"]["roster"]) > 1
+    if run.config["song"] in slot_plan.CASTS:
+        return {"slotRule": slot_plan.RULE}
     return {"slotRule": template_pick.RULE} if multi and live in template_pick.SLOT_SOURCES else {}
 
 # ---- end of the group template hook ----
@@ -491,7 +508,9 @@ def p3_motion(run):
         check(done.returncode == 0,
               f"retarget of slot {position} failed: {last_error(out / f'retarget{position}.log')}")
         dropped = dropped_report(report, motion, rest)
-        run_trusted(c, [noesis], noesis / "sifac_anim_to_bundle.py",
+        injector = (Path(__file__).with_name("sifac_exact_clock.py") if c["song"] == "1380" else
+                    noesis / "sifac_anim_to_bundle.py")
+        run_trusted(c, [noesis], injector,
                     ["--template", run.path("cache", f"body{position}.unity3d"), "--anim", anim,
                      "--out", out / f"body{position}.unity3d", "--target", clip], out / f"inject{position}.log")
         anim_sha = file_sha256(anim)
@@ -1064,7 +1083,8 @@ def p12_ledger(run):
     if formation is not None:
         for placed, x in zip(formation["rows"], formation["sourceX"]):
             all_rows.append(row(f"song:{song}/slot{placed['position']}/formation", "member.formation", "converted",
-                                handler="sifac_port_formation (middle slot = centre, sides by source X)",
+                                handler=("sifac_port_formation (projected deck by source X)" if "projection" in formation
+                                         else "sifac_port_formation (middle slot = centre, sides by source X)"),
                                 target={**placed, "sourceX": round(x, 4)}))
         for number, warning in enumerate(formation["warnings"], 1):  # not `index`: that is the P0 entry index
             all_rows.append(row(f"song:{song}/formation/warning{number}", "member.formation", "approximated",
@@ -1176,6 +1196,11 @@ def p11_gates(run):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())],
                                           neighbours=run.neighbours, timeline=timeline_check))
+    if "projection" in run.state["P2"]["template"]:
+        import sifac_port_slots
+
+        install = next((r for r in results if r["gate"] == "G-INSTALL"), None)
+        results.append(sifac_port_slots.gate(shipped, catalog, run.state, install))
     if run.path("p7-lips.json").is_file():
         import sifac_port_lips
 
@@ -1358,6 +1383,7 @@ def step_plan(run):
     A step's inputs carry the version of its rule (P0: the chart rule, P9: the member rows and menu row rule, P12: the
     compose rule rows), so a WORK made before a rule change runs that step again instead of resuming its old result."""
     import sifac_port_effects as effects
+    import sifac_port_slots as slot_plan
 
     c = run.config
     src = lambda name: run.path("src", name)  # noqa: E731
@@ -1373,7 +1399,8 @@ def step_plan(run):
                         **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
                         "P0": canonical(run.state["P0"]["music"]),
-                        **({"rule": P2_RULE, "lyrics": src(c["lyrics"])}  # a group pick reads the lip cues
+                        **({"rule": slot_plan.RULE if c["song"] in slot_plan.CASTS else P2_RULE,
+                            "lyrics": src(c["lyrics"])}
                            if len(run.state["P0"]["music"]["slots"]) > 1 else {})},
          lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb",
                   "cache/preview-template.acb"], p2_stock),
@@ -1382,7 +1409,8 @@ def step_plan(run):
                         "previewTemplate": run.path("cache/preview-template.acb"),
                         "previewWindow": canonical(run.state["P0"]["music"].get("previewWindowCandidateUs"))},
          lambda: [], p6_audio),
-        ("P3", lambda: {"P2": canonical(run.state["P2"]["roster"]), "clock": run.state["P0"]["music"]
+        ("P3", lambda: {**({"clockRule": "exact-source-grid/1"} if c["song"] == "1380" else {}),
+                        "P2": canonical(run.state["P2"]["roster"]), "clock": run.state["P0"]["music"]
                         ["sourceFrameAtAudioZero"], "extent": canonical([run.state["P6"][k] for k in
                                                                          ("sourceFrames", "sourceRate")])},
          lambda: [f"p3/body{n}.unity3d" for n in range(1, len(run.state["P0"]["music"]["slots"]) + 1)], p3_motion),
@@ -1392,7 +1420,7 @@ def step_plan(run):
                         **slot_rule(run), **_p7_rules(run), "effects": effects.P7_RULE},
          lambda: _p7_outputs(run), p7_port_effects),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
-                        "stage": canonical(c["stage"])},
+                        "stage": canonical(c["stage"]), "takes": "referenced-clips/1"},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
@@ -1406,6 +1434,7 @@ def step_plan(run):
                          **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),
         ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/3",
+                         **({"slots": slot_plan.RULE} if c["song"] in slot_plan.CASTS else {}),
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},
          lambda: ["gates.json"], p11_gates),
     ]

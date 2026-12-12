@@ -6,8 +6,7 @@ usage: python3 -I -B sifac_port_bulk.py --host HOST.json --work-root DIR --summa
            [--python PY] [--include-kept] [--dry-run]
 
 Songs: --songs, or the target list of --inventory (the research song inventory: every song whose status is
-"complete" and that has no SIFAS 3D MV, sifas.has_3d_mv false), minus EXCLUDED (stub folders, and the 6/7/11-member
-songs ledgered out for now). Stage: --stage ID=stNNN, else the stage registry's default for the song's group
+"complete" and that has no SIFAS 3D MV, sifas.has_3d_mv false), minus EXCLUDED (stub folders only). Stage: --stage ID=stNNN, else the stage registry's default for the song's group
 (groupDefaults by music_row.group: mu's st011, Aqours and Saint Snow st101).
 
 Each song runs as `python -I -B port_song.py --song ID --stage stNNN --host HOST [--stages REGISTRY] WORK_ROOT/ID`
@@ -79,10 +78,8 @@ import time
 SCHEMA = "sifac-port-bulk/1"
 HERE = Path(__file__).resolve().parent
 PORT_SONG = HERE / "port_song.py"
-# Not ported by the bulk route: stub folders (no song data) and the 6/7/11-member songs ledgered out (user decision).
-EXCLUDED = {"1130": "stub folder", "1140": "stub folder", "1390": "stub folder", "1920": "stub folder",
-            "9999": "stub folder", "0280": "6/7/11-member song, ledgered out for now",
-            "0330": "6/7/11-member song, ledgered out for now", "1380": "6/7/11-member song, ledgered out for now"}
+# Only folders with no playable source are excluded. The three irregular casts use sifac_port_slots.
+EXCLUDED = {song: "stub folder" for song in ("1130", "1140", "1390", "1920", "9999")}
 KEEP = ("pack", "config.json", "steps", "timing.jsonl", "gates.json", "ledger.json", "pack-result.json", "intake.json",
         "source-travel.json", "repro.json", "p1/compose/report.json")
 # What a failed or timed-out song keeps (plus every *.log): enough to read the cause, none of the intermediates.

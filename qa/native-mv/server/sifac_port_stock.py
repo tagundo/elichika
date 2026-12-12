@@ -8,7 +8,7 @@ Rules (each is source- or catalog-derived, never a constant tuned for one song):
   m_live_member_mapping has exactly `members` positions. Preference order: a live a device has already validated for
   that member count (VALIDATED), then the same SIFAS member group, then any group; ties go to the lowest live id.
   A group song (more than one slot) also needs the structural rule A-2 (sifac_port_template_pick.pick_template).
-  No GL 3D live has 5, 6, 7, 8 or 11 performers: those songs (0280, 0330, 1380) are refused here (gap G3, D19 (나)).
+  No GL 3D live has 5, 6, 7, 8 or 11 performers: the three audited casts use sifac_port_slots instead.
 - debug lives (DEBUG_LIVES, decision D12 (가)) are never a template and never a SIFAS match: template_candidates and
   template_for skip them, sifac_port_config.sifas_match_live drops a match that only names them.
 - default_suit(member): the member's m_suit row with the highest display_order. For mu's members this is the
@@ -94,11 +94,8 @@ def template_candidates(master_db):
 def template_for(candidates, members, sifas_group):
     """Pick the timeline template for a song with `members` performers (see the module rule)."""
     same = [row for row in candidates if row[1] == members and row[0] not in DEBUG_LIVES]
-    check(same, f"No stock 3D live has {members} performers (gap G3; decision D19 (나): not ported, ledgered). A "
-                f"larger stock template with empty slots was tried once (0280, 0330, 1380) and the existing gates "
-                f"refuse it: P2 needs one template body per slot, P7 finds template member tracks with no source "
-                f"slot, P9 link_parts needs one body per template dependency and slot, and the template's member "
-                f"mapping places one performer per position; no 10- or 12-member live has one stage slot (rule A-2).")
+    check(same, f"No stock 3D live has {members} performers (gap G3; D19 (나) for generic templates). "
+                "Only audited song and template pairs can use the separate slot projection route.")
     for live in VALIDATED.get(members, ()):
         for row in same:
             if row[0] == live:

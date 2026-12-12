@@ -66,7 +66,7 @@ def _sign(value):
     return (value > 0) - (value < 0)
 
 
-def formation_rows(slots, template_rows, source_x):
+def formation_rows(slots, template_rows, source_x, *, centre_slot=None):
     """slots: SIFAC chara ids in s_music_datas order (slot k is SIFAS position k). template_rows: the template's
     m_live_member_mapping rows (dicts with position and FORMATION), one per position. source_x: the source median X
     of each slot, in slot order. Returns {"rows": [per position k: position, formationPosition, card_position,
@@ -82,7 +82,8 @@ def formation_rows(slots, template_rows, source_x):
     if count == 1:
         centre, pairs = 1, [(1, 1)]
     elif count % 2:
-        centre = (count + 1) // 2
+        centre = (count + 1) // 2 if centre_slot is None else centre_slot
+        check(1 <= centre <= count, "Invalid centre position.")
         if centres != [1]:
             warnings.append(f"The template's centre rows are positions {centres}, not position 1 alone; every row "
                             "keeps its own is_center.")
@@ -121,3 +122,38 @@ def template_mapping(db, template_live):
     cursor = db.execute("SELECT * FROM m_live_member_mapping WHERE mapping_id=? ORDER BY position", (mapping_id,))
     columns = [column[0] for column in cursor.description]
     return mapping_id, [dict(zip(columns, values)) for values in cursor.fetchall()]
+
+
+def projected_formation(db, template, slots, source_x, stock_rows):
+    """Only the 2D picker uses these coordinates. Never reorder member, body, or costume bindings."""
+    from sifac_port_slots import CASTS
+
+    song = template["projection"]
+    expected, (live, count, asset, _) = CASTS[song]
+    check(tuple(slots) == expected and template["liveId"] == live and template["assetId"] == asset
+          and len(stock_rows) == count, "Unexpected projected template or cast.")
+    n = len(slots)
+    centre = None
+    if n == 6:
+        # Six symmetric inner rows of GL's dual-centre formation.
+        rows = template_mapping(db, 12034)[1][:6]
+    elif n == 7:
+        rows = stock_rows[:7]
+    else:
+        # The 12-person deck has no row at X=0. Use a real centre row and retain the
+        # other template's side rows in order of increasing distance from centre.
+        centre = min(range(1, n + 1), key=lambda k: abs(source_x[k - 1]))
+        rows = template_mapping(db, 10012)[1][:1]
+        for side in (-1, 1):
+            need = sum(_sign(x) == side for k, x in enumerate(source_x, 1) if k != centre)
+            available = sorted((r for r in stock_rows if _sign(r["x_2d"]) == side and not r["is_center"]),
+                               key=lambda r: abs(r["x_2d"]))
+            check(len(available) >= need, "The stock side rows cannot fit this cast.")
+            rows.extend(available[:need])
+    check(len(rows) == n and len({r["x_2d"] for r in rows}) == n and
+          sum(r["is_center"] for r in rows) == (2 if n == 6 else 1), "Invalid projected 2D formation.")
+    placed = formation_rows(slots, [dict(row, position=k) for k, row in enumerate(rows, 1)], source_x,
+                            centre_slot=centre)
+    placed["projection"] = song
+    placed["centreSlots"] = [row["position"] for row in placed["rows"] if row["is_center"]]
+    return placed

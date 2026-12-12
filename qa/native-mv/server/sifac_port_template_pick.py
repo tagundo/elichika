@@ -43,6 +43,9 @@ CONTROL_GROUP = "/StageEffect/Expert/Control"
 # D13 (나): the stock Timeline whose own Animator track becomes its stage slot (the track Susume R19 played its stage
 # clip on, device-checked on 10015), pinned by the plaintext stock bytes (GL asset 1001503, pack 7x1o4q).
 SLOT_SOURCES = {
+    12097: {"assetId": 1209703, "cab": "CAB-2e12f79cc58a045f58c74618694c013b",
+            "timelineSha256": "cdf8309d42fad22ed76d638e8b9f33834ceb21fdcd59fb53d57353e9e7c1dd38",
+            "track": "/StageEffect/Expert/OverlayEffect/Animation Track"},
     10015: {"assetId": 1001503, "cab": "CAB-74d9fe88e829d28874847c60acf09a88",
             "timelineSha256": "906c2e674562987d699ba66c0b5ee5797a7397e299c4adb8cecf266eb201e781",
             "track": "/StageEffect/Expert/Animation/Animation Track"},
@@ -124,7 +127,8 @@ def ready_template(raw, live_id):
                      or written[pid].get_raw_data() != stock_objects[pid].get_raw_data())
     _require(written.keys() == stock_objects.keys() and changed == sorted(edits),
              f"Template {live_id}: the slot move changed {changed}, not only {sorted(edits)}.")
-    return result, {"schema": SCHEMA, "rule": "D13 (나): Susume R19's Animator track becomes the stage slot",
+    return result, {"schema": SCHEMA, "rule": ("D13 (나): Susume R19's Animator track becomes the stage slot"
+                                       if live_id == 10015 else "Move the stock overlay track to the stage slot"),
                     "templateLive": live_id, "assetId": source["assetId"], "stockSha256": stock_sha,
                     "sourceTrack": source["track"], "slot": slot, "droppedClips": len(track["m_Clips"]) - 1,
                     "changedObjects": changed, "sha256": sha256(result).hexdigest()}

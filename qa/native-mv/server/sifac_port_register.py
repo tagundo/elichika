@@ -231,7 +231,10 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
         if slots is not None:
             check(len(slots) == len(roster) and [position for position, _, _ in roster] ==
                   list(range(1, len(roster) + 1)), "The roster is not the slot list in order.")
-            formation = formation_rule.formation_rows(slots, template_rows, source_x)
+            if "projection" in template:
+                formation = formation_rule.projected_formation(db, template, slots, source_x, template_rows)
+            else:
+                formation = formation_rule.formation_rows(slots, template_rows, source_x)
         mapping = []
         for position, member, suit in roster:
             row = by_position.get(position)

@@ -95,7 +95,7 @@ def inventory():
                "sifas": {"has_3d_mv": mv}}
         return row
     return {"songs": [song("0001", "mu's"), song("0002", "mu's"), song("0003", "Aqours"), song("0004", "mu's"),
-                      song("0010", "mu's", mv=True), song("0280", "mu's"), song("1130", None, status="stub: no"),
+                      song("0010", "mu's", mv=True), song("1140", "mu's"), song("1130", None, status="stub: no"),
                       song("1500", "Saint Snow"), song("0011", "Aqours", status="debug")]}
 
 
@@ -104,8 +104,12 @@ class TargetList(unittest.TestCase):
         self.assertEqual(bulk.target_songs(inventory()), {"0001": "mu's", "0002": "mu's", "0003": "Aqours",
                                                          "0004": "mu's", "1500": "Saint Snow"})
 
-    def test_exclusions_are_the_stubs_and_the_ledgered_songs(self):
-        self.assertEqual(sorted(bulk.EXCLUDED), ["0280", "0330", "1130", "1140", "1380", "1390", "1920", "9999"])
+    def test_only_stubs_excluded(self):
+        self.assertEqual(sorted(bulk.EXCLUDED), ["1130", "1140", "1390", "1920", "9999"])
+        data = inventory()
+        for song in ("0280", "0330", "1380"):
+            data["songs"].append({**data["songs"][0], "id": song})
+        self.assertTrue({"0280", "0330", "1380"} <= bulk.target_songs(data).keys())
 
     def test_fold(self):
         folded = bulk.fold("ValueError: 0580: /tmp/w/0580/p1.log has 104855 keys, sha 0123456789abcdef0123 x1.5",
