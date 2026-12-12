@@ -8,8 +8,10 @@ that is not at its pin:
 - ModTools: the commit this checkout's HEAD records for the modtools gitlink (git ls-tree HEAD modtools). The tree is
   the host's tools.modtools, else this checkout's modtools submodule; its HEAD must equal the gitlink and its tracked
   files must be unmodified.
-- noesis: NOESIS_TOOLS_PIN (origin/codex/sifac-group-stage-placement, which contains the P7 lineage commit 62300fb).
-  The host's tools.noesisTools is the tools/ directory of a noesis-llsifac checkout at that commit, unmodified.
+- noesis: NOESIS_TOOLS_PIN, dc3088a: two commits on top of origin/codex/sifac-group-stage-placement 0408763 (which
+  contains the P7 lineage commit 62300fb): 574a62b binds the authored Eli_mode_mof_root, dc3088a adds the retarget's
+  --drop-unbound-tracks that P3 passes. The host's tools.noesisTools is the tools/ directory of a noesis-llsifac
+  checkout at that commit, unmodified.
 The Elichika checkout's own HEAD and whether its tracked files are modified go into the entry's "pins" (recorded, not
 refused: the checkout is the code that runs).
 """
@@ -17,7 +19,7 @@ refused: the checkout is the code that runs).
 from pathlib import Path
 import subprocess
 
-NOESIS_TOOLS_PIN = "0408763b2f75250d2c806452fc0dca9ecc49d2a6"
+NOESIS_TOOLS_PIN = "dc3088a856a5509cc9eb862c331170b70e899859"
 CHECKOUT = Path(__file__).resolve().parents[3]
 SERVER = CHECKOUT / "qa/native-mv/server"
 
@@ -88,7 +90,7 @@ def resolve(host_tools, *, checkout=CHECKOUT, noesis_pin=NOESIS_TOOLS_PIN):
                                           "noesis-llsifac checkout")
     found, modified = tree_head(noesis_tools.parent)
     require(found == noesis_pin, f"the noesis tools {noesis_tools} are at {found}, not the pin {noesis_pin} "
-                                 "(origin/codex/sifac-group-stage-placement); check out the pin there")
+                                 "(codex/sifac-group-stage-placement lineage); check out the pin there")
     require(not modified, f"the noesis checkout {noesis_tools.parent} (at the pin) has modified tracked files")
     return {"elichikaServer": str(server), "elichika": str(checkout), "modtools": str(modtools),
             "noesisTools": str(noesis_tools),
