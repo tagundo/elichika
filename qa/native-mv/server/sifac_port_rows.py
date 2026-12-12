@@ -304,11 +304,17 @@ KEEP = {
 }
 
 
-def donor_rows(tracks):
-    """tracks: [(path, class name, muted, clips)] leaf tracks of the final Timeline."""
+def donor_rows(tracks, detached=()):
+    """tracks: [(path, class name, muted, clips)] leaf tracks of the final Timeline. detached: the category children P7
+    detached (sifac_port_effects.DETACH_RULE); they and the tracks under them are stripped whatever their mute."""
     donors = []
     for path, kind, muted, clips in tracks:
         if kind == "GroupTrack":
+            continue
+        cut = next((item for item in detached if path == item or path.startswith(item + "/")), None)
+        if cut is not None:
+            donors.append(donor(path, "strip", f"detached from its quality category group ({kind}, {clips} clips; "
+                                               f"sifac_port_effects.DETACH_RULE)"))
             continue
         if muted or clips == 0:
             donors.append(donor(path, "strip", f"muted template track ({kind}, {clips} clips)"))

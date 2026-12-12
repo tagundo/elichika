@@ -118,6 +118,41 @@ UNIT_PROGRAM_RULE = (
     "caller passes the error of a unit program compile that failed (unit_program_error)")
 
 
+FOLDER_TIMELINE_RULE = (
+    "decision D16 (2026-12-12, approximated): a timeline file of a song's own PAC that is named after another song id "
+    "(1370: timeline.pac/scene_stage_1360_00.btlb) is read as the song's own when its embedded BTL source path is in "
+    "the song's own folder (data\\live\\<song>\\timeline\\...): 1370's file is its own data under 1360's name "
+    "(sha256 f52f7191... with 745 events; 1360's own is a329c016... with 1019). The eboot's rule for that name was not "
+    "traced (the R12 alias-PAC-first lead is unconfirmed); a file whose source path names another folder is refused")
+
+
+def source_folder(source_path):
+    """The song folder of an embedded BTL source path ('data\\live\\1370\\timeline\\stage\\x.btl' -> '1370')."""
+    parts = [part for part in str(source_path or "").replace("\\", "/").split("/") if part]
+    folders = [parts[index + 1] for index, part in enumerate(parts[:-1]) if part.casefold() == "live"]
+    return folders[0] if len(folders) == 1 else None
+
+
+def folder_timelines(song_id, record):
+    """(accepted, refused) timeline files named after the ids of record["uses_other_song_timelines"]
+    (FOLDER_TIMELINE_RULE): accepted [{"file", "kind", "namedAfter", "sourcePath"}], refused [reason]."""
+    accepted, refused = [], []
+    for other in record.get("uses_other_song_timelines") or []:
+        files = [(kind, item) for kind, items in sorted((record.get("timelines") or {}).items()) for item in items
+                 if str(other) in item["file"].rsplit("/", 1)[-1]]
+        if not files:
+            refused.append(f"{other}: no timeline file of the record is named after it")
+        for kind, item in files:
+            folder = source_folder(item.get("source_path"))
+            entry = {"file": item["file"], "kind": kind, "namedAfter": str(other), "sourcePath": item.get("source_path")}
+            if folder == song_id:
+                accepted.append(entry)
+            else:
+                refused.append(f"{item['file']}: embedded source path {item.get('source_path')!r} is in folder "
+                               f"{folder!r}, not {song_id}")
+    return accepted, refused
+
+
 def refusals(song_id, row, record, *, unit_program_error=None):
     """Reasons the base port must refuse this song (empty = may proceed).
 
@@ -133,8 +168,10 @@ def refusals(song_id, row, record, *, unit_program_error=None):
     if bad:
         reasons.append(f"slot chara ids {bad} have no SIFAS member and no stand-in")
     others = record.get("uses_other_song_timelines") or []
-    if others:
-        reasons.append(f"uses other songs' timelines {others} without a recorded rule")
+    _, refused = folder_timelines(song_id, record)
+    if others and refused:
+        reasons.append(f"uses other songs' timelines {others} without a recorded rule (FOLDER_TIMELINE_RULE: "
+                       f"{refused})")
     if row["group"] != 0 and unit_program_error is not None:
         reasons.append(f"the song's op 2xx unit stage program does not compile (UNIT_PROGRAM_RULE): {unit_program_error}")
     return reasons

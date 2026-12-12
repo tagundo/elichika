@@ -22,7 +22,10 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
       * slot k: the template's mapping row at position k (rows keyed by the template's live_member_mapping_id, e.g.
         9999 -> 10001) with the SIFAC slot member and that member's default suit; given the slot list and the source
         X of each slot, card_position = k and is_center / x_2d / y_2d / z_2d come from the template row the slot's
-        place matches (sifac_port_formation: the middle slot is the centre).
+        place matches (sifac_port_formation: the middle slot is the centre);
+  - the stage effect (stage_effect: both platforms' neutral shell, sifac_port_effects.SHELL_RULE): the song's asset
+    stops naming the template song's effect prefab and names the shell under its own key, with a stage_effect row in
+    every GL asset catalog, the shell packs in live:<asset> and the key in the MV ownership record (link_stage_effect).
 Nothing per song is hard-coded here; every value comes from the arguments.
 """
 
@@ -130,11 +133,57 @@ def stage_model_key(stage, live_id):
     return "mvstage_" + sha256(bytes(stage) + f"/live/{live_id}".encode()).hexdigest()[:16]
 
 
+def link_stage_effect(db, publish, live_id, asset_id, shells):
+    """Bind the neutral stage-effect shell (sifac_port_effects.SHELL_RULE) to the song's asset, in the registration
+    transaction: m_live_3d_asset.stage_effect_asset_path, a stage_effect row per GL asset catalog (the template
+    effect's row with the shell pack, head / key1 / key2 0), the shell pack in each catalog's live:<asset> package and
+    m_asset_pack. The ownership record is set after the bookkeeping (own_stage_effect)."""
+    import sifac_port_effects as effects
+
+    key = effects.stage_effect_key(shells, live_id)
+    template, = db.execute("SELECT stage_effect_asset_path FROM m_live_3d_asset WHERE id=?", (asset_id,)).fetchone()
+    check(template and not template.startswith("mvstagefx_"),
+          f"The registered asset names the stage effect {template!r}, not the template's stock effect.")
+    check(db.execute("SELECT 1 FROM m_live_3d_asset WHERE stage_effect_asset_path=?", (key,)).fetchone() is None,
+          f"The stage effect key {key} is already bound.")
+    packs = {platform: publish(native.encrypt_bytes(shell)) for platform, shell in shells.items()}
+    db.execute("UPDATE m_live_3d_asset SET stage_effect_asset_path=? WHERE id=?", (key, asset_id))
+    live_package = f"live:{asset_id}"
+    for schema in manage._asset_schemas("gl"):
+        platform = manage._platform(schema)
+        name, size = packs[platform]
+        check(db.execute(f"SELECT 1 FROM {schema}.stage_effect WHERE asset_path=?", (key,)).fetchone() is None,
+              f"{schema}.stage_effect already holds {key}.")
+        stock = db.execute(f"SELECT * FROM {schema}.stage_effect WHERE asset_path=?", (template,)).fetchone()
+        check(stock is not None, f"{schema}.stage_effect has no template effect {template!r}.")
+        manage._insert(db, f"{schema}.stage_effect", stock, asset_path=key, pack_name=name, size=size, head=0, key1=0,
+                       key2=0)
+        category = manage._category(db, schema, live_package, stock["pack_name"], 0)
+        manage._rebuild_package(db, schema, live_package, live_package, set(), [(name, size, category)])
+        manage._sync_pack_rows(db, "gl", {name}, schemas=(schema,))
+    return {"rule": effects.SHELL_RULE, "key": key, "template": template,
+            "packs": {platform: pack[0] for platform, pack in packs.items()},
+            "shells": {platform: {"sha256": sha256(shell).hexdigest(), "bytes": len(shell)}
+                       for platform, shell in shells.items()}}
+
+
+def own_stage_effect(db, live_id, key):
+    """Record the linked stage effect in the song's ownership (mv_studio_manage._owned keeps a stageEffects key only
+    when the song's record already lists it and every catalog's row is in a pack the song owns)."""
+    song = manage._load_song(db, live_id)
+    song["owned"] = {**song["owned"], "stageEffects": [key]}
+    owned = manage._owned(db, "gl", live_id, song, song["content"], song["flags"])
+    check(owned.get("stageEffects") == [key], f"The song does not own its stage effect {key}.")
+    db.execute(f"UPDATE {manage.SONGS} SET owned=? WHERE live_id=?", (manage._canonical(owned), live_id))
+
+
 def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, stage_stock, picker_stage,
-               profile_live=None, updated_at=None, slots=None, source_x=None, source_group=None, source_unit=None):
+               profile_live=None, updated_at=None, slots=None, source_x=None, source_group=None, source_unit=None,
+               stage_effect=None):
     """Link bodies, stage, roster and profile into the registered song (one transaction). slots (SIFAC chara ids in
     s_music_datas order) and source_x (median X per slot) turn on the source formation rule; slots, source_group and
-    source_unit (s_music_datas +0x10 / +0x14) feed the profile rule (sifac_port_profile)."""
+    source_unit (s_music_datas +0x10 / +0x14) feed the profile rule (sifac_port_profile). stage_effect ({"android":
+    shell, "ios": shell}) binds the neutral stage-effect shell (link_stage_effect); None keeps the template's."""
     import sifac_port_formation as formation_rule
     import sifac_port_profile as profile_rule
 
@@ -253,6 +302,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
             manage._rebuild_package(db, schema, picker_package, f"live:{stage_id}", {row["pack_name"]},
                                     [(*stage_pack, stage_category)])
             manage._sync_pack_rows(db, "gl", {stage_pack[0], *(pack[0] for pack in body_packs)}, schemas=(schema,))
+        effect = None if stage_effect is None else link_stage_effect(db, publish, live_id, asset_id, stage_effect)
         # The registration bookkeeping was written before these parts existed: recompute what the song owns (the
         # stage and body packs now in live:<asset>), so later steps (performer carrier, removal) see them as owned.
         song = manage._load_song(db, live_id)
@@ -260,6 +310,8 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                                   template_asset_id=song["template_asset_id"], asset_id=song["asset_id"],
                                   credit=song["credit"], revision=song["revision"], content=song["content"],
                                   flags=song["flags"], fingerprints=song["fingerprints"])
+        if effect is not None:
+            own_stage_effect(db, live_id, effect["key"])
         if updated_at is not None:
             # A pinned build time keeps a rebuild from the same inputs byte-identical (G-REPRO).
             db.execute(f"UPDATE {manage.SONGS} SET updated_at=? WHERE live_id=?", (updated_at, live_id))
@@ -271,7 +323,8 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "menuStage": {"template": menu_from, "song": picker_stage},
                 "deck": {"rule": DECK_RULE, "templateDeck": template_deck, "stages": deck},
                 "profileLive": profile_live, "profile": profile,
-                "displayOrder": {"rule": DISPLAY_RULE, "value": display}}
+                "displayOrder": {"rule": DISPLAY_RULE, "value": display},
+                **({} if effect is None else {"stageEffect": effect})}
 
 
 def preflight(root, live_id, receipt):
@@ -289,7 +342,8 @@ def preflight(root, live_id, receipt):
     plan = mv_native_cache._catalogue_packs(root, live_id, receipt["assetId"], receipt["pickerStageId"],
                                            gl / "masterdata.db", gl / "asset_a_en.db", deck_type=1)
     wanted = {*receipt["bodyPacks"], receipt["stagePack"], selected["timeline"]["pack_name"],
-              selected["audio"]["acb"]["pack_name"], selected["audio"]["awb"]["pack_name"]}
+              selected["audio"]["acb"]["pack_name"], selected["audio"]["awb"]["pack_name"],
+              *([receipt["stageEffect"]["packs"]["android"]] if "stageEffect" in receipt else [])}
     check(wanted <= plan.keys(), "Native startup must request the registered timeline, bodies, stage and soundtrack.")
     return {"deckType": 1, "performers": performers, "packCount": len(plan),
             "nativeDifficultyId": manage._difficulty_id(live_id)}
@@ -306,7 +360,7 @@ def song_live_id(sifac_music_id):
 
 def build_fixture(stock, chart_dir, output, *, live_id, title, template, timeline, stock_timeline, audio, roster,
                   bodies, body_keys, stage, stage_stock, picker_stage, profile_live=None, updated_at=None,
-                  seed=None, slots=None, source_x=None, source_group=None, source_unit=None):
+                  seed=None, slots=None, source_x=None, source_group=None, source_unit=None, stage_effect=None):
     """A fresh disposable GL fixture root holding exactly one newly registered song (the 0540 fixture procedure).
 
     stock: an unchanged data root (assets/db/gl). chart_dir: the server chart folder that holds the template's
@@ -335,7 +389,8 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
             receipt = link_parts(root, live_id, template=template, roster=roster, bodies=bodies, body_keys=body_keys,
                                  stage=stage, stage_stock=stage_stock, picker_stage=picker_stage,
                                  profile_live=profile_live, updated_at=updated_at, slots=slots,
-                                 source_x=source_x, source_group=source_group, source_unit=source_unit)
+                                 source_x=source_x, source_group=source_group, source_unit=source_unit,
+                                 stage_effect=stage_effect)
         check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
         receipt.update(liveId=live_id, title=title, templateLive=template["liveId"],
                        templateAsset=template["assetId"], chartSha256=digest(chart),

@@ -201,6 +201,49 @@ class LinkParts(studio.StudioCase):
         with self.assertRaises(register.RegisterError):
             register.stage_model_key(stage, 0)
 
+    def test_the_stage_effect_shell_is_bound_under_a_per_song_key(self):
+        """SHELL_RULE: the asset names the shell under its own key; each GL asset catalog gets the stage_effect row
+        (the template effect's row, the shell pack, head / key1 / key2 0), the pack in live:<asset> and m_asset_pack;
+        the ownership record lists the key and the packs (validate_delta and Remove MV read it there)."""
+        import sifac_port_effects as effects
+
+        shells = {"android": b"UnityFS\0shell android", "ios": b"UnityFS\0shell ios"}
+        receipt = self.link(stage_effect=shells)
+        effect = receipt["stageEffect"]
+        key = effects.stage_effect_key(shells, self.live_id)
+        self.assertEqual((effect["key"], effect["template"]), (key, "E2102"))
+        self.assertRegex(key, r"\Amvstagefx_[0-9a-f]{16}\Z")
+        self.assertNotEqual(key, effects.stage_effect_key(shells, self.live_id + 1))
+        self.assertEqual(studio.query(self.master, "SELECT stage_effect_asset_path FROM m_live_3d_asset WHERE id=?",
+                                      (receipt["assetId"],)), [(key,)])
+        self.assertEqual(studio.query(self.master, "SELECT stage_effect_asset_path FROM m_live_3d_asset WHERE id=?",
+                                      (TEMPLATE["assetId"],)), [("E2102",)])  # the stock asset keeps its effect
+        catalogs = sorted(self.gl.glob("asset_*_*.db"))
+        self.assertTrue(catalogs)
+        for catalog in catalogs:
+            platform = "android" if catalog.name.startswith("asset_a_") else "ios"
+            pack = effect["packs"][platform]
+            with studio.closing_db(catalog) as db:
+                row = db.execute("SELECT pack_name,head,size,key1,key2 FROM stage_effect WHERE asset_path=?",
+                                 (key,)).fetchone()
+                mapped = db.execute("SELECT file_size FROM m_asset_package_mapping WHERE package_key=? AND pack_name=?",
+                                    (f"live:{receipt['assetId']}", pack)).fetchone()
+                listed = db.execute("SELECT 1 FROM m_asset_pack WHERE pack_name=?", (pack,)).fetchone()
+            self.assertEqual((row[0], row[1], row[3], row[4]), (pack, 0, 0, 0), catalog.name)
+            self.assertEqual(mapped, (row[2],), catalog.name)
+            self.assertIsNotNone(listed, catalog.name)
+            self.assertEqual((self.root / "static" / pack).stat().st_size, row[2])
+        owned, = studio.query(self.master, "SELECT owned FROM _elichika_mv_studio_song WHERE live_id=?", (self.live_id,))
+        owned = json.loads(owned[0])
+        self.assertEqual(owned["stageEffects"], [key])
+        self.assertTrue(set(effect["packs"].values()) <= set(owned["packs"]))
+
+    def test_without_a_shell_the_template_effect_stays(self):
+        receipt = self.link()
+        self.assertNotIn("stageEffect", receipt)
+        self.assertEqual(studio.query(self.master, "SELECT stage_effect_asset_path FROM m_live_3d_asset WHERE id=?",
+                                      (receipt["assetId"],)), [("E2102",)])
+
     def test_the_display_order_is_per_song(self):
         """DISPLAY_RULE: registration gave every port of one template group "the group's highest + 1" on the stock
         fixture (bulk 1212: 0690 and 0200 both 13009002), so the second could not be installed beside the first."""
@@ -322,6 +365,16 @@ PROFILE = {"case": "other", "columns": {
     "approximated": {"copyright": "no credit text", "jacket_asset_path": "G8b"}}
 
 
+# The P7 / P9 receipts of the donor-effect, length and stage-effect rules (sifac_port_effects) as they are written.
+EFFECTS = {"rule": "r", "stageSlot": "/StageEffect/Expert/Control/slot",
+           "kept": [{"track": "/StageEffect/Expert/Control/slot"}, {"track": "/MemberEffect/Expert/MemberAmbient/M1"}],
+           "detached": [{"track": "/StageEffect/Expert/Post/Bloom", "clips": 44, "tracks": 1}],
+           "duration": {"before": {"mode": 0, "fixed": 0.0}, "mode": 1, "fixedSeconds": 97.5}}
+SHELL = {"rule": "r", "key": "mvstagefx_0123456789abcdef", "template": "`fg",
+         "packs": {"android": "mvstudio_a_1", "ios": "mvstudio_i_1"},
+         "shells": {"android": {"sha256": "a" * 64, "bytes": 3069}, "ios": {"sha256": "b" * 64, "bytes": 3069}}}
+
+
 def ledger_run(folder, formation_receipt):
     """A WORK with just what p12_ledger reads; the stage library readers are stubbed by the caller."""
     work = Path(folder) / "work"
@@ -345,8 +398,8 @@ def ledger_run(folder, formation_receipt):
         "P2": {"roster": [[1, 1, 400101], [2, 5, 400501]]},
         "P6": {"scoreLeadMs": 0},
         "P7": {"group": {"lips": [{"slot": 1, "phonemeCues": 3}, {"slot": 2, "phonemeCues": 4}],
-                         "camera": {"shots": 2, "mutedOffsets": []}}},
-        "P9": {"formation": formation_receipt, "profile": PROFILE, "profileLive": None},
+                         "camera": {"shots": 2, "mutedOffsets": []}}, "effects": EFFECTS},
+        "P9": {"formation": formation_receipt, "profile": PROFILE, "profileLive": None, "stageEffect": SHELL},
         "P3": {"bodies": []}})  # P3 always runs before P12; no dropped motion tracks here
     return run
 
@@ -415,6 +468,45 @@ class P12FormationRows(unittest.TestCase):
         result, document = self.ledger(None)
         self.assertEqual(result["findings"], [])
         self.assertFalse([row for row in document["rows"] if row["kind"] == "member.formation"])
+
+    def test_the_effect_rows(self):
+        """sifac_port_effects.ledger_rows: detached donors and the length converted, the shell approximated with its
+        key and packs, the lens flare deferred to D22; no folder-timeline row without the D16 config key."""
+        import sifac_port_effects as effects
+
+        result, document = self.ledger(None)
+        self.assertEqual(result["findings"], [])
+        by_record = {row["record"]: row for row in document["rows"]}
+        donors = by_record["song:0220/effects/donorTracks"]
+        self.assertEqual((donors["state"], donors["target"]["detached"]), ("converted", ["/StageEffect/Expert/Post/Bloom"]))
+        self.assertEqual(by_record["song:0220/effects/duration"]["target"]["fixedSeconds"], 97.5)
+        shell = by_record["song:0220/effects/stageEffect"]
+        self.assertEqual((shell["state"], shell["target"]["key"], shell["target"]["template"]),
+                         ("approximated", SHELL["key"], "`fg"))
+        flare = by_record["song:0220/effects/flare"]
+        self.assertEqual((flare["state"], flare["adapter"], flare["reason"]),
+                         ("deferred", "D22 SIFAC lens flare", effects.FLARE_RULE))
+        self.assertFalse([row for row in document["rows"] if row["kind"] == "timeline.folderName"])
+        with tempfile.TemporaryDirectory() as folder:
+            run = ledger_run(folder, None)
+            run.state["P7"].pop("effects")  # a receipt from before the rule
+            with self.assertRaisesRegex(effects.EffectsError, "predates the donor-effect rule"):
+                effects.ledger_rows("0220", p7=run.state["P7"], p9=run.state["P9"], flare_events=0)
+
+    def test_the_folder_timeline_rows(self):
+        """D16: a config with folderTimelines gets one approximated row per file; the stage file the port read must
+        carry a source path in the song's own folder."""
+        from sifac_port_source import FOLDER_TIMELINE_RULE
+
+        item = {"file": "timeline.pac/scene_stage_1360_00.btlb", "kind": "stage", "namedAfter": "1360",
+                "sourcePath": "data\\live\\1370\\timeline\\stage\\scene_stage_1360_00.btl"}
+        rows = port_song.folder_timeline_rows("1370", [item], stage_source=item["sourcePath"])
+        self.assertEqual([(row["record"], row["state"], row["reason"]) for row in rows],
+                         [("song:1370/folderTimeline/timeline.pac/scene_stage_1360_00.btlb", "approximated",
+                           FOLDER_TIMELINE_RULE)])
+        with self.assertRaisesRegex(port_song.PortError, "not one in its own folder"):
+            port_song.folder_timeline_rows("1370", [item], stage_source="data\\live\\1360\\timeline\\x.btl")
+        self.assertEqual(port_song.folder_timeline_rows("0220", None), [])
 
 
 class FakeRun:
