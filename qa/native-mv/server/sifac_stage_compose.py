@@ -59,8 +59,9 @@ nothing of Daring (its palette 6 6, camera, start frame 256, duration 97.5) is i
 Take storage (--take-storage, default the registry's, "auto"): "unrolled" (the R18c form) or "stored"
 (prepare_stage take_storage="stored": each time-varying take stored once and looped, the user decision for takes over
 the motion budget). "auto" composes unrolled and, only when the stage clip would exceed the key budget
-(stage_scene_motion.MAX_KEYS; prepare_stage refuses it with the node alpha curves), composes again stored. The report
-records which form was used and why.
+(stage_scene_motion.MAX_KEYS; prepare_stage refuses it with the node alpha curves, or already when the unrolled
+transform curves of the time-varying takes exceed it: BUDGET_REFUSALS), composes again stored. The report records
+which form was used and why.
 
 Engine options (--engine-options, default none = off): a JSON object {"prepareStage": {keyword: value}} for the engine
 rule work that is not wired here. Its keywords go to prepare_stage unchanged as extra keyword arguments; each must be a
@@ -110,7 +111,10 @@ PROFILES = {
 COMPOSE_KEYWORDS = frozenset({"standalone_output", "stage_pac", "stage_timeline_path", "score_path", "duration",
                               "controller_palette", "env_programs", "skinned_draws", "skin_template", "node_near_fade",
                               "take_storage", *PROFILES["r18c"]})
-BUDGET_REFUSAL = "The stage clip would hold "  # prepare_stage's node alpha key budget refusal
+# prepare_stage's key budget refusals (stage_scene_motion.MAX_KEYS), each of which "auto" answers with stored takes:
+# the node alpha budget of the whole clip (sifac_0540_stage) and the transform curve budget of the time-varying
+# takes (stage_scene_takes.transform_curves), which an unrolled take over the budget hits first.
+BUDGET_REFUSALS = ("The stage clip would hold ", "The stage transform curves need ")
 OUTPUT_FILES = ("compose/timeline.unity3d", "compose/motion.json", "layers/r6-stage.unity3d")
 
 
@@ -275,7 +279,7 @@ def prepare_with_storage(prepare, storage):
     try:
         result = prepare("unrolled")
     except ValueError as error:
-        if not str(error).startswith(BUDGET_REFUSAL):
+        if not str(error).startswith(BUDGET_REFUSALS):
             raise
         reason = {"refused": str(error)}
     else:
