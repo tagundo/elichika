@@ -1,6 +1,10 @@
-"""P12 rows of the P1 compose's rule decisions (sifac_port_compose_rows): synthetic inputs only."""
+"""P12 rows of the P1 compose's rule decisions (sifac_port_compose_rows) and port_song's WORK temporary directory
+(WORK_TMP_RULE): synthetic inputs only."""
+import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -9,6 +13,7 @@ for path in (HERE, ROOT, ROOT / "modtools"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+import port_song  # noqa: E402
 import sifac_port_ledger as ledger  # noqa: E402
 from sifac_port_compose_rows import compose_rule_rows  # noqa: E402
 
@@ -60,6 +65,27 @@ class ComposeRuleRows(unittest.TestCase):
         findings, summary = ledger.gate([], rows)
         self.assertEqual((findings, summary["states"]), ([], {"approximated": 2}))
         self.assertEqual(len(ledger.delivery_note_rows(ledger.document("0340", rows, []))), 2)
+
+
+class WorkTemporaryDirectory(unittest.TestCase):
+    def test_steps_and_trusted_tools_use_work_tmp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder) / "work"
+            run = port_song.Run({}, work)
+            before = os.environ.get("TMPDIR"), tempfile.tempdir
+            script = Path(folder) / "probe.py"
+            script.write_text("import json, os, tempfile; print(json.dumps([os.environ.get('TMPDIR'), "
+                              "tempfile.gettempdir()]))\n")
+            config = {"python": sys.executable, "tools": {"noesisTools": folder}}
+            with port_song.work_tmp(run) as scratch:
+                self.assertEqual(scratch, work / "tmp")
+                self.assertTrue(scratch.is_dir())
+                self.assertEqual((os.environ["TMPDIR"], tempfile.gettempdir()), (str(scratch), str(scratch)))
+                with tempfile.TemporaryDirectory() as inner:
+                    self.assertEqual(Path(inner).parent, scratch)
+                printed = port_song.run_trusted(config, [], script, [], Path(folder) / "probe.log")
+                self.assertEqual(json.loads(printed.strip().splitlines()[-1]), [str(scratch), str(scratch)])
+            self.assertEqual((os.environ.get("TMPDIR"), tempfile.tempdir), before)
 
 
 if __name__ == "__main__":

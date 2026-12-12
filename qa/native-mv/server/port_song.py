@@ -55,6 +55,9 @@ compose script does not name stage_compose_slot.py, and, after the compose, one 
 hold no stage slot line from it or a slot other than P7's. The registry's compose is sifac_stage_compose.py (it sets the
 slot with stage_compose_slot.set_stage_slot); P1 runs it with the registry entry's composeArgs before the song's
 arguments.
+Temporary files (WORK_TMP_RULE): while the steps run, TMPDIR and tempfile's directory are WORK/tmp, and run_trusted
+passes that TMPDIR on, so every temporary file of a step (the P9 audio decode check, P6's decoded and resampled
+soundtrack, the P1 compose) lands on the disk the step disk guard checks, not on the host's TMPDIR.
 """
 
 import argparse
@@ -186,6 +189,31 @@ def tool_environment(config):
             os.environ["SIFAC_TOOLS_DIR"] = previous[1]
 
 
+WORK_TMP_RULE = ("every step's temporary files go to WORK/tmp (TMPDIR and tempfile.tempdir while the steps run; "
+                 "run_trusted passes TMPDIR on): the disk the step disk guard checks. On the host TMPDIR (the "
+                 "shared root disk) a full disk made the P9 audio decode check fail as 'could not be read or "
+                 "decoded' (bulk 2026-12-12, song 0540)")
+
+
+@contextmanager
+def work_tmp(run):
+    """WORK_TMP_RULE: point TMPDIR and tempfile's cached directory at WORK/tmp; restore both afterwards."""
+    import tempfile
+
+    scratch = run.path("tmp")
+    scratch.mkdir(exist_ok=True)
+    previous = os.environ.get("TMPDIR"), tempfile.tempdir
+    os.environ["TMPDIR"] = tempfile.tempdir = str(scratch)
+    try:
+        yield scratch
+    finally:
+        tempfile.tempdir = previous[1]
+        if previous[0] is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = previous[0]
+
+
 def run_trusted(config, paths, script, args, log, timeout=3600):
     """Run a trusted tool script under `python -I -B` with an explicit sys.path (no cwd or script-dir import)."""
     bootstrap = ("import runpy, sys; sys.path[:0] = sys.argv[1].split(':'); script = sys.argv[2]; "
@@ -193,7 +221,8 @@ def run_trusted(config, paths, script, args, log, timeout=3600):
     command = [config.get("python", sys.executable), "-I", "-B", "-c", bootstrap, ":".join(map(str, paths)),
                str(script), *map(str, args)]
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "SIFAC_TOOLS_DIR": config["tools"]["noesisTools"],
-           "PYTHONHASHSEED": "0", "HOME": os.environ.get("HOME", "/root")}
+           "PYTHONHASHSEED": "0", "HOME": os.environ.get("HOME", "/root"),
+           **({"TMPDIR": os.environ["TMPDIR"]} if os.environ.get("TMPDIR") else {})}  # WORK_TMP_RULE
     with open(log, "w") as stream:
         done = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, cwd="/", env=env, timeout=timeout)
     check(done.returncode == 0, f"{Path(script).name} failed (rc {done.returncode}); see {log}")
@@ -1019,7 +1048,7 @@ def main(argv=None):
     if derived is not None:
         run._log(derived["step"], derived["start_utc"], derived["end_utc"], derived["seconds"], derived["rc"],
                  derived["inputs_sha"], derived["outputs_sha"])
-    with tool_environment(config):
+    with tool_environment(config), work_tmp(run):
         for name, inputs, outputs, function in step_plan(run):
             run.step(name, inputs(), outputs(), lambda function=function: function(run))
             if name == args.until:
