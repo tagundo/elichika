@@ -132,15 +132,28 @@ def default_stage(registry, group):
     return defaults[group]
 
 
+CONTROLLER_STAND_IN_RULE = (
+    "controller palette stand-in (decision made for the user 2026-12-12, recorded as a stand-in, not a source value): "
+    "a SIFAS MV has no SIFAC player / controller member, so a cue that reads the gameplay controller palette (colour "
+    "code 1: an op 2xx activation's commanded code on st101-st112, the record's authored materialPalette selectorMode "
+    "on st001-st019) reads the song's centre member: the source's centre position where the port has one (solo: the "
+    "singer; odd member count: the middle slot, D07 / D09 (ga), the centre of the formation rule), else slot 1 (an "
+    "even member count has no centre: s_music_datas holds no decoded centre field). The palette index is that "
+    "member's SIFAC chara id (character_params.bin: mu's 1-9, Aqours 11-19, Saint Snow 21-22). So no song is "
+    "refused for a controller cue; port_song P1 records the reads and P12 ledgers them as this stand-in")
+
+
 def palette(rule, slots):
     """(palette, receipt) of a palette rule for a song's slots (SIFAC chara ids in slot order).
 
-    centre-member (D07 ga, D09 ga): the centre member's chara id twice; solo = the singer, odd count = the middle slot,
-    even count = no centre, so the value is [NO_PALETTE, NO_PALETTE] (the compose refuses a song whose cues read it)."""
+    centre-member (D07 ga, D09 ga, CONTROLLER_STAND_IN_RULE): the centre member's chara id twice; solo = the singer,
+    odd count = the middle slot, even count = no centre, so slot 1 stands in (receipt "standIn": True)."""
     require(rule in PALETTE_RULES, f"unknown palette rule {rule!r}")
     require(slots and all(type(chara) is int and chara > 0 for chara in slots), f"bad member slots {slots!r}")
     if len(slots) % 2 == 0:
-        return [NO_PALETTE, NO_PALETTE], {"rule": rule, "centre": None, "reason": "even member count: no centre"}
+        return [slots[0], slots[0]], {"rule": rule, "centre": slots[0], "slot": 1, "standIn": True,
+                                      "reason": "even member count: no centre, slot 1 stands in "
+                                                "(CONTROLLER_STAND_IN_RULE)"}
     slot = len(slots) // 2
     return [slots[slot], slots[slot]], {"rule": rule, "centre": slots[slot], "slot": slot + 1}
 

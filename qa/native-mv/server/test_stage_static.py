@@ -16,14 +16,15 @@ import stage_static
 from stage_scene_motion import encode_motion
 from stage_static import (
     STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_GAPS, UNIT_LANE_RULE,
-    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_PALETTE_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, SCENE_MODE_RULE,
-    chart_tempo, scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs, unit_material_curves,
-    unit_palette_lanes, unit_stage_tracks,
+    UNIT_CHECK_RULE, UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_PALETTE_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE,
+    SCENE_MODE_RULE, chart_tempo, scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs,
+    unit_material_curves, unit_palette_lanes, unit_program_check, unit_stage_tracks,
 )
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
 from webtools.core import sifac_native_laser, sifac_stage_program
 from webtools.core.sifac_stage_program import NO_CUE_REASONS, NoStageCues
+from webtools.core.sifac_stage_timeline import read_timeline
 
 
 class StageCueTrackTests(unittest.TestCase):
@@ -186,7 +187,11 @@ def unit_lanes():
         return {"stageSourceCue": {"id": cue, "kind": kind, "loopMode": loop_mode, **palette},
                 "values": {"sourceCueKind": kind, "outcomes": [{"type": row} for row in outcomes], **values}}
 
-    ledger = {"values": {"opcode": 212, "outcome": {"type": "no_stage_target"}}}
+    def ledger(index, opcode, outcome, track=(3, 1)):
+        return {"id": f"sifac-stage:ledger:{index}:{track[0]}.{track[1]}",
+                "values": {"opcode": opcode, "outcome": {"type": outcome}, "track": list(track),
+                           "sourceFrame": 100 * index, "unitType": 27}}
+
     return [{"kind": "take", "label": "kaidan", "events": [
                 event(1, 0, authored=1, cue=1, colourCode=12, animationTake="101_kaidan_01"),
                 event(1, 0x100, authored=1, cue=3, colourCode=1, animationTake="101_five_01"),
@@ -194,7 +199,8 @@ def unit_lanes():
             {"kind": "laser", "label": "laserbeam_01", "events": [event(2, laserIndex=7), event(2, laserIndex=3)]},
             {"kind": "spot", "label": "spot", "events": [event(3, outcomes=["kind3_clip_time_fade_driven"])]},
             {"kind": "ledger", "label": "ledger", "events": [
-                ledger, {"values": {"opcode": 201, "outcome": {"type": "branch_not_selected"}}}, ledger]}]
+                ledger(17, 212, "no_stage_target"), ledger(18, 201, "branch_not_selected", (3, 2)),
+                ledger(19, 212, "no_stage_target")]}]
 
 
 class UnitStageTracksTests(unittest.TestCase):
@@ -233,7 +239,15 @@ class UnitStageTracksTests(unittest.TestCase):
             "takeActivations": 2, "takes": ["101_five_01", "101_kaidan_01"],
             "outcomes": {"kind3_clip_time_fade_driven": 1, "loop_mode_2_take_lane_only": 1},
             "ledger": {"rule": receipt["ledger"]["rule"], "events": 3,
-                       "outcomes": {"branch_not_selected": 1, "no_stage_target": 2}, "opcodes": {"201": 1, "212": 2}},
+                       "outcomes": {"branch_not_selected": 1, "no_stage_target": 2}, "opcodes": {"201": 1, "212": 2},
+                       # ledger_commands: one row per command, its timeline event index from the event id
+                       "commands": [
+                           {"event": 17, "track": [3, 1], "opcode": 212, "frame": 1700, "unitType": 27,
+                            "outcome": "no_stage_target"},
+                           {"event": 18, "track": [3, 2], "opcode": 201, "frame": 1800, "unitType": 27,
+                            "outcome": "branch_not_selected"},
+                           {"event": 19, "track": [3, 1], "opcode": 212, "frame": 1900, "unitType": 27,
+                            "outcome": "no_stage_target"}]},
             "laneRules": {"rule": UNIT_LANE_RULE, "loopMode0TakeActivations": 2, "loopMode2LaneOnly": 1},
             "lasers": {"rule": UNIT_LASER_RULE, "droppedActivations": 2, "lanes": ["laserbeam_01"], "presets": [3, 7]},
             "palette": {"rule": UNIT_PALETTE_RULE, "kind1Activations": 3, "commandedDiffers": 1, "takeActivations": 2,
@@ -246,6 +260,42 @@ class UnitStageTracksTests(unittest.TestCase):
 
     def test_a_stage_without_laser_data_passes_no_preset_count(self):
         self.assertIsNone(self.tracks(lasers=None)[1]["options"]["laser_presets"])
+
+
+class UnitProgramCheckTests(unittest.TestCase):
+    """UNIT_CHECK_RULE: stage_cue_tracks on the PAC's own inputs; a ValueError (NoStageCues included) is the
+    refusal text, anything else compiles."""
+
+    def check(self, **tracks):
+        from webtools.core import sifac_stage_cues, sifac_stage_program, sifac_stage_source
+
+        unit = {"gimmicks": b"gmk", "lasers": None, "stage_id": "st101", "score": Path("score.pac")}
+        with patch.object(stage_static, "unit_inputs", return_value=unit) as inputs, \
+                patch.object(sifac_stage_source, "read_motion_entries", return_value=[{"name": "101_a.bmarc"}]), \
+                patch.object(sifac_stage_program, "score_clock", return_value=(1.5, ["tempo"])), \
+                patch.object(sifac_stage_cues, "parse_gimmick_data", return_value=["cue"]), \
+                patch.object(stage_static, "stage_cue_tracks", **tracks) as cue_tracks:
+            result = unit_program_check(Path("st101.pac"), b"timeline", "score.pac", duration=99.0)
+        inputs.assert_called_once_with(Path("st101.pac"), "score.pac", expected_sha256=None)
+        cue_tracks.assert_called_once_with(
+            b"timeline", ["cue"], unit=unit, audio_lead=1.5, tempos=["tempo"], source_id="sifac-stage", duration=99.0,
+            take_names={"101_a"}, motion_entries=[{"name": "101_a.bmarc"}])
+        return result
+
+    def test_a_unit_program_compiles(self):
+        lanes = [{"events": [1, 2]}, {"events": [3]}]
+        error, summary = self.check(return_value=(lanes, {"reason": UNIT_STAGE_REASON}))
+        self.assertIsNone(error)
+        self.assertEqual(summary, {"rule": UNIT_CHECK_RULE, "compiles": True, "reason": UNIT_STAGE_REASON,
+                                   "lanes": 2, "activations": 3})
+
+    def test_an_op299_program_has_no_reason(self):
+        self.assertEqual(self.check(return_value=([], None))[1]["reason"], None)
+
+    def test_a_refusal_is_the_error_text(self):
+        error, summary = self.check(side_effect=NoStageCues("no_ordinary_track", "no single (3, 1) track"))
+        self.assertEqual(error, "NoStageCues: no single (3, 1) track")
+        self.assertEqual(summary, {"rule": UNIT_CHECK_RULE, "compiles": False})
 
 
 class UnitPaletteTests(unittest.TestCase):
@@ -631,6 +681,35 @@ class UnitStageSourceTest(unittest.TestCase):
                 palette = event["stageSourceCue"].get("materialPalette")
                 if palette is not None:
                     self.assertEqual(palette["selectorMode"], event["values"]["colourCode"])
+        # ledger_commands: one row per ledger command, its event index the timeline's
+        commands = receipt["ledger"]["commands"]
+        self.assertEqual(len(commands), 225)
+        indices = {event["index"]: event for track in read_timeline(timeline) for event in track["events"]}
+        for row in commands:
+            self.assertEqual((indices[row["event"]]["opcode"], indices[row["event"]]["sourceFrame"]),
+                             (row["opcode"], row["frame"]))
+
+    def test_1210_unit_program_check(self):
+        """UNIT_CHECK_RULE (port_song P0): the cheap check compiles 1210 on st101 as prepare_stage does, and the
+        st011 op 299 stage (no op 299 command: a static stage) also compiles."""
+        import zipfile
+        from webtools.core import sifac_stage_source as source
+
+        native = source.decoder_modules()[0]
+        with TemporaryDirectory() as folder, zipfile.ZipFile(_LIVE_ZIP) as archive:
+            live = source._arc(archive.read("live/1210/1210.pac"), native)
+            timeline = source._arc(live["timeline.pac"], native)["scene_stage_1210_00.btlb"]
+            if timeline.startswith(b"cmp\0"):
+                timeline = source._decompress(timeline, native)
+            score = Path(folder) / "score.pac"
+            score.write_bytes(live["score.pac"])
+            error, summary = unit_program_check(Path(_PACS) / "st101.pac", timeline, score, duration=108.169021)
+            static = unit_program_check(Path(_PACS) / "st011.pac", timeline, score, duration=108.169021)
+        self.assertIsNone(error)
+        self.assertEqual({key: value for key, value in summary.items() if key != "rule"},
+                         {"compiles": True, "reason": UNIT_STAGE_REASON, "lanes": 25, "activations": 350})
+        self.assertEqual((static[0], static[1]["compiles"], static[1]["reason"], static[1]["lanes"]),
+                         (None, True, "no_op299", 0))
 
 
 if __name__ == "__main__":

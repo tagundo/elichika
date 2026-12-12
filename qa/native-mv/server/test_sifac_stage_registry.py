@@ -97,10 +97,14 @@ class PaletteRule(unittest.TestCase):
                                                                                "centre": 9, "slot": 2}))
         self.assertEqual(registry.palette("centre-member", [11, 12, 13, 14, 15])[0], [13, 13])
 
-    def test_even_count_has_no_centre(self):
+    def test_even_count_slot_1_stands_in(self):
+        # CONTROLLER_STAND_IN_RULE (decision made for the user 2026-12-12): no centre, so slot 1 stands in; no song is
+        # refused for a controller cue
         values, receipt = registry.palette("centre-member", [1, 5])
-        self.assertEqual(values, ["none", "none"])
-        self.assertIsNone(receipt["centre"])
+        self.assertEqual(values, [1, 1])
+        self.assertEqual({key: receipt[key] for key in ("centre", "slot", "standIn")},
+                         {"centre": 1, "slot": 1, "standIn": True})
+        self.assertNotIn("standIn", registry.palette("centre-member", [2, 9, 6])[1])
 
     def test_bad_input(self):
         for rule, slots in (("member-1", [5]), ("centre-member", []), ("centre-member", [0]),

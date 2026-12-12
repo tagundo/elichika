@@ -211,6 +211,20 @@ def unit_palette_lanes(tracks):
         "controllerCues": sorted({row["cue"] for row in rows if row["code"] == 1})}
 
 
+def ledger_commands(ledger):
+    """[{"event", "track", "opcode", "frame", "unitType", "outcome"}] of the unit ledger lane events (``LEDGER_RULE``):
+    the commands that produced no activation, one row each, with the timeline event index (``read_timeline``'s
+    'index', the file order of the BTLB events) taken from the event id '<source id>:ledger:<index>:<kind>.<id>', for
+    a consumer that gives every op 2xx event of the song its own ledger row (port_song P12)."""
+    rows = []
+    for event in ledger:
+        values = event["values"]
+        rows.append({"event": int(event["id"].rsplit(":", 2)[1]), "track": values["track"],
+                     "opcode": values["opcode"], "frame": values["sourceFrame"], "unitType": values["unitType"],
+                     "outcome": values["outcome"]["type"]})
+    return rows
+
+
 def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audio_lead, tempos, source_id, duration,
                       take_names, motion_entries):
     """(stage lanes, receipt) of ``UNIT_STAGE_RULE``: ModTools ``compile_unit_cues`` on the stage's gimmick table
@@ -245,7 +259,8 @@ def unit_stage_tracks(stage_timeline, gimmicks, lasers, *, stage_id, score, audi
         "outcomes": _counts(outcomes),
         "ledger": {"rule": unit.LEDGER_RULE, "events": len(ledger),
                    "outcomes": _counts(event["values"]["outcome"]["type"] for event in ledger),
-                   "opcodes": _counts(str(event["values"]["opcode"]) for event in ledger)},
+                   "opcodes": _counts(str(event["values"]["opcode"]) for event in ledger),
+                   "commands": ledger_commands(ledger)},
         "laneRules": {"rule": UNIT_LANE_RULE,
                       "loopMode0TakeActivations": sum(
                           1 for event in takes
@@ -321,6 +336,37 @@ def unit_inputs(pac, score, *, expected_sha256=None):
     except (KeyError, IndexError) as error:
         raise ValueError("The SIFAC stage PAC is missing its original cue table.") from error
     return {"gimmicks": gimmicks, "lasers": controls.get("laser_data.lsb"), "stage_id": pac.stem, "score": Path(score)}
+
+
+UNIT_CHECK_RULE = (
+    "cheap unit compile check (port_song P0, 2026-12-12): before the heavy steps, the song's stage timeline is "
+    "compiled on the chosen stage PAC exactly as prepare_stage's cue step does (stage_cue_tracks with the unit inputs: "
+    "compile_cues, then the unit stage program for 'unit_stage_commands'), from the PAC's gimmick table (the "
+    "load_native sourceCues are parse_gimmick_data of the same gimmick_data.gmk), its motion archive entries, the "
+    "chart score's clock and the source cue length. The take names are the motion archive entry names: a take name "
+    "only turns a take activation into a typed outcome (take_not_available), never decides whether the program "
+    "compiles, so the check refuses exactly the songs whose cue program cannot compile; the take, material, laser and "
+    "budget steps still run at P1")
+
+
+def unit_program_check(pac, stage_timeline, score, *, duration, expected_sha256=None):
+    """(error text or None, summary) of ``UNIT_CHECK_RULE`` for one song on one stage: ``stage_cue_tracks`` of the
+    song's stage timeline bytes on the stage PAC with the unit inputs, as prepare_stage runs it. None = it compiles
+    (a unit stage, a static stage or an op 299 program); else the refusal text."""
+    from webtools.core import sifac_stage_cues, sifac_stage_program, sifac_stage_source
+
+    try:
+        unit = unit_inputs(pac, score, expected_sha256=expected_sha256)
+        entries = sifac_stage_source.read_motion_entries(Path(pac), expected_sha256=expected_sha256)
+        lead, tempos = sifac_stage_program.score_clock(Path(score))
+        names = {sifac_stage_program._take_name(row["name"]) for row in entries}
+        tracks, ledger = stage_cue_tracks(
+            stage_timeline, sifac_stage_cues.parse_gimmick_data(unit["gimmicks"]), unit=unit, audio_lead=lead,
+            tempos=tempos, source_id="sifac-stage", duration=duration, take_names=names, motion_entries=entries)
+    except ValueError as error:  # NoStageCues is a ValueError
+        return f"{type(error).__name__}: {error}", {"rule": UNIT_CHECK_RULE, "compiles": False}
+    return None, {"rule": UNIT_CHECK_RULE, "compiles": True, "reason": None if ledger is None else ledger["reason"],
+                  "lanes": len(tracks), "activations": sum(len(lane["events"]) for lane in tracks)}
 
 
 def stage_cue_tracks(stage_timeline, cues, *, unit=None, **options):

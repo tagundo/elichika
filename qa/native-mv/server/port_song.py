@@ -18,7 +18,9 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   song PACs into WORK/src (untrusted bytes: parsed only, never executed); the chart SCD is found
                   by the eboot's name rule with the port's choice of variant 00 and channel 1 (the retail default;
                   the eboot reads both at run time): sifac_port_source.chart_score, score_<id>_00 and _ch1 in
-                  score.pac. A config that names "score" must name that one
+                  score.pac. A config that names "score" must name that one. A group 1/2 song (Aqours / Saint Snow)
+                  then gets the cheap unit compile check on the stage PAC (stage_static.UNIT_CHECK_RULE): a song
+                  whose stage cue program does not compile is refused here, before the heavy steps
   P2  stock       template rule (sifac_port_stock.template_for; a group song: rule A-2, sifac_port_template_pick, see
                   group_template), default suit per slot member, verified stock packs (template Timeline, template
                   bodies, suit models), retarget skeleton per member
@@ -33,7 +35,8 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   forms need the noesis tools of the codex/sifac-group-stage-placement lineage (62300fb or later):
                   require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
-                  command on this song's BTLB / score / Timeline / camera / clock
+                  command on this song's BTLB / score / Timeline / camera / clock; the controller palette reads are
+                  recorded (CONTROLLER_RULE: colour code 1 reads the centre member, a stand-in P12 ledgers)
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
                   the template's live_member_mapping_id, formation by sifac_port_formation (the middle slot is the
                   centre, the other slots take the template rows on the side of their P3 source median X,
@@ -68,7 +71,8 @@ SCHEMA = "sifac-port-song/1"
 STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
 SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the chart SCD is found by P0
 # Rule versions in the step inputs: a WORK whose receipt was made under an older rule runs the step again.
-P0_RULE = "chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'"
+P0_RULE = ("chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'; group 1/2: "
+           "the unit compile check on the stage PAC (stage_static.UNIT_CHECK_RULE), receipt 'unitCheck'")
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
            "sifac-port-formation/1; menu row: the stage registry's picker stage")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
@@ -239,9 +243,33 @@ def p0_source(run):
     names = {**{key: c[key] for key in SOURCE_NAMES}, "score": score}
     absent = {key: name for key, name in names.items() if name not in written}
     check(not absent, f"{song}: the song PACs hold no {absent}")
+    unit = unit_check(run, music, record, score) if music["group"] != 0 else None
     (run.path("src-index.json")).write_text(json.dumps({"entries": entries, "written": written}, indent=1) + "\n")
     return {"music": music, "inputs": hashes, "entries": len(entries), "written": len(written),
-            "title": record["title"]["en"], "members": record.get("members"), "score": score}
+            "title": record["title"]["en"], "members": record.get("members"), "score": score,
+            **({"unitCheck": unit} if unit is not None else {})}
+
+
+def unit_check(run, music, record, score):
+    """P0 of a group 1/2 song (stage_static.UNIT_CHECK_RULE): compile the song's stage timeline on the configured stage
+    PAC as prepare_stage will at P1, before the heavy steps, and refuse the song (sifac_port_source.refusals
+    unit_program_error) when it does not compile. The duration is the source cue length (NumSamples / rate)."""
+    import sifac_port_source as source
+    import stage_static
+    from sifac_port_template_pick import source_duration
+
+    c = run.config
+    check(c.get("stage", {}).get("pac"), f"{c['song']}: the config names no stage PAC for the unit compile check")
+    try:
+        duration = source_duration(record)
+    except ValueError as error:
+        raise PortError(f"{c['song']}: {error}") from error
+    error, summary = stage_static.unit_program_check(
+        Path(c["stage"]["pac"]), run.path("src", c["stageBtlb"]).read_bytes(), run.path("src", score),
+        duration=duration, expected_sha256=c["stage"].get("pacSha256"))
+    reasons = source.refusals(c["song"], music, record, unit_program_error=error)
+    check(not reasons, f"{c['song']}: refused: {reasons}")
+    return {**summary, "stage": c["stage"].get("id"), "duration": duration}
 
 
 def score_name(run):
@@ -259,7 +287,9 @@ def p2_stock(run):
     music = run.state["P0"]["music"]
     gl = stock.gl_root(c["stock"])
     candidates = stock.template_candidates(gl / "masterdata.db")
-    members = [__import__("sifac_port_source").sifas_member(chara) for chara in music["slots"]]
+    picked = [stock.roster_member(chara) for chara in music["slots"]]  # STAND_IN_RULE: Saint Snow stand-ins
+    members = [member for member, _ in picked]
+    stand_ins = [{"slot": slot, **row} for slot, (_, row) in enumerate(picked, 1) if row is not None]
     sifas_group = {0: 1, 1: 2}.get(music["group"])
     template, pick = (group_template(run, stock, candidates, len(members), sifas_group) if len(members) > 1 else
                       (stock.template_for(candidates, len(members), sifas_group), None))
@@ -295,7 +325,8 @@ def p2_stock(run):
     (cache / "audio-template.acb").write_bytes(acb)
     (cache / "audio-template.awb").write_bytes(awb)
     return {"template": template, "bodies": bodies, "roster": roster, "fetched": fetched, "skeletons": skeletons,
-            "audioTemplate": {"live": sound_live, **sound}, **({} if pick is None else {"templatePick": pick})}
+            "audioTemplate": {"live": sound_live, **sound}, **({} if pick is None else {"templatePick": pick}),
+            **({"standIns": stand_ins} if stand_ins else {})}
 
 
 # ---- group template hook (rule A-2, D12, D13 (나)); the logic is in sifac_port_template_pick ----
@@ -558,17 +589,9 @@ def p1_stage(run):
         (out / "compose" / name).unlink(missing_ok=True)  # intermediates: hashed in bundles.sha256
     for name in ("r4-stage.unity3d", "r5-stage.unity3d"):
         (out / "layers" / name).unlink(missing_ok=True)
-    # The compose's palette argument is the gameplay controller selector: compile_program reads it only for a GMK cue
-    # whose materialPalette selectorMode is 1. Those cues come from the pinned stage ledger; none may be commanded
-    # by this song's compiled cue events, else the argument would reach the song without a source value.
-    selector_cues = _controller_palette_cues(stage)
-    commanded = sorted({event["cue.id"] for event in report["cues"]["events"]} & set(selector_cues))
-    check(not commanded, f"cues {commanded} read the gameplay controller palette {stage['palette']}: the selector is "
-                         "not a source value for this song")
     return {"cues": len(report["cues"]["events"]), "motion": report["motion"]["sha256"],
             "stageBrightnessEvents": brightness_events,
-            "controllerPalette": {"argument": stage["palette"], "selectorCues": selector_cues,
-                                  "commandedSelectorCues": commanded},
+            "controllerPalette": controller_palette_reads(stage, report["cues"]),
             "scene": report["scene"]["scene"], "bindings": {k: report["bindings"][k] for k in
                                                             ("transformBindings", "materialBindings",
                                                              "nodeAlphaBindings")},
@@ -585,6 +608,40 @@ def stage_brightness_events(path):
         return check_stage_brightness(Path(path).read_bytes())
     except ValueError as error:
         raise PortError(f"{Path(path).name}: {error}") from error
+
+
+CONTROLLER_RULE = (
+    "P1 controller palette (2026-12-12, sifac_stage_registry.CONTROLLER_STAND_IN_RULE): the compose's palette argument "
+    "is the gameplay controller colour, which compile_program reads only for colour code 1. On an op 299 stage that is "
+    "a GMK cue whose authored materialPalette selectorMode is 1 (the pinned stage ledger's records); on a unit stage "
+    "(cue table stageLedger kind 'unit') it is each activation's commanded colour code (the cue row's selectorMode, "
+    "stage_static.UNIT_PALETTE_RULE), never the record's authored selector. A SIFAS MV has no controller member, so "
+    "the argument is the registry palette rule's centre member (slot 1 for an even member count), a stand-in that P12 "
+    "ledgers; a song is refused only when its cues read the controller and the rule gave no value")
+
+
+def controller_palette_reads(stage, cues):
+    """The P1 receipt of CONTROLLER_RULE for the compose's cue table `cues` (report["cues"]): the palette argument,
+    the palette rule receipt, the cue ids that read the controller (op 299: authored selector cues the song commands;
+    unit: the cues of the activations that command code 1, with their count), and the stand-in rule when any reads it.
+    Refuses a song whose cues read the controller when the palette rule gave no value."""
+    events = cues["events"]
+    unit = (cues.get("stageLedger") or {}).get("kind") == "unit"
+    if unit:
+        reading = [event for event in events
+                   if event.get("cue.kind") == 1 and event.get("selectorMode") == 1 and event["duration"] > 0]
+        selector_cues, commanded = None, sorted({event["cue.id"] for event in reading})
+        found = {"by": "unit: the activation's commanded colour code", "activations": len(reading)}
+    else:
+        selector_cues = _controller_palette_cues(stage)
+        commanded = sorted({event["cue.id"] for event in events} & set(selector_cues))
+        found = {"by": "op 299: the record's authored selector (stage ledger)"}
+    check(not commanded or "none" not in map(str, stage["palette"]),
+          f"cues {commanded} read the gameplay controller palette, and the palette rule gave this song no value")
+    return {"argument": stage["palette"], "paletteRule": stage.get("paletteRule"),
+            **({"selectorCues": selector_cues} if selector_cues is not None else {}),
+            "commandedSelectorCues": commanded, **found,
+            **({"standIn": CONTROLLER_RULE} if commanded else {})}
 
 
 def _controller_palette_cues(stage):
@@ -673,6 +730,7 @@ def p12_ledger(run):
     import btl_parse
     import sifac_port_ledger as ledger
     import sifac_port_rows as rows_module
+    import sifac_port_unit_rows
     from sifac_port_rows import donor_rows, timeline_tracks
     from sifac_port_ledger import row
 
@@ -720,6 +778,9 @@ def p12_ledger(run):
                                              stage_ledger_sha256=stage_ledger_sha, cues=report["cues"]["events"],
                                              audio_lead_ms=report["cues"]["audioLead"])
     all_rows += rows_module.stage_library_rows(c["stage"]["id"], stage_ledger, stage_ledger_sha)
+    all_rows = sifac_port_unit_rows.apply(all_rows, song=song, btlb=btlb, cues=report["cues"], stage=c["stage"]["id"],
+                                          controller=(run.state.get("P1") or {}).get("controllerPalette"),
+                                          stand_ins=p2.get("standIns", ()))
     formation = p9.get("formation")
     if formation is not None:
         for placed, x in zip(formation["rows"], formation["sourceX"]):
@@ -944,7 +1005,8 @@ def step_plan(run):
          p_intake)]
     plan += [
         ("P0", lambda: {"liveDatas": Path(c["inputs"]["liveDatas"]), "songs": Path(c["inputs"]["songsJson"]),
-                        "rule": P0_RULE, **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
+                        "rule": P0_RULE, "stagePac": (c.get("stage") or {}).get("pacSha256"),
+                        **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
                         "P0": canonical(run.state["P0"]["music"]),
                         **({"rule": P2_RULE, "lyrics": src(c["lyrics"])}  # a group pick reads the lip cues
