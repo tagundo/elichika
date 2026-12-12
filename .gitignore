@@ -36,6 +36,8 @@ __pycache__/
 # The pinned node-scaling gate data (stock binding tables and suit NodeScaling of 61 scanned suits).
 !/qa/native-mv/server/data/nodescale_data.json
 !/qa/native-mv/server/data/sifac_body_travel_anchors.json
+# The SIFAC stage registry of port_song (relative, sha256-pinned stage data root paths).
+!/qa/native-mv/server/data/sifac_stage_registry.json
 
 # Managed APK runtime state and private update backups.
 /.payload-upgrade/
