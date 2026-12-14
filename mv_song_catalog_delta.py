@@ -192,23 +192,34 @@ def _read_changes(connection, filename):
     return tables
 
 
-def export_delta(base: Path, modified: Path) -> dict:
+def export_delta(base: Path, modified: Path, *, workers=1) -> dict:
     """Read a pinned baseline and a prepared MV fixture without changing either."""
     base, modified = Path(base), Path(modified)
     receipt = modified / "registration.json"
     hashes = json.loads(receipt.read_text())["sourceCatalogSha256"] if receipt.is_file() else None
-    catalogs = {}
-    for filename in _SUPPORTED:
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError("Choose between one and four catalog readers.")
+
+    def compare(filename):
         old, new = _catalog(base, filename), _catalog(modified, filename)
         fingerprint = _digest(old)
         _require(hashes is None or hashes.get(filename) == fingerprint, f"Baseline does not match {filename}.")
         if fingerprint == _digest(new):
-            continue
+            return filename, None
+        # Each pair has its own read-only connection, closed on the same thread.
         with closing(_connect(old, "ro")) as connection:
             connection.execute("ATTACH DATABASE ? AS changed", (new.as_uri() + "?mode=ro",))
-            tables = _read_changes(connection, filename)
-        if tables:
-            catalogs[filename] = tables
+            return filename, _read_changes(connection, filename)
+
+    if workers == 1:
+        results = map(compare, _SUPPORTED)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            # Keep catalog order and surface the same first error as the serial path.
+            results = list(pool.map(compare, _SUPPORTED))
+    catalogs = {filename: tables for filename, tables in results if tables}
     _require(_MASTER in catalogs, "The fixture has no GL song registration delta.")
     result = {"format": SCHEMA, "catalogs": catalogs}
     validate_delta(result)
@@ -613,6 +624,7 @@ def _apply_table(connection, schema, filename, table, entry, proof, previous=Non
     # Packs can still be referenced by other catalogs. Keep their immutable rows.
     old = rows(previous) if previous is not None and table != "m_asset_pack" else {}
     wanted = rows(entry)
+    changes = []
     for key in sorted(wanted.keys() | old.keys(), key=repr):
         new = wanted.get(key)
         actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
@@ -624,6 +636,28 @@ def _apply_table(connection, schema, filename, table, entry, proof, previous=Non
                 found.setdefault("present", set()).add(key)
             continue
         _require(_same(current, old.get(key)), f"Conflicting installed row in {filename}/{table} at {key!r}.")
+        changes.append((key, current, new))
+
+    if (old and filename == _MASTER and table == "m_live_member_mapping"
+            and pk == ["mapping_id", "member_master_id"] and {"position", "card_position"} <= set(columns)):
+        # Both slot columns are individually unique within a song. SQLite enforces
+        # this after each row, even for a permutation in a single transaction.
+        # Move only verified, changing slots out of the way, preserving rowid.
+        slot = columns.index("position"), columns.index("card_position")
+        reserved = {row[i] for row in wanted.values() for i in slot}
+        temporary = -1
+        for key, current, new in changes:
+            if current is None or (new is not None and all(current[i] == new[i] for i in slot)):
+                continue
+            while temporary in reserved or connection.execute(
+                    f"SELECT 1 FROM {target} WHERE mapping_id=? AND ? IN (position,card_position) LIMIT 1",
+                    (key[0], temporary)).fetchone():
+                temporary -= 1
+            connection.execute(f"UPDATE {target} SET position=?, card_position=? WHERE {where}",
+                               (temporary, temporary, *key))
+            temporary -= 1
+
+    for key, current, new in changes:
         if new is None:
             connection.execute(f"DELETE FROM {target} WHERE {where}", key)
             proof["deleted"] += 1
@@ -689,6 +723,67 @@ def installed_catalog_digest(root, live_id):
         return None
     with closing(_connect(_catalog(root, _MASTER), "ro")) as connection:
         return _installed_digest(connection, live_id)
+
+
+def installed_standalone_catalog(root, live_id, digest):
+    """Return only the active, hash-verified snapshot belonging to this exact receipt."""
+    if not (Path(root) / "assets/db/gl" / _MASTER).exists():
+        return None
+    with closing(_connect(_catalog(root, _MASTER), "ro")) as connection:
+        if not digest or _installed_digest(connection, live_id) != digest:
+            return None
+        table = mv_song_ledger.INSTALLS
+        if table not in _table_definitions(connection, "main"):
+            return None
+        rows = connection.execute(
+            f"SELECT digest, target, catalog FROM {table} WHERE live_id=? AND state='installed' LIMIT 2",
+            (live_id,)).fetchall()
+        if len(rows) != 1 or rows[0][:2] != (digest, "standalone"):
+            return None
+        return mv_song_ledger.decode(rows[0][2], digest)
+
+
+def standalone_receipt_only(root, live_id, digest, *, pending_digest=None, pending_pack=None):
+    """A proven standalone installation from before pack records existed. Never mask a bad record."""
+    if not digest or not (Path(root) / "assets/db/gl" / _MASTER).exists():
+        return False
+    with closing(_connect(_catalog(root, _MASTER), "ro")) as db:
+        if _installed_digest(db, live_id) != digest:
+            return False
+        if "stage_motion_sha256" not in _columns(db, "main", _RECEIPTS)[0]:
+            return False
+        row = db.execute(f"SELECT stage_motion_sha256 FROM {_RECEIPTS} WHERE live_id=?", (live_id,)).fetchone()
+        if row != ("",):
+            return False
+        table = mv_song_ledger.INSTALLS
+        if table not in _table_definitions(db, "main"):
+            return True
+        entries = db.execute(f"SELECT state,digest,pack_sha256,target,catalog FROM {table} "
+                             "WHERE live_id=? LIMIT 2", (live_id,)).fetchall()
+        if not entries:
+            return True
+        # A process can die after recording the next pack, before committing its receipt.
+        # Never let an unrelated attempt, an editor pack or a damaged ledger authorize a retry.
+        return bool(pending_digest and pending_pack and pending_digest != digest and len(entries) == 1
+                    and entries[0][:4] == ("pending", pending_digest, pending_pack, "standalone")
+                    and mv_song_ledger.decode(entries[0][4], pending_digest))
+
+
+def matches_installed_song(root, live_id, digest, snapshot):
+    """Read-only preflight. The install transaction independently verifies all changed rows."""
+    with closing(_connect(_catalog(root, _MASTER), "ro")) as db:
+        if _installed_digest(db, live_id) != digest or _SONGS not in _table_definitions(db, "main"):
+            return False
+        try:
+            entry = snapshot["catalogs"][_MASTER][_SONGS]
+            columns = entry["columns"]
+            if not columns or not set(columns).issubset(_columns(db, "main", _SONGS)[0]):
+                return False
+            fields = ",".join(map(_quote, columns))
+            row = db.execute(f"SELECT {fields} FROM {_SONGS} WHERE live_id=?", (live_id,)).fetchone()
+            return bool(row and _same(row, _decoded(entry["rows"][0][1], len(columns))))
+        except (KeyError, TypeError, ValueError, IndexError):
+            return False
 
 
 def _save_receipt(connection, song, digest, stage_motion_sha256):
@@ -1044,7 +1139,7 @@ def _install_claims(connection, song, digest, installed, prior_digest, prior, fo
 
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
                 catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
-                stage_motion_sha256=None, install_record=None) -> dict:
+                stage_motion_sha256=None, install_record=None, required_base_sha256=None) -> dict:
     """Check and apply touched rows under the caller's stopped-server maintenance lock.
 
     ``install_record`` (from mv_song_pack) is kept with the receipt in the same transaction: the
@@ -1063,6 +1158,8 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
              and (not stage_motion_sha256 or _SHA256.fullmatch(stage_motion_sha256)),
              "Invalid MV stage motion digest.")
     _require((previous is None) == (previous_sha256 is None), "Invalid previous MV catalog digest.")
+    _require(required_base_sha256 is None or (required_base_sha256 == previous_sha256 and catalog_sha256),
+             "Invalid required MV base.")
     _require(predecessors is None or (previous is None and isinstance(predecessors, dict)
              and 2 <= len(predecessors) <= MAX_PREDECESSORS), "Invalid alternate MV catalog predecessors.")
     options = predecessors or {}
@@ -1120,8 +1217,11 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                     # A song table that exists before the first pack song is MV Studio's: kept when the last goes.
                     mv_song_ledger.capture_songs_table(connection)
                 installed = _installed_digest(connection, song)
+                if required_base_sha256 is not None:
+                    _require(installed == required_base_sha256, "The MV base changed during installation.")
                 if candidates and installed != catalog_sha256:
                     prior, prior_headers = _replacement(connection, identity, catalogs, records, candidates, installed)
+                    _require(required_base_sha256 is None or prior, "The installed MV song is missing.")
             for filename, tables in catalogs.items():
                 if filename.startswith("asset_"):
                     _installed_stock(connection, schemas[filename], filename, records[filename])

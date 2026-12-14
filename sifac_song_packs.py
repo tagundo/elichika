@@ -79,6 +79,10 @@ class DownloadError(Exception):
     """A source failed; the message names no credential and quotes no response body."""
 
 
+class _BadResume(DownloadError):
+    """A retained prefix cannot be trusted. Try this mirror once without a range."""
+
+
 class Cancelled(Exception):
     """The job was cancelled. A partial download is kept and the next run resumes it."""
 
@@ -373,31 +377,34 @@ def _hash_file(partial):
     return digest
 
 
-def _fetch(opener, url, partial, song, progress, cancelled):
+def _fetch(opener, url, partial, song, progress, cancelled, check_url):
     """Fetch url into partial, resuming the bytes already there, and check size and SHA-256."""
     size = song["size"]
     have = partial.stat().st_size if partial.is_file() else 0
     if have > size:
         partial.unlink()
         have = 0
-    if url_refusal(url):
-        raise DownloadError(f"refused {url_refusal(url)}")
+    if check_url(url):
+        raise DownloadError(f"refused {check_url(url)}")
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
     if 0 < have < size:
         headers["Range"] = f"bytes={have}-"
     if have < size:
+        if cancelled():
+            raise Cancelled()
         try:
             response = opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
         except urllib.error.HTTPError as error:
-            if error.code == 416:
-                partial.unlink(missing_ok=True)  # the kept bytes cannot be resumed: start again next time
+            if error.code == 416 and have:
+                partial.unlink(missing_ok=True)
+                raise _BadResume("HTTP 416") from None
             raise DownloadError(f"HTTP {error.code}") from None
         except (urllib.error.URLError, OSError) as error:
             raise DownloadError(str(getattr(error, "reason", error))[:200]) from None
         except HTTPException as error:  # BadStatusLine, LineTooLong, too many headers: urllib does not wrap them
             raise DownloadError(f"not a valid HTTP answer ({type(error).__name__})") from None
         with response:
-            if url_refusal(response.geturl()):
+            if check_url(response.geturl()):
                 raise DownloadError("answered from a refused URL")
             status = getattr(response, "status", None) or response.getcode()
             if status == 206 and "Range" in headers:
@@ -430,7 +437,7 @@ def _fetch(opener, url, partial, song, progress, cancelled):
                     if count > size:
                         break
                     output.write(chunk)
-                    progress(len(chunk))
+                    progress(count)
                 output.flush()
                 os.fsync(output.fileno())
             if count > size:
@@ -440,7 +447,8 @@ def _fetch(opener, url, partial, song, progress, cancelled):
                 raise DownloadError(f"stopped after {count} of {size} bytes; the next run resumes")
     if _hash_file(partial).hexdigest() != song["sha256"]:
         partial.unlink(missing_ok=True)
-        raise DownloadError("the file does not match the pinned SHA-256")
+        error = _BadResume if have else DownloadError
+        raise error("the file does not match the pinned SHA-256")
 
 
 def download(manifest, song, folder, *, opener=None, log=print, progress=lambda count: None, cancelled=lambda: False):
@@ -448,23 +456,43 @@ def download(manifest, song, folder, *, opener=None, log=print, progress=lambda 
     otherwise it is fetched from archive.org, then from the GitHub release, into <file>.part (a part
     left by an earlier run is resumed), checked against the pinned size and SHA-256 and renamed into
     place. Raises DownloadError when every source failed, Cancelled when cancelled."""
+    return _download_from(source_urls(manifest, song), song, folder, opener or default_opener(), url_refusal,
+                          log, progress, cancelled)
+
+
+def _download_from(urls, song, folder, opener, check_url, log, progress, cancelled):
+    """Shared transfer, retry and cache policy. Each transport supplies its own strict URL check."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     final = folder / song["file"]
     if final.is_file():
         if sha256_file(final) == (song["size"], song["sha256"]):
+            progress(song["size"])
             return final, False
         final.unlink()
     partial = folder / (song["file"] + ".part")
-    opener = opener or default_opener()
+    # Report each byte position at most once, even on a mirror change or a full retry.
+    reported = 0
+
+    def advance(count):
+        nonlocal reported
+        if count > reported:
+            progress(count - reported)
+            reported = count
+
     errors = []
-    for name, url in source_urls(manifest, song):
+    for name, url in urls:
         try:
-            _fetch(opener, url, partial, song, progress, cancelled)
+            try:
+                _fetch(opener, url, partial, song, advance, cancelled, check_url)
+            except _BadResume as error:
+                log(f"  {song['file']}: {name}: {error}, retrying from byte zero")
+                _fetch(opener, url, partial, song, advance, cancelled, check_url)
         except DownloadError as error:
             errors.append(f"{name}: {error}")
             log(f"  {song['file']}: {name}: {error}")
             continue
+        advance(song["size"])
         os.replace(partial, final)
         _fsync_directory(folder)
         return final, True

@@ -102,11 +102,16 @@ async function changeLang(code) {
   if (openId) selectTool(openId);
 }
 
+const songTool = "download_sifac_songs";
+const privateTool = "download_sifac_github";
+const localServer = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+
 function renderToolList() {
   const list = $("#tool-list");
   list.innerHTML = "";
   for (const tool of state.tools) {
-    // list shows the title only; the description is shown in the tool panel when opened
+    // One entry point. The private transport has its own strictly local POST endpoint.
+    if (tool.id === privateTool) continue;
     const b = el("button", { onclick: () => selectTool(tool.id) },
       [el("span", { text: tool.label })]);
     b.dataset.id = tool.id;
@@ -116,7 +121,7 @@ function renderToolList() {
 
 function selectTool(id) {
   state.currentTool = state.tools.find((t) => t.id === id);
-  document.querySelectorAll("#tool-list button").forEach((b) => b.classList.toggle("active", b.dataset.id === id));
+  document.querySelectorAll("#tool-list button").forEach((b) => b.classList.toggle("active", b.dataset.id === (id === privateTool ? songTool : id)));
   renderForm();
 }
 
@@ -130,9 +135,23 @@ function renderForm() {
   if (window.GameQualitySettings) window.GameQualitySettings.unmount(panel);
   if (window.MvRemovePanel) window.MvRemovePanel.unmount(panel);
   panel.innerHTML = "";
-  panel.appendChild(el("h2", { text: tool.label }));
+  const song = state.tools.find(t => t.id === songTool);
+  const trial = state.tools.find(t => t.id === privateTool);
+  const showSources = localServer && trial && song && [songTool, privateTool].includes(tool.id);
+  panel.appendChild(el("h2", { text: showSources ? song.label : tool.label }));
+  if (showSources) {
+    const sources = el("div", { class: "song-sources", role: "group", "aria-label": T("Download source") });
+    for (const source of [song, trial]) {
+      sources.appendChild(el("button", { type: "button", "data-id": source.id,
+        "aria-pressed": String(source.id === tool.id),
+        text: source === song ? T("Built-in list") : T("Private GitHub"),
+        onclick: () => { if (!state.running && source !== tool) selectTool(source.id); } }));
+    }
+    panel.appendChild(sources);
+  }
   panel.appendChild(el("p", { class: "desc", text: tool.description || "" }));
 
+  if (tool.id === "download_sifac_github") return renderGitHubTests(panel);
   if (tool.id === "game_quality" && window.GameQualitySettings) {
     window.GameQualitySettings.mount(panel, { language: state.lang, onBusy: setRunning, isBusy: () => state.running });
     return;
@@ -148,6 +167,7 @@ function renderForm() {
       text: T(removalText("Select costumes, review their use, then confirm removal.", "Select clones, review their use, then confirm removal.")) }));
   }
   for (const field of tool.fields) form.appendChild(renderField(field));
+  if (tool.id === songTool) form.appendChild(cleanupOption());
   const run = el("button", { class: "run-btn", type: "submit",
     text: tool.run_label || T(isRemovalTool(tool.id) ? "Review removal" : "Run") });
   run.disabled = state.running;
@@ -179,6 +199,104 @@ function renderForm() {
   for (const field of tool.fields) {
     if (field.type === "dynamic_select" && (!field.depends_on || isRemovalTool(tool.id) || tool.id === "restore_costume_cdn")) loadOptions(field);
   }
+}
+
+function cleanupOption() {
+  return el("label", { class: "song-cleanup" }, [
+    el("input", { type: "checkbox", id: "song-cleanup", "data-name": "clean", "data-ftype": "checkbox" }),
+    T("After installation, remove verified unused files from older versions of this song."),
+  ]);
+}
+
+function renderGitHubTests(panel) {
+  if (!localServer) {
+    panel.appendChild(el("p", { text: T("Open this panel on the server device.") }));
+    return;
+  }
+  // Keep the token out of collectParams, job context, query strings and local storage.
+  const key = el("input", { type: "password", id: "trial-key", autocomplete: "off", spellcheck: "false" });
+  const refresh = el("button", { type: "button", class: "run-btn", text: T("Refresh private list") });
+  const status = el("p", { class: "help", role: "status" });
+  const choices = el("select", { id: "trial-packs" });
+  const stages = el("input", { type: "checkbox", id: "trial-stages" });
+  const cleanup = cleanupOption();
+  const details = el("p", { class: "help" });
+  const describe = () => {
+    cleanup.style.display = stages.checked ? "none" : "";
+    details.textContent = stages.checked
+      ? T("Requires the matching base song. Register a stage, then choose it in SIFAC stages and restart the server.")
+      : T("1320 needs B40R for glint rotation. B41 only switches 0230 from B35 st011.");
+    start.textContent = stages.checked ? T("Register alternate stage") : T("Download and install");
+  };
+  const reason = el("p", { class: "help", id: "trial-reason", role: "status" });
+  const summarize = () => {
+    const row = choices.selectedOptions[0];
+    reason.textContent = row ? row.textContent : "";
+    start.disabled = !revision || !row || row.dataset.ready !== "true";
+  };
+  choices.onchange = summarize;
+  const start = el("button", { type: "button", class: "run-btn", text: T("Download and install") });
+  let revision = null;
+  let sequence = 0;
+  const clear = () => {
+    sequence++;
+    revision = null;
+    choices.replaceChildren();
+    reason.textContent = "";
+    choices.disabled = start.disabled = true;
+    status.textContent = "";
+    refresh.disabled = false;
+  };
+  clear();
+  describe();
+  stages.onchange = () => { clear(); describe(); };
+  key.addEventListener("input", clear);
+  refresh.onclick = async () => {
+    if (state.running) return;
+    clear();
+    const current = sequence;
+    refresh.disabled = true;
+    status.textContent = T("Loading…");
+    try {
+      const result = await (await fetch(withLang("/api/sifac-test-list"), {
+        method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: key.value.trim(), stages: stages.checked }),
+      })).json();
+      if (!key.isConnected || current !== sequence) return;
+      if (result.error) { status.textContent = result.error; return; }
+      revision = result.revision;
+      for (const row of result.choices) {
+        const option = el("option", { value: row.value, text: row.label });
+        option.dataset.ready = String(["new", "update"].includes(row.state));
+        choices.appendChild(option);
+      }
+      const ready = Array.from(choices.options).filter(o => o.dataset.ready === "true");
+      choices.selectedIndex = ready.length ? ready[0].index : 0;
+      choices.disabled = !choices.length;
+      status.textContent = result.notice || T("Available {ready} / {total}")
+        .replace("{ready}", ready.length).replace("{total}", choices.length);
+      summarize();
+    } catch {
+      if (current === sequence) status.textContent = T("Could not load the test list.");
+    } finally {
+      if (current === sequence) refresh.disabled = false;
+    }
+  };
+  start.onclick = () => {
+    if (state.running || !revision || !choices.value || choices.selectedOptions[0].dataset.ready !== "true") return;
+    const request = runTool({ pack: choices.value, revision, stages: stages.checked, clean: !stages.checked && $("#song-cleanup").checked, token: key.value.trim() });
+    key.value = "";
+    clear();
+    return request;
+  };
+  panel.appendChild(el("div", { class: "field" }, [
+    el("label", { for: "trial-key", text: T("GitHub fine-grained token") }), key,
+    el("p", { class: "help", text: T("Use Contents read access to tagundo/SIFAS-Client only. The token is not saved.") }),
+    el("label", { class: "song-cleanup" }, [stages, T("Show reversible stage choices")]),
+    refresh, status,
+    el("label", { for: "trial-packs", text: T("Song and stage") }), choices, reason,
+    details, cleanup, start,
+  ]));
 }
 
 function renderField(field) {
@@ -671,7 +789,8 @@ async function runTool(overrides = null) {
       : removalText("Reviewing selected costumes…", "Reviewing selected clones…", tool.id));
   }
   const generation = ++state.formGeneration;
-  const context = { toolId: tool.id, toolLabel: tool.label, params, generation };
+  const context = { toolId: tool.id, toolLabel: tool.label,
+    params: tool.id === "download_sifac_github" ? {} : params, generation };
   setRunning(true);
   openConsole(tool.label, isRemovalTool(tool.id)
     ? (params.action === "delete"

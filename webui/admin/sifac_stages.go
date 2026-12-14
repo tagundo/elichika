@@ -31,7 +31,7 @@ var sifacStageChoicesMu sync.Mutex
 
 // The library this page offers, the choice file and the GL databases; tests replace them.
 var (
-	sifacStageLibrary     = assetdata.PinnedSIFACStageLibrary
+	sifacStageLibrary     = assetdata.ActiveSIFACStageLibrary
 	sifacStageChoicesPath = func() string { return config.DataPath(upgrades.SIFACStageChoicesFile) }
 	sifacStageGLDir       = func() string { return config.AssetPath + "db/gl/" }
 	// sifacStageThumbnailPath returns a verified local copy of a stage's pinned thumbnail, fetching

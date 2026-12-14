@@ -49,7 +49,7 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
 .field { margin-bottom: 12px; }
 .field > label { display: block; font-size: 13px; margin-bottom: 4px; }
 .field .help { color: var(--muted); font-size: 12px; margin-top: 3px; }
-.field input[type=text], .field input[type=search], .field select { width: 100%; padding: 9px 10px; border-radius: 8px;
+.field input[type=text], .field input[type=password], .field input[type=search], .field select { width: 100%; padding: 9px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 15px; }
 .dyn-row { display: flex; gap: 8px; }
 .dyn-row select { flex: 1; min-width: 0; }
@@ -143,12 +143,24 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
   .tool-list button { min-height: 34px; padding: 6px 9px; font-size: 13px; line-height: 1.35; }
   .tool-list button small { margin-top: 2px; }
   .run-btn { width: fit-content; max-width: 100%; min-height: 34px; padding: 7px 14px; font-size: 13px; line-height: 1.35; white-space: normal; }
-  .field input[type=text], .field input[type=search], .field select,
+  .field input[type=text], .field input[type=password], .field input[type=search], .field select,
   header #lang-select { min-height: 34px; padding: 6px 8px; font-size: 13px; line-height: 1.35; }
   .dyn-row button, .console-head button, .original-confirm-actions button { min-height: 34px; padding: 6px 9px; font-size: 13px; line-height: 1.35; }
   .multi-choices label { min-height: 34px; padding: 5px 8px; font-size: 13px; }
 }
 @media (pointer: coarse), (max-width: 720px) {
   .run-btn, .tool-list button, .dyn-row button, .console-head button,
-  header #lang-select, .field input[type=text], .field input[type=search], .field select { min-height: 44px; }
+  header #lang-select, .field input[type=text], .field input[type=password], .field input[type=search], .field select { min-height: 44px; }
 }
+
+.song-sources { display: flex; gap: 4px; margin-bottom: 12px; background: var(--panel2);
+  padding: 4px; border-radius: 12px; }
+.song-sources button { flex: 1; min-height: 44px; background: transparent; color: var(--text);
+  border: 1px solid transparent; border-radius: 9px; font: inherit; cursor: pointer; }
+.song-sources button[aria-pressed=true] { background: var(--panel); border-color: var(--accent);
+  color: var(--accent); font-weight: 600; }
+#trial-reason { overflow-wrap: anywhere; }
+#trial-reason:empty { display: none; }
+.song-cleanup { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0;
+  font-size: 14px; line-height: 1.5; cursor: pointer; }
+.song-cleanup input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 2px 0; }

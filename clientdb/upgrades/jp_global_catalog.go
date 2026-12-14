@@ -3,8 +3,11 @@ package upgrades
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,6 +36,7 @@ type globalCatalogEvidence struct {
 type GlobalDownloadCatalogPolicy struct {
 	evidence         globalCatalogEvidence
 	sources          map[string]string
+	observedSHA      map[string]string
 	masterReferences map[string]bool
 	selection        map[string]globalCatalogDelta
 	// jpPacks holds the pack names of each matched JP source, read once.
@@ -67,7 +71,7 @@ func GlobalDownloadCatalogs(assetRoot string, packRoots ...string) (*GlobalDownl
 }
 
 func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence) (*GlobalDownloadCatalogPolicy, error) {
-	policy := &GlobalDownloadCatalogPolicy{evidence: evidence, sources: make(map[string]string), jpPacks: make(map[string][]string)}
+	policy := &GlobalDownloadCatalogPolicy{evidence: evidence, sources: make(map[string]string), observedSHA: make(map[string]string), jpPacks: make(map[string][]string)}
 	knownNames := make(map[string]bool)
 	for _, platform := range []string{"a", "i"} {
 		if evidence.SourceSHA256[platform] == "" {
@@ -85,23 +89,34 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 		if err != nil {
 			return nil, err
 		}
-		if sha == evidence.SourceSHA256[platform] {
-			policy.sources[platform] = path
-			for _, language := range []string{"en", "ko", "zh"} {
-				for _, name := range evidence.Catalogs["asset_"+platform+"_"+language+".db"] {
-					knownNames[name] = true
-				}
-			}
-			// Every JP pack may turn out unused by Global (see pruneCatalog), so the
-			// master references must cover all of them, not only the audited list.
-			packs, err := readJPCatalogPackNames(path)
+		expected := evidence.SourceSHA256[platform]
+		if sha != expected {
+			ok, err := catalogBackupMatches(path, expected)
 			if err != nil {
 				return nil, err
 			}
-			policy.jpPacks[path] = packs
-			for _, name := range packs {
+			if !ok {
+				log.Printf("Global catalog: JP %s differs from the reviewed source beyond SQLite backup metadata; keeping compatibility mappings", platform)
+				continue
+			}
+			log.Printf("Global catalog: verified JP %s SQLite backup against the reviewed source", platform)
+		}
+		policy.observedSHA[platform] = sha
+		policy.sources[platform] = path
+		for _, language := range []string{"en", "ko", "zh"} {
+			for _, name := range evidence.Catalogs["asset_"+platform+"_"+language+".db"] {
 				knownNames[name] = true
 			}
+		}
+		// Every JP pack may turn out unused by Global (see pruneCatalog), so the
+		// master references must cover all of them, not only the audited list.
+		packs, err := readJPCatalogPackNames(path)
+		if err != nil {
+			return nil, err
+		}
+		policy.jpPacks[path] = packs
+		for _, name := range packs {
+			knownNames[name] = true
 		}
 	}
 	if len(knownNames) == 0 {
@@ -122,7 +137,40 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 	return policy, err
 }
 
-// quietCatalogFile excludes missing catalogs and those with an unresolved journal.
+// sqlite3_backup refreshes the destination change counter, schema cookie,
+// version-valid-for and SQLite writer version. Both reviewed JP databases
+// were published with the same values. Reconstruct only these header fields
+// in memory for comparison with the existing full-file SHA-256. Page counts,
+// user version, schema, rows and every other byte must still match. Never
+// write to the installed source or use the adjusted hash as the merge marker.
+func catalogBackupMatches(path, expected string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	var header [100]byte
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return false, nil
+		}
+		return false, err
+	}
+	if string(header[:16]) != "SQLite format 3\x00" || !bytes.Equal(header[24:28], header[92:96]) {
+		return false, nil
+	}
+	binary.BigEndian.PutUint32(header[24:28], 42)
+	binary.BigEndian.PutUint32(header[40:44], 39)
+	binary.BigEndian.PutUint32(header[92:96], 42)
+	binary.BigEndian.PutUint32(header[96:100], 0x2e66ea)
+	hash := sha256.New()
+	hash.Write(header[:])
+	if _, err = io.Copy(hash, f); err != nil {
+		return false, err
+	}
+	return hex.EncodeToString(hash.Sum(nil)) == expected, nil
+}
+
 func readJPCatalogPackNames(path string) ([]string, error) {
 	db, err := openJPGlobalReadOnly(path)
 	if err != nil {
@@ -160,6 +208,7 @@ func catalogPackNames(db jpGlobalQueryer, schema string, keep map[string]bool) (
 	return names, nil
 }
 
+// quietCatalogFile excludes missing catalogs and those with an unresolved journal.
 func quietCatalogFile(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
@@ -225,7 +274,7 @@ func (p *GlobalDownloadCatalogPolicy) Prepare(sourcePath, destinationPath string
 		return 0, err
 	}
 	currentSHA, err := jpGlobalFingerprint(official)
-	if err != nil || currentSHA != p.evidence.SourceSHA256[parts[1]] {
+	if err != nil || currentSHA != p.observedSHA[parts[1]] {
 		return 0, err
 	}
 	keep = true

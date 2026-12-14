@@ -377,7 +377,7 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 // before any network access and without stopping a bulk download.
 // On error nothing is published and no temp file remains. It never calls any CDN function.
 func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest string, progress *int64) error {
-	sources := sifacStageSources(sifacStageLibrary, stage)
+	sources := sifacStageSources(assetdata.RunningSIFACStageLibrary(sifacStageLibrary), stage)
 	if len(sources) == 0 {
 		return errors.New("no stage source is configured in this build")
 	}
@@ -508,6 +508,14 @@ func ensureSIFACStageLocked(ctx context.Context, stage assetdata.SIFACStage, pro
 	lock := cacheLockFor(stage.PackName)
 	lock.Lock()
 	defer lock.Unlock()
+	if len(sifacStageLibrary.Stages) == 0 && assetdata.ActiveSIFACStageLibrary().LocalOnly {
+		p := filepath.Join(config.RootPath, assetdata.PrivateSIFACDirectory, stage.SHA256)
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || !sifacStageFileVerified(p, stage) {
+			return "", false, errors.New("missing or corrupt private stage file")
+		}
+		return p, false, nil
+	}
 	if p, ok := localPath(stage.PackName); ok && sifacStageFileVerified(p, stage) {
 		return p, false, nil
 	}
@@ -571,7 +579,7 @@ func ensureSIFACStage(ctx context.Context, stage assetdata.SIFACStage) (string, 
 // serveSIFACStage runs for every name in the reserved namespace, before any catalog lookup.
 func serveSIFACStage(ctx *gin.Context, name string) {
 	SweepSIFACStageTempsAtStartup()
-	stage, known := sifacStageLibrary.FindFile(name) // a stage file or a song x stage link file
+	stage, known := assetdata.RunningSIFACStageLibrary(sifacStageLibrary).FindFile(name) // a stage file or a song x stage link file
 	if !known {
 		// A superseded or unknown name: disk only. No network, never the CDN.
 		if p, ok := localPath(name); ok {
@@ -598,7 +606,7 @@ func serveSIFACStage(ctx *gin.Context, name string) {
 // archive.org item, then the GitHub release, checked against its pinned size and SHA-256 and stored
 // in the pack folder; never from the CDN. The admin page (SIFAC stages) shows it.
 func SIFACStageThumbnail(ctx context.Context, stageID string) (string, error) {
-	stage, listed := sifacStageLibrary.Lookup(stageID)
+	stage, listed := assetdata.RunningSIFACStageLibrary(sifacStageLibrary).Lookup(stageID)
 	if !listed {
 		return "", ErrNoSIFACStageThumbnail
 	}
@@ -655,7 +663,7 @@ func DownloadSIFACStages(workers int, ids []string) error {
 // a full disk, for example) stops the run at once and is returned with its cause. A folder sitting
 // where one stage's file belongs fails that stage only, and the other stages still download.
 func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, progress func(DownloadProgress)) error {
-	library := sifacStageLibrary
+	library := assetdata.RunningSIFACStageLibrary(sifacStageLibrary)
 	if len(library.Stages) == 0 {
 		return ErrNoSIFACStages
 	}

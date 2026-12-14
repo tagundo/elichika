@@ -38,10 +38,12 @@ _TAKE_MAX_KEYS = 100_000
 _TAKE_MAX_STREAM_BYTES = 2 * (5 << 20)
 _TAKE_CURVES = {1: 3, 2: 4, 3: 3}  # transform binding attribute (localPosition, localRotation, localScale) -> curves
 _NULL = {"m_FileID": 0, "m_PathID": 0}
-# Face clip copies on a /Member<k>/Eye or /Member<k>/Gaze lane (qa/native-mv/server/sifac_port_face.grow_lanes), see
+# Face clip copies on a /Member<k>/Eye, Gaze or Mouth lane (qa/native-mv/server/sifac_port_face.grow_lanes), see
 # _face_copies: lane track class -> (playable class, lane track name) and the playable fields a copy may set.
-_FACE_LANES = {"MemberEyeTrack": ("MemberEyeClip", "Eye"), "MemberGazeTrack": ("MemberGazeClip", "Gaze")}
-_FACE_VALUES = {"MemberEyeClip": ("index", "weight"), "MemberGazeClip": ("target", "weightForDirection")}
+_FACE_LANES = {"MemberEyeTrack": ("MemberEyeClip", "Eye"), "MemberGazeTrack": ("MemberGazeClip", "Gaze"),
+               "MemberLipSyncTrack": ("MemberLipSyncClip", "Mouth")}
+_FACE_VALUES = {"MemberEyeClip": ("index", "weight"), "MemberGazeClip": ("target", "weightForDirection"),
+                "MemberLipSyncClip": ("index", "weight")}
 # Clips per grown lane, stock ones included. Stock face lanes hold 2..59 clips and stock lip lanes about 272-281; the
 # SIFAC census (130 songs) peaks at 97 op 10 eye events and 55 op 21 gaze commands per slot.
 _FACE_MAX_CLIPS = 512
@@ -517,12 +519,12 @@ def _face_copies(stock, mod, additions, deadline):
 
     A lane is a stock MonoBehaviour whose bytes changed and whose m_Clips points at a new object. Accepted exactly
     (qa/native-mv/server/sifac_port_face.grow_lanes):
-    - the lane's stock class (its stock MonoScript's m_ClassName) is MemberEyeTrack or MemberGazeTrack; a lane of any
-      other class is left to the camera copy rule, which refuses it. It is the stock track /Member<k>/Eye or
+    - the lane's stock class (its stock MonoScript's m_ClassName) is MemberEyeTrack, MemberGazeTrack or MemberLipSyncTrack; any
+      other class is left to the camera copy rule, which refuses it. It is the stock track /Member<k>/Eye, /Member<k>/Mouth or
       /Member<k>/Gaze (its name; its stock parent a GroupTrack Member<k> under the TimelineAsset), keeps its stock
       m_GameObject, m_Script, m_Name, m_Parent and m_Children, and had at least one clip in the stock;
     - its m_Clips are the stock clips (the same playables, in order) followed by the copies, at most _FACE_MAX_CLIPS
-      in all;
+      in all. On Mouth, insertions can be interleaved in playback order, preserving stock playable order;
     - each copy TimelineClip: the keys of a stock clip; every field but _FACE_FREE and _FACE_FIXED, and the mix
       curves but their keys, equal to a stock clip of the lane (so m_ParentTrack is the lane); _FACE_FIXED exactly;
       start, duration and eases finite and >= 0, blends finite and >= -1, curve modes 0 or 1, at most
@@ -575,6 +577,11 @@ def _face_copies(stock, mod, additions, deadline):
         parent = stock_tree(_local(before.get("m_Parent")))
         root = stock_tree(_local(parent.get("m_Parent"))) if parent is not None else None
         original, clips = before["m_Clips"], after["m_Clips"]
+        if playable_class == "MemberLipSyncClip":
+            # A new pose can fall between two lyric syllables. Partition for validation only.
+            if len(clips) > _FACE_MAX_CLIPS:
+                raise ValueError(_CAMERA_COPIES)
+            clips = sorted(clips, key=lambda c: _local(c.get("m_Asset")) in additions)
         if (before.get("m_Name") != lane_name or class_name(parent) != "GroupTrack"
                 or not isinstance(parent.get("m_Name"), str) or not _FACE_MEMBER.match(parent["m_Name"])
                 or class_name(root) != "TimelineAsset"
@@ -623,6 +630,9 @@ def _face_copies(stock, mod, additions, deadline):
             index, weight = (tree.get(key) for key in values)
             if ((_schema(asset), _without(tree, *values)) not in playables or type(index) is not int or index < 0
                     or not _finite(weight, 0) or weight > 1):
+                raise ValueError(_CAMERA_COPIES)
+            if playable_class == "MemberLipSyncClip" and (index not in (1, 2, 3, 4, 5, 6, 8)
+                                                          or tree.get("paramName") != "a"):
                 raise ValueError(_CAMERA_COPIES)
             copies.add(playable)
         accepted |= copies

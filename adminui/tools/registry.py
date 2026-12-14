@@ -9,6 +9,7 @@ language (SIFAS_LANG). Option *values* are never translated — they double as t
 identifiers the tools dispatch on.
 """
 from adminui import i18n
+from adminui.tools import sifac_github
 from adminui.tools.assets_extract import character_choices as extract_characters
 from adminui.tools.assets_extract import costume_options as extract_costume_options
 from adminui.tools.assets_extract import run_extract
@@ -294,6 +295,13 @@ TOOLS = [
         "run": run_camera,
         "options": options_for("camera"),
         "fields": [_addon("livetimeline", multi=True), _BACKUP, _STOP],
+    },
+    {
+        "id": sifac_github.TOOL,
+        "label": "SIFAC GitHub test packs",
+        "description": "Private tests only. Refresh the list to see compatible song and stage packs. No archive.org upload.",
+        "run": sifac_github.run,
+        "fields": [],
     },
     {
         "id": "download_sifac_songs",

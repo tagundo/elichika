@@ -12,7 +12,10 @@ import (
 // other catalog upgrade and before the client catalogs are published. Nothing is written while no
 // song has a choice or a swapped stage.
 func applySIFACStageLinks() {
-	library := assetdata.PinnedSIFACStageLibrary()
+	if err := assetdata.LoadPrivateSIFACStages(config.RootPath); err != nil {
+		log.Println("WARNING: local SIFAC stages unavailable: ", err)
+	}
+	library := assetdata.ActiveSIFACStageLibrary()
 	if _, problems := library.SongLinks(); len(problems) != 0 {
 		for _, problem := range problems {
 			log.Println("SIFAC stage library: ", problem)

@@ -40,6 +40,7 @@ class FakeHost:
 
     def __init__(self, test):
         self.files, self.cut, self.requests, self.garbage = {}, {}, [], set()
+        self.reject_range = set()
         host = self
 
         class Serve(BaseHTTPRequestHandler):
@@ -59,7 +60,7 @@ class FakeHost:
                 start, wanted = 0, self.headers.get("Range")
                 if wanted:
                     start = int(re.fullmatch(r"bytes=(\d+)-", wanted)[1])
-                    if start >= len(data):
+                    if self.path in host.reject_range or start >= len(data):
                         self.send_error(416)
                         return
                     self.send_response(206)
@@ -279,6 +280,52 @@ class DownloadTests(unittest.TestCase):
         path.unlink()
         with self.assertRaisesRegex(songs.DownloadError, "archive.org: not a valid HTTP answer.*github: not a valid"):
             songs.download(self.manifest, self.song, self.folder, log=lambda line: None)
+
+    def test_corrupt_archive_prefix_does_not_poison_github_fallback(self):
+        self.host.publish(self.manifest, self.song, b"!" + self.data[1:], github=False)
+        self.host.publish(self.manifest, self.song, self.data, archive=False)
+        archive, github = self.host.files
+        self.host.cut[archive] = 1000
+        progress = []
+        path, fetched = songs.download(self.manifest, self.song, self.folder,
+                                       log=lambda line: None, progress=progress.append)
+        self.assertTrue(fetched)
+        self.assertEqual(path.read_bytes(), self.data)
+        self.assertEqual(self.host.requests, [(archive, None), (github, "bytes=1000-"), (github, None)])
+        self.assertEqual(sum(progress), len(self.data))
+
+    def test_corrupt_whole_part_restarts_on_the_first_host(self):
+        self.host.publish(self.manifest, self.song, self.data, github=False)
+        self.folder.mkdir()
+        (self.folder / (self.song["file"] + ".part")).write_bytes(b"!" + self.data[1:])
+        path, fetched = songs.download(self.manifest, self.song, self.folder, log=lambda line: None)
+        self.assertTrue(fetched)
+        self.assertEqual(path.read_bytes(), self.data)
+        self.assertEqual(self.host.requests, [(next(iter(self.host.files)), None)])
+
+    def test_refused_range_restarts_locally_then_reuses_verified_file(self):
+        self.host.publish(self.manifest, self.song, self.data)
+        archive = next(iter(self.host.files))
+        self.host.reject_range.add(archive)
+        self.folder.mkdir()
+        (self.folder / (self.song["file"] + ".part")).write_bytes(self.data[:1000])
+        for expected in (True, False):
+            progress = []
+            path, fetched = songs.download(self.manifest, self.song, self.folder,
+                                           log=lambda line: None, progress=progress.append)
+            self.assertEqual(fetched, expected)
+            self.assertEqual(path.read_bytes(), self.data)
+            self.assertEqual(sum(progress), len(self.data))
+            self.assertEqual(self.host.requests, [(archive, "bytes=1000-"), (archive, None)])
+
+    def test_corrupt_resume_is_retried_only_once(self):
+        self.host.publish(self.manifest, self.song, b"!" + self.data[1:], github=False)
+        self.folder.mkdir()
+        (self.folder / (self.song["file"] + ".part")).write_bytes(b"!")
+        with self.assertRaisesRegex(songs.DownloadError, 'SHA-256'):
+            songs.download(self.manifest, self.song, self.folder, log=lambda line: None)
+        self.assertEqual([r for _, r in self.host.requests], ['bytes=1-', None, None])
+        self.assertFalse(list(self.folder.iterdir()))
 
     def test_a_broken_transfer_resumes_with_a_byte_range(self):
         self.host.publish(self.manifest, self.song, self.data, github=False)

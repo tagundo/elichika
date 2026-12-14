@@ -99,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlsplit(self.path).path
         try:
+            if path == "/api/sifac-test-list":
+                return self._test_list()
             if path.startswith("/api/addon-files/"):
                 return self._api_addon_file(path[len("/api/addon-files/"):])
             if path == "/api/costume-thumbnail/plan":
@@ -201,7 +203,37 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             return self._send_json({"options": [], "error": str(exc)})
 
+    def _trial_request(self):
+        # The credential is accepted only by this local WebUI, never via URL parameters.
+        port = self.server.server_address[1]
+        host = self.headers.get("Host", "")
+        if (self.client_address[0] not in ("127.0.0.1", "::1")
+                or host not in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}")
+                or self.headers.get("Origin") != "http://" + host
+                or self.headers.get_content_type() != "application/json"):
+            return False
+        length = self.headers.get("Content-Length", "")
+        return length.isdecimal() and len(length) <= 4 and 0 < int(length) <= 4096
+
+    def _test_list(self):
+        if not self._trial_request():
+            return self._send_json({"error": "Local access only"}, status=403)
+        from adminui.tools import sifac_github
+        lang = self._lang()
+        try:
+            request = self._read_json_body()
+            source = sifac_github
+            if request.get("stages") is True:
+                from adminui.tools import sifac_stage_download
+                source = sifac_stage_download
+            choices = source.options(request["token"], lang)
+        except Exception:
+            return self._send_json({"error": i18n.tr(sifac_github.ERROR, lang)}, status=400)
+        return self._send_json(choices)
+
     def _api_run(self, tool_id):
+        if tool_id == registry.sifac_github.TOOL and not self._trial_request():
+            return self._send_json({"error": "Local access only"}, status=403)
         tool = registry.get_tool(tool_id)
         if not tool:
             return self._send_json({"error": f"unknown tool: {tool_id}"}, status=404)

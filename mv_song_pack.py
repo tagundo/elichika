@@ -457,7 +457,7 @@ def _publish(root, staged, files):
         os.close(root_fd)
 
 
-def _publish_stage_review(root, workspace, package, target, profile):
+def _publish_stage_review(root, workspace, package, target, profile, issued=None):
     review = package.stage_reviews.get(target)
     if review is None:
         return
@@ -474,8 +474,13 @@ def _publish_stage_review(root, workspace, package, target, profile):
         os.fsync(output.fileno())
     destination.parent.mkdir(parents=True, exist_ok=True)
     _destination(root, destination.relative_to(root))
-    os.replace(staged, destination)
-    _publish(root, (), [destination.relative_to(root)])
+    if issued is not None:
+        _require(not destination.exists(), "A different stage review already exists.")
+        issued[destination] = staged.stat()
+        _publish(root, [(staged, destination)], [destination.relative_to(root)])
+    else:
+        os.replace(staged, destination)
+        _publish(root, (), [destination.relative_to(root)])
 
 
 def _revision(delta):
@@ -515,7 +520,27 @@ def _recover_removals(root):
         pass  # The install does not depend on it; Remove MV finishes it next time.
 
 
-def install_package(root, path, *, target=None, expected_sha256=None):
+def _undo_files(root, issued, files):
+    """Only unlink this attempt's freshly renamed, unchanged files, never reused assets."""
+    for dest, original in issued.items():
+        relative = dest.relative_to(root)
+        _destination(root, relative)
+        if not dest.exists():
+            continue
+        actual = dest.stat()
+        size, digest = files[relative.as_posix()]
+        if (not os.path.samestat(original, actual) or actual.st_nlink != 1 or actual.st_size != size
+                or not stat.S_ISREG(actual.st_mode)):
+            return False
+        with dest.open("rb") as source:
+            if file_digest(source, "sha256").hexdigest() != digest:
+                return False
+        dest.unlink()
+    return True
+
+
+def install_package(root, path, *, target=None, expected_sha256=None, local_base_sha256=None,
+                    archived_base=None, rollback_on_error=False):
     """Install the selected archive while the calling application holds the server stopped."""
     root = Path(root).resolve(strict=True)
     with _archive(path, expected_sha256) as archive, guard(root):
@@ -526,6 +551,27 @@ def install_package(root, path, *, target=None, expected_sha256=None):
         target = _selected_target(root, archive, package, target)
         profile = package.profiles[target]
         delta, scope, picker_stage = _catalog(archive, package, target, profile)
+        _require(archived_base is None or local_base_sha256 is not None, "Missing archived MV digest.")
+        if local_base_sha256 is not None:
+            # Only an explicitly approved pair of pack + installed digest can use a local base.
+            # Ordinary file imports retain their original embedded-predecessor rules.
+            from mv_song_catalog_delta import installed_standalone_catalog, standalone_receipt_only
+            _require(expected_sha256 and set(package.profiles) == {"standalone"}
+                     and isinstance(local_base_sha256, str) and SHA256.fullmatch(local_base_sha256)
+                     and local_base_sha256 != profile.catalog.sha256, "Invalid local MV update request.")
+            if archived_base is None:
+                previous = installed_standalone_catalog(root, package.live_id, local_base_sha256)
+            else:
+                _require(isinstance(archived_base, bytes) and 0 < len(archived_base) <= MAX_JSON
+                         and sha256(archived_base).hexdigest() == local_base_sha256
+                         and standalone_receipt_only(root, package.live_id, local_base_sha256,
+                                                    pending_digest=profile.catalog.sha256, pending_pack=expected_sha256),
+                         "The archived MV catalog cannot be verified.")
+                previous = _json(archived_base)
+            _require(previous, "The installed MV catalog cannot be verified.")
+            scope.pop("predecessors", None)
+            scope.update(previous=previous, previous_sha256=local_base_sha256,
+                         required_base_sha256=local_base_sha256)
         destinations = {relative: relative for relative in profile.files}
         if target == "editor":
             if _supports_versioned_stage_motion():
@@ -544,13 +590,30 @@ def install_package(root, path, *, target=None, expected_sha256=None):
                          (reviewed_stat.st_size, reviewed_stat.st_mtime_ns, reviewed_stat.st_ctime_ns),
                          "The selected MV package has changed. Open it again to review it.")
             record = _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256)
+            if archived_base is not None:
+                record["predecessors"][local_base_sha256] = archived_base
             # Remembered before any file appears, so an install that stops halfway can still be removed.
-            mv_song_ledger.record_pending(root, package.live_id, profile.catalog.sha256, record)
-            # Commit catalog references only after every asset is in place.
-            # A retry reuses already-published assets after an interrupted install.
-            _publish(root, staged, destinations.values())
-            _publish_stage_review(root, Path(directory), package, target, profile)
-            changes = apply_delta(root, delta, install_record=record, **scope)
+            attempt = {} if rollback_on_error else None
+            issued = None
+            if rollback_on_error:
+                before = installed_catalog_digest(root, package.live_id)
+                issued = {dest: source.stat() for source, dest in staged}
+            mv_song_ledger.record_pending(root, package.live_id, profile.catalog.sha256, record, attempt=attempt)
+            try:
+                _publish(root, staged, destinations.values())
+                _publish_stage_review(root, Path(directory), package, target, profile, issued)
+                changes = apply_delta(root, delta, install_record=record, **scope)
+            except Exception:
+                # SQLite rolls back catalog + decks. A killed process leaves a resumable pending row.
+                # Inconclusive cleanup also preserves the row instead of guessing ownership.
+                if attempt and attempt.get("new"):
+                    try:
+                        mv_song_ledger.cancel_new_attempt(
+                            root, package.live_id, profile.catalog.sha256, record["pack_sha256"], before,
+                            lambda: _undo_files(root, issued, record["files"]))
+                    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+                        pass
+                raise
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target,
             "pickerStageId": picker_stage, "nativeDifficultyId": package.stage_id, "filesAdded": len(staged),

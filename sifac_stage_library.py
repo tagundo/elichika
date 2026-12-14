@@ -265,7 +265,7 @@ def _validate_stage(stage):
 
 def validate(manifest):
     """Raise ValueError with a reason unless manifest follows the schema-1 rules."""
-    _keys(manifest, LIBRARY_KEYS, (), "manifest")
+    _keys(manifest, LIBRARY_KEYS, ("local_only",), "manifest")
     if _integer(manifest["schema"], "schema") != SCHEMA:
         raise ValueError(f"unsupported schema {manifest['schema']}")
     item = _string(manifest["archive_item"], "archive_item")
@@ -286,7 +286,10 @@ def validate(manifest):
         raise ValueError("stages must be an array")
     if len(stages) > MAX_STAGES:
         raise ValueError(f"too many stages ({len(stages)}, at most {MAX_STAGES})")
-    if stages and not item and not tag:
+    if "local_only" in manifest:
+        if manifest["local_only"] is not True or item or tag or manifest["archive_session"]:
+            raise ValueError("local_only must be true with no remote hosts or archive session")
+    elif stages and not item and not tag:
         raise ValueError("stages are listed but neither archive_item nor github_release_tag is set")
     ids, sources = set(), set()
     for index, stage in enumerate(stages):
@@ -316,6 +319,7 @@ def dump_manifest(manifest):
         "archive_item": manifest["archive_item"],
         "archive_session": manifest["archive_session"],
         "github_release_tag": manifest["github_release_tag"],
+        **({"local_only": True} if manifest.get("local_only") else {}),
         "stages": [entry(stage) for stage in manifest["stages"]],
     }
     return (json.dumps(ordered, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
@@ -588,6 +592,8 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
 
     result = {"schema": SCHEMA, "archive_item": item, "archive_session": session, "github_release_tag": tag,
               "stages": [current[stage_id] for stage_id in sorted(current)]}
+    if manifest.get("local_only"):
+        result["local_only"] = True
     validate(result)
     _check_new_out(out)
 
@@ -671,6 +677,9 @@ def next_steps(out, entries, manifest=DEFAULT_MANIFEST):
     one on as arguments unless interactive comments are on). The last step changes to the
     repository folder, where the manifest is checked and committed."""
     item, tag = entries["archive_item"], entries["github_release_tag"]
+    if not item and not tag:
+        return (f"Local files only. Verify SHA256SUMS in {_shell_path(out)}. Install the verified files "
+                "under their pack_name in the server pack cache and embed the matching manifest.")
     relocating = any(entry["folder"] == "relocate" for entry in entries["upload"])
     shown = _shell_path(out)
     lines = [f"Next steps (docs/sifac_stage_library.ko.md). {shown}/files holds this run's new or updated stage files, "

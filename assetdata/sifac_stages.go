@@ -123,6 +123,7 @@ type SIFACStageLibrary struct {
 	// recognize the maintainer's item by identifier, elichikaaccount and this pinned value.
 	ArchiveSession   string       `json:"archive_session"`
 	GitHubReleaseTag string       `json:"github_release_tag"`
+	LocalOnly        bool         `json:"local_only,omitempty"`
 	Stages           []SIFACStage `json:"stages"`
 }
 
@@ -251,7 +252,7 @@ func ParseSIFACStageLibrary(data []byte) (SIFACStageLibrary, error) {
 	if bytes.HasPrefix(data, []byte("\xef\xbb\xbf")) {
 		return library, errors.New("manifest starts with a byte order mark")
 	}
-	fields, err := strictJSONObject(data, sifacLibraryKeys, nil)
+	fields, err := strictJSONObject(data, sifacLibraryKeys, []string{"local_only"})
 	if err != nil {
 		return library, err
 	}
@@ -299,7 +300,13 @@ func ParseSIFACStageLibrary(data []byte) (SIFACStageLibrary, error) {
 	if len(entries) > SIFACStageMaxStages {
 		return library, fmt.Errorf("too many stages (%d, at most %d)", len(entries), SIFACStageMaxStages)
 	}
-	if len(entries) != 0 && library.ArchiveItem == "" && library.GitHubReleaseTag == "" {
+	if raw, ok := fields["local_only"]; ok {
+		if string(raw) != "true" || library.ArchiveItem != "" || library.GitHubReleaseTag != "" || library.ArchiveSession != "" {
+			return library, errors.New("local_only must be true with no remote hosts or archive session")
+		}
+		library.LocalOnly = true
+	}
+	if !library.LocalOnly && len(entries) != 0 && library.ArchiveItem == "" && library.GitHubReleaseTag == "" {
 		return library, errors.New("stages are listed but neither archive_item nor github_release_tag is set")
 	}
 	library.Stages = make([]SIFACStage, 0, len(entries))

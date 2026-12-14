@@ -66,6 +66,31 @@ def _remove_stale(folder, manifest):
     return sorted(removed)
 
 
+BLOCKED_STAGE = "Restore the song’s own stage and restart the server before updating."
+BLOCKED_EDIT = "Installed MV data changed. Check the installation before updating."
+BLOCKED_DB = "Cannot verify the local MV database. Check the installation."
+
+
+def blocker(root, live_id, current, snapshot=None):
+    """Do not download an update which would predictably fail after the server stops."""
+    ensure_repo_on_path()
+    import sqlite3
+    import sifac_stage_links
+    import mv_song_catalog_delta as catalog
+    try:
+        sifac_stage_links.require_own_stage(root, live_id)
+        if current:
+            if snapshot is None:
+                snapshot = catalog.installed_standalone_catalog(root, live_id, current)
+            if snapshot is not None and not catalog.matches_installed_song(root, live_id, current, snapshot):
+                return BLOCKED_EDIT
+    except ValueError as error:
+        return BLOCKED_STAGE if str(error) == sifac_stage_links.OWN_STAGE_FIRST else BLOCKED_DB
+    except (sqlite3.Error, OSError):
+        return BLOCKED_DB
+    return None
+
+
 def _state(root, song):
     ensure_repo_on_path()
     import mv_song_catalog_delta
@@ -73,9 +98,9 @@ def _state(root, song):
         digest = mv_song_catalog_delta.installed_catalog_digest(root, song["live_id"])
     except Exception:  # noqa: BLE001 - a damaged catalog: show the song, the install decides
         return "unknown"
-    if digest is None:
-        return "missing"
-    return "installed" if digest in song["catalogs"] else "update"
+    if digest in song["catalogs"]:
+        return "installed"
+    return blocker(root, song["live_id"], digest) or ("missing" if digest is None else "update")
 
 
 def _megabytes(size):
@@ -88,9 +113,12 @@ def options(params):
     if manifest is None:
         raise ValueError(i18n.tr(NONE_PUBLISHED, lang))
     root = _root()
+    def label(song):
+        state = _state(root, song)
+        return i18n.tr(STATES.get(state, state), lang)
     return [{"value": str(song["live_id"]),
              "label": f"{song['title']} · MV {song['live_id']} · {_megabytes(song['size'])} · "
-                      + i18n.tr(STATES[_state(root, song)], lang)}
+                      + label(song)}
             for song in manifest["songs"]]
 
 
@@ -121,6 +149,30 @@ class _Progress:
             self.job.progress(self.done, self.total)
 
 
+def install_verified(root, path, song, *, clean=False, log=None, **options):
+    """Shared by the public list and the private channel under the server stop."""
+    ensure_repo_on_path()
+    import mv_song_pack
+    result = mv_song_pack.install_package(root, path, expected_sha256=song["sha256"],
+                                          rollback_on_error=True, **options)
+    if _state(root, song) != "installed":
+        raise ValueError("Installed catalog verification failed")
+    if clean is True:
+        import mv_song_cleanup
+        import sqlite3
+        import mv_song_catalog_delta as catalog
+        try:
+            digest = catalog.installed_catalog_digest(root, song["live_id"])
+            if digest in song["catalogs"]:
+                result["retiredBytes"] = mv_song_cleanup.prune(root, song["live_id"], digest)
+                if log:
+                    log(i18n.tr("Unused MV files removed") + f" · {_megabytes(result['retiredBytes'])}")
+        except (OSError, sqlite3.Error, RuntimeError, TypeError, ValueError, KeyError):
+            if log:
+                log(i18n.tr("MV installed. Some older files were kept."))
+    return result
+
+
 def run(job, params):
     lang = params.get("lang")
     library = _library()
@@ -139,7 +191,12 @@ def run(job, params):
     todo, failed, unsupported, current = [], [], [], 0
     for song in chosen:
         label = f"{song['title']} (MV {song['live_id']})"
-        if _state(root, song) == "installed":
+        state = _state(root, song)
+        if state not in ("installed", "missing", "update"):
+            failed.append(label)
+            job.log(label + " · " + i18n.tr(STATES.get(state, state), lang))
+            continue
+        if state == "installed":
             current += 1
             job.log(label + ": " + i18n.tr("already installed", lang))
             continue
@@ -173,14 +230,13 @@ def run(job, params):
     installed = []
     if ready:
         ensure_repo_on_path()
-        import mv_song_pack
         managed = serverctl._controller is not None
         with installation_server(job.log, stop=True, restart=managed):
             for song, path, label in ready:
                 if job.should_stop():
                     break
                 try:
-                    mv_song_pack.install_package(root, path, expected_sha256=song["sha256"])
+                    install_verified(root, path, song, clean=params.get("clean"), log=job.log)
                 except (ValueError, OSError, RuntimeError) as error:
                     failed.append(label)
                     job.log(label + ": " + i18n.tr("install failed", lang) + ": " + i18n.tr(str(error), lang))

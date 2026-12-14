@@ -980,3 +980,67 @@ _MV_DOWNLOAD_STRINGS = {
 for _source, _values in _MV_DOWNLOAD_STRINGS.items():
     for _lang, _text in zip(("ko", "ja"), _values):
         _TABLES[_lang].setdefault(_source, _text)
+
+# Private SIFAC GitHub trial builds only.
+_GITHUB_TRIAL_STRINGS = {
+    "After installation, remove verified unused files from older versions of this song.": [
+        "설치 후 이 곡의 이전 버전에서 더 이상 쓰지 않는 것으로 확인된 파일 정리",
+        "インストール後、この曲の旧版で使われた不要なファイルを確認して削除"],
+    "Unused MV files removed": ["미사용 MV 파일 정리", "未使用のMVファイルを削除"],
+    "MV installed. Some older files were kept.": ["MV 설치 완료. 이전 파일 일부를 보존했습니다.", "MVのインストール完了。旧ファイルの一部を残しました。"],
+    "Download source": ["다운로드 목록 선택", "ダウンロード元"],
+    "Built-in list": ["기본 목록", "標準リスト"],
+    "Register alternate stage": ["전환용 무대 등록", "切り替え用ステージを登録"],
+    "Show reversible stage choices": ["전환용 무대만 보기", "切り替え用ステージのみ表示"],
+    "Requires the matching base song. Register a stage, then choose it in SIFAC stages and restart the server.": [
+        "해당 곡의 기본 버전이 필요합니다. 무대 등록 후 서버 관리의 SIFAC stages에서 선택하고 서버를 재시작하세요.",
+        "対応する基本曲が必要です。登録後、サーバー管理の SIFAC stages で選択して再起動してください。"],
+    "Stage registered. Select it under SIFAC stages and restart the server.": [
+        "무대를 등록했습니다. 서버 관리의 SIFAC stages에서 선택한 뒤 서버를 재시작하세요.",
+        "登録しました。SIFAC stages で選択してサーバーを再起動してください。"],
+    "The private stage list or installed stage data could not be verified.": [
+        "비공개 무대 목록 또는 설치된 무대 정보를 확인할 수 없습니다.",
+        "非公開ステージのリストまたはインストール情報を確認できません。"],
+    "Private GitHub": ["비공개 GitHub", "非公開 GitHub"],
+    "Available {ready} / {total}": ["총 {total}개 중 {ready}개 설치 가능", "{total}件中{ready}件がインストール可能"],
+    "Restore the song’s own stage and restart the server before updating.": [
+        "서버 관리의 SIFAC stages에서 원래 무대로 되돌리고 서버를 한 번 재시작하세요.",
+        "サーバー管理の SIFAC stages で元のステージに戻し、サーバーを再起動してください。"],
+    "Installed MV data changed. Check the installation before updating.": [
+        "설치한 곡 정보가 변경됐습니다. 업데이트 전에 설치 상태를 확인하세요.",
+        "登録済みの曲情報が変更されています。更新前にインストールの状態を確認してください。"],
+    "Cannot verify the local MV database. Check the installation.": [
+        "기기의 MV 데이터베이스를 확인할 수 없습니다. 설치 상태를 확인하세요.",
+        "端末のMVデータベースを検証できません。インストールの状態を確認してください。"],
+    "Showing the last verified list. Reconnect and refresh before installing.": [
+        "마지막으로 검증한 목록입니다. 설치하려면 연결과 권한을 확인하고 새로고침하세요.",
+        "前回検証したリストです。接続と権限を確認してから更新してください。"],
+    "SIFAC GitHub test packs": ["SIFAC GitHub 시험 팩", "SIFAC GitHub テストパック"],
+    "Private tests only. Refresh the list to see compatible song and stage packs. No archive.org upload.": [
+        "비공개 시험용입니다. 목록을 새로고침해 설치 가능한 곡과 무대를 확인하세요. archive.org에는 업로드하지 않습니다.",
+        "非公開テスト用です。リストを更新して対応曲とステージを確認してください。archive.org へのアップロードはありません。"],
+    "Open this panel on the server device.": [
+        "서버를 실행하는 기기에서 이 화면을 여세요.", "サーバーを実行中の端末で開いてください。"],
+    "Refresh private list": ["비공개 목록 새로고침", "非公開リストを更新"],
+    "GitHub fine-grained token": ["GitHub 세부 권한 토큰", "GitHub きめ細かなアクセストークン"],
+    "Use Contents read access to tagundo/SIFAS-Client only. The token is not saved.": [
+        "인증된 환경에서는 비워 두세요. 필요한 경우 tagundo/SIFAS-Client에만 Contents 읽기 권한을 부여하세요. 토큰은 저장하지 않습니다.",
+        "認証済みの環境では空欄にしてください。必要なら tagundo/SIFAS-Client の Contents 読み取り専用権限を使います。トークンは保存しません。"],
+    "Song and stage": ["곡과 무대", "楽曲とステージ"],
+    "1320 needs B40R for glint rotation. B41 only switches 0230 from B35 st011.": [
+        "1320 반사점 회전에는 B40R이 필요합니다. B41은 0230 B35 st011에서 st005로 전환할 때만 사용하세요.",
+        "1320の反射点の回転にはB40Rが必要です。B41は0230 B35 st011からst005への切り替え専用です。"],
+    "Could not load the test list.": ["시험 목록을 읽지 못했습니다.", "テストリストを読み込めません。"],
+    "GitHub could not read the private test files. Check repository access and token expiry.": [
+        "비공개 시험 파일을 읽지 못했습니다. 저장소 권한과 토큰 만료일을 확인하세요.",
+        "非公開ファイルを取得できません。リポジトリ権限とトークンの有効期限を確認してください。"],
+    "The test list changed. Refresh it and select a pack again.": [
+        "시험 목록이 바뀌었습니다. 새로고침 후 팩을 다시 선택하세요.",
+        "テストリストが変更されました。更新して選び直してください。"],
+    "New installation": ["신규 설치", "新規インストール"],
+    "Compatible update": ["업데이트 가능", "更新可能"],
+    "Incompatible with this installation": ["현재 설치 상태와 호환되지 않음", "現在の状態ではインストール不可"],
+}
+for _source, _values in _GITHUB_TRIAL_STRINGS.items():
+    for _lang, _text in zip(("ko", "ja"), _values):
+        _TABLES[_lang].setdefault(_source, _text)

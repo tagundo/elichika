@@ -192,6 +192,52 @@ class MultiplePredecessorsTest(unittest.TestCase):
         with sqlite3.connect(self.gl / MASTER) as db:
             self.assertEqual(db.execute("SELECT bgm_path FROM m_live WHERE live_id=1").fetchone(), ("other",))
 
+    def _mapped_update(self):
+        with sqlite3.connect(self.gl / MASTER) as db:
+            db.execute("CREATE TABLE m_live_member_mapping (mapping_id INTEGER, member_master_id INTEGER, "
+                       "position INTEGER NOT NULL, card_position INTEGER NOT NULL, suit_master_id INTEGER, "
+                       "PRIMARY KEY(mapping_id, member_master_id), UNIQUE(mapping_id, position), "
+                       "UNIQUE(mapping_id, card_position))")
+            db.execute("INSERT INTO m_live_member_mapping VALUES (1,101,1,1,2)")
+        for snapshot, order in [(self.intermediate, [(1, 1), (2, 2), (3, 3)]),
+                                (self.latest, [(3, 2), (2, 3), (1, 1)])]:
+            entry = {"columns": ["mapping_id", "member_master_id", "position", "card_position", "suit_master_id"],
+                     "primaryKey": ["mapping_id", "member_master_id"],
+                     "rows": [[None, [LIVE_ID, member, pos, card, member + 1000]]
+                              for member, (pos, card) in enumerate(order, 101)]}
+            snapshot["catalogs"][MASTER]["m_live_member_mapping"] = entry
+        self.r2, self.r3 = digest(self.intermediate), digest(self.latest)
+        self.options = {"catalog_sha256": self.r3, "predecessors": {self.r2: self.intermediate, self.r1: self.old}}
+        apply_delta(self.root, self.intermediate, catalog_sha256=self.r2)
+
+    def _mapping(self):
+        with sqlite3.connect(self.gl / MASTER) as db:
+            return db.execute("SELECT rowid,* FROM m_live_member_mapping ORDER BY mapping_id,member_master_id").fetchall()
+
+    def test_member_position_swap_and_card_cycle_preserve_row_ids(self):
+        with guard(self.root):
+            self._mapped_update()
+            before = self._mapping()
+            apply_delta(self.root, self.latest, dry_run=True, **self.options)
+            self.assertEqual(self._mapping(), before)
+            self.assert_upgrade_and_retry(2)
+            after = self._mapping()
+            self.assertEqual(after[0], before[0])
+            self.assertEqual([(r[:3], r[-1]) for r in after], [(r[:3], r[-1]) for r in before])
+            self.assertEqual([r[3:5] for r in after[1:]], [(3, 2), (2, 3), (1, 1)])
+
+    def test_conflicting_member_aborts_the_entire_position_swap(self):
+        with guard(self.root):
+            self._mapped_update()
+            with sqlite3.connect(self.gl / MASTER) as db:
+                db.execute("UPDATE m_live_member_mapping SET suit_master_id=5 WHERE member_master_id=103")
+            before = self._mapping()
+            with self.assertRaisesRegex(ValueError, "Conflicting installed row"):
+                apply_delta(self.root, self.latest, **self.options)
+            self.assertEqual(self._mapping(), before)
+            self.assertEqual(installed_catalog_digest(self.root, LIVE_ID), self.r2)
+            self.assertEqual(self.timeline(), ("timeline2",))
+
     def test_no_receipt_uses_exact_pinned_legacy_snapshot(self):
         with guard(self.root):
             apply_delta(self.root, self.old)

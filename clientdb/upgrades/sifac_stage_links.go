@@ -10,7 +10,7 @@ package upgrades
 // the choices:
 //
 //   - A song set to a stage whose link lists it (a gate-passing build of that song on that stage,
-//     built from the installed version: link base == MV install receipt digest) plays that build:
+//     matching receipt or a proven metadata-only revision) plays that build:
 //     the song's stage row and Timeline rows name the link files (whole files, metapack NULL), with
 //     the build's dependency rows, its packages' mappings, versions and m_asset_pack rows. iOS
 //     catalogs, masterdata rows and the song's own pack files are not changed.
@@ -611,7 +611,7 @@ func readSIFACStageSong(tx *sql.Tx, link assetdata.SIFACStageSongLink) (sifacSta
 	case err != nil:
 		return song, err
 	}
-	if !digest.Valid || digest.String != link.Base {
+	if !digest.Valid || !stageMatchesReceipt(tx, link.LiveID, link.Base, digest.String) {
 		return song, sifacStageRefuse("the installed MV is another version than the one the stage build was made from")
 	}
 	rows, err := tx.Query(`SELECT a.id, a.timeline, a.live_stage_master_id, s.stage_model_asset_path
@@ -1037,6 +1037,11 @@ func SIFACStageOffers(glDir string, library assetdata.SIFACStageLibrary) ([]SIFA
 		}
 	}
 	offers := map[int64]*SIFACStageSongOffer{}
+	type version struct {
+		live int64
+		base string
+	}
+	checked := map[version]bool{}
 	for _, stage := range library.Stages {
 		for _, song := range links[stage.ID] {
 			digest, ok := installed[song.LiveID]
@@ -1048,7 +1053,13 @@ func SIFACStageOffers(glDir string, library assetdata.SIFACStageLibrary) ([]SIFA
 				offer = &SIFACStageSongOffer{LiveID: song.LiveID, Applied: applied[song.LiveID]}
 				offers[song.LiveID] = offer
 			}
-			if song.Base == digest {
+			key := version{song.LiveID, song.Base}
+			matches, known := checked[key]
+			if !known {
+				matches = stageMatchesReceipt(db, song.LiveID, song.Base, digest)
+				checked[key] = matches
+			}
+			if matches {
 				offer.Stages = append(offer.Stages, stage.ID)
 			} else {
 				offer.Other = append(offer.Other, stage.ID)

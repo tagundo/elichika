@@ -2332,5 +2332,149 @@
         }
       ]
     }
+  },
+  {
+    "name": "private_pinned",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "",
+      "github_release_tag": "",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": true
+    }
+  },
+  {
+    "name": "private_number",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "",
+      "github_release_tag": "",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": 1
+    }
+  },
+  {
+    "name": "private_false",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "",
+      "github_release_tag": "",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": false
+    }
+  },
+  {
+    "name": "private_null",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "",
+      "github_release_tag": "",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": null
+    }
+  },
+  {
+    "name": "private_mixed",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "",
+      "github_release_tag": "stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": true
+    }
+  },
+  {
+    "name": "private_session",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "11111111111111111111111111111111",
+      "github_release_tag": "",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ],
+      "local_only": true
+    }
   }
 ]

@@ -236,7 +236,7 @@ def _write(root, action):
     return changed
 
 
-def record_pending(root, live_id, digest, record):
+def record_pending(root, live_id, digest, record, *, attempt=None):
     """Before an install publishes its files: remember them, so an interrupted install can be removed.
 
     Nothing is written when the GL masterdata is absent (a test runtime without a catalog) or when
@@ -246,12 +246,33 @@ def record_pending(root, live_id, digest, record):
     values = _values(live_id, digest, "pending", record, record.get("catalog"))
 
     def action(connection):
+        current = None
         if _exists(connection, "main", INSTALLS):
             current = _current(connection, "main", live_id, digest)
             if current is not None and current["state"] == "installed":
                 return False
+        if attempt is not None:
+            attempt["new"] = current is None
         ensure_tables(connection)
         return _upsert(connection, "main", live_id, digest, values)
+
+    return _write(root, action)
+
+
+def cancel_new_attempt(root, live_id, digest, pack_hash, before, undo_files):
+    """Only undo a still-pending attempt. A successful COMMIT always wins, even after an I/O error."""
+    from mv_song_catalog_delta import _installed_digest
+
+    def action(connection):
+        current = _current(connection, "main", live_id, digest)
+        if (not current or current["state"] != "pending" or current["pack_sha256"] != pack_hash
+                or before == digest or _installed_digest(connection, live_id) != before):
+            return False
+        if not undo_files():
+            return False
+        connection.execute(f"DELETE FROM {INSTALLS} WHERE live_id=? AND digest=? AND state='pending'",
+                           (live_id, digest))
+        return True
 
     return _write(root, action)
 
