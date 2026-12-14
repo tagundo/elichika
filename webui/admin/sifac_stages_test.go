@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,7 +102,12 @@ func sifacPageEnv(t *testing.T) (string, *gin.Engine) {
 	// The router's template functions (router/router.go).
 	engine.SetFuncMap(template.FuncMap{"noescape": func(s string) template.HTML { return template.HTML(s) },
 		"T": func(lang, text string) string { return i18n.T(lang, text) }})
-	engine.LoadHTMLFiles("logged_in_admin.html")
+	// CI launches the test binary from the initialized server directory.
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test source")
+	}
+	engine.LoadHTMLFiles(filepath.Join(filepath.Dir(source), "logged_in_admin.html"))
 	engine.GET("/webui/admin/sifac_stages", SIFACStages)
 	engine.GET("/webui/admin/sifac_stage_thumbnail", SIFACStageThumbnail)
 	engine.POST("/webui/admin/set_sifac_stage", SetSIFACStage)

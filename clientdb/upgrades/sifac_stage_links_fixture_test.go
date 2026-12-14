@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -125,7 +126,12 @@ func sifacLinkTableRows(t *testing.T, path, table string, columns []string) []st
 }
 
 func TestSIFACStageLinksProducerFixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "sifac_stage_link_swap.json"))
+	// CI launches the test binary from the initialized server directory.
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test source")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(source), "..", "..", "tests", "fixtures", "sifac_stage_link_swap.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
