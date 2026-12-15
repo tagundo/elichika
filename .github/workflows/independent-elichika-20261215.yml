@@ -93,7 +93,7 @@ jobs:
           a, b = [(base / n).read_bytes() for n in ("verified.apk", "app.apk")]
           assert hashlib.sha256(a).hexdigest() == "ebd84e83bba607edc77b79d52b8e83a6edaac1e0d2e3c48979c0f211f3d5935d"
           def table(blob):
-              assert blob[-22:-18] == b"PK\\x05\\x06" and blob[-2:] == bytes(2)
+              assert blob[-22:-18] == bytes.fromhex("504b0506") and blob[-2:] == bytes(2)
               return struct.unpack_from("<I", blob, len(blob) - 6)[0]
           old, new = table(a), table(b)
           assert a[:old] == b[:old] and a[old:-6] == b[new:-6]
