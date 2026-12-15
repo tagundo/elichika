@@ -8,25 +8,25 @@
     "songs": "77c39cdadc84688161afe1ed8e5c54b9",
     "stages": "a1e99ac225c5b802d1af00620c492567"
   },
-  "source": "a60e8e6011b64250869a2b3f9a08d1485e4ec443",
+  "source": "97bea453ad0c6f131a414555a6a62c09313f6448",
   "files": [
     {
       "song": {
-        "live_id": 94470,
-        "title": "One More Sunshine Story · st101 · B40",
-        "file": "sifacsong_94470_0b75f36162def012.sifasmv",
-        "size": 29313855,
-        "sha256": "0b75f36162def012bfcf52e9dbf8cffc79d10be8d9a4b13e656ef1dc1cbe9dd5",
-        "md5": "ccc3f8155138315c1a0d461431377cb3",
+        "live_id": 94370,
+        "title": "Daydream Warrior · st101 · B40",
+        "file": "sifacsong_94370_bcbf5dc7d7f092c4.sifasmv",
+        "size": 81996276,
+        "sha256": "bcbf5dc7d7f092c40078fdbad15de3444a3605766b53c0d79b5906244232420f",
+        "md5": "6ba3cdbf59f1492cd946ff287afe2064",
         "catalogs": [
-          "093e7b6742ef77edcc8881dc2a110e68f057124f58d52ce2b4e4a06d215372ef"
+          "1684b62971fb9e2874a3b622bacd639e17e1ff4d22eb8d0acd001ad75cdadd62"
         ],
         "stages": []
       },
       "replaces": [
-        "5f490e715a63a63f7dad2435100fcc80c88dcd50bf6566a7992a06b26261d958",
-        "ac8a5f8e8b929e29bfec22d8614dfd1e96812269d9e223b30b7946a1f0b71917",
-        "fd0ecddb908ee395d457ea0fb81525cc5420d74e267bbf54b99c70615e28aa9c"
+        "2ecdd29c9d20a96d7c1b3e7ee235797f603559c107375d5451835a20cc786dc6",
+        "533448f7a0f0581b20e6c179ced8d23ccd34b21a28cfbf60cfe42be9594b1c28",
+        "8c353c77a13194b27a3cad71cfe456ad5c4ba4e36d186fc369e6008c394a794f"
       ],
       "fresh": true
     }
