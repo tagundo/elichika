@@ -1,0 +1,21 @@
+name: Request the SIFAC Archive trial APK
+on:
+  push:
+    branches: [codex/sifac-archive-apk-20261215]
+    paths: [.github/workflows/request-archive-trial-apk.yml]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  request:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/sifac-archive-apk-20261215' && github.run_attempt == 1
+    steps:
+      - name: Dispatch the regular artifact-only build without a release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api repos/tagundo/elichika/commits/$GITHUB_SHA --jq '.parents[0].sha')" = "1c5cb256245c677c04043a660691ae665d4f81d2"
+          test "$(gh api repos/tagundo/elichika/commits/$GITHUB_REF_NAME --jq '.sha')" = "$GITHUB_SHA"
+          gh workflow run android.yml --repo tagundo/elichika --ref "$GITHUB_REF_NAME" -f build_version=2026.12.15.1
