@@ -139,7 +139,8 @@ def main(mode):
         if mode == "publish":
             ia.upload(plan, folder, actions, TEMP/"ia/bin/ia", os.environ, account)
         if mode == "confirm":
-            ia.confirm(plan, folder, ia.default_opener(), ia.load_account(account))
+            from sifac_trial_ranges import verify
+            ia.confirm(plan, folder, ia.default_opener(), ia.load_account(account), readback=verify)
     if mode == "confirm":
         print("Every trial file was read from its public URL and verified.")
 

@@ -635,7 +635,7 @@ def listing_state(remote, plan, md5s, account):
 
 
 def confirm(plan, directory, opener, account, sleep=time.sleep, clock=time.monotonic,
-            interval=CONFIRM_INTERVAL, timeout=CONFIRM_TIMEOUT):
+            interval=CONFIRM_INTERVAL, timeout=CONFIRM_TIMEOUT, *, readback=None):
     """Wait until archive.org lists every plan file in an item that the account of the keys
     created, then download each from the URL Elichika uses and check its size and SHA-256."""
     md5s = verify_folder(plan, directory)
@@ -651,10 +651,10 @@ def confirm(plan, directory, opener, account, sleep=time.sleep, clock=time.monot
         sleep(interval)
     print(f"archive.org item {plan['item']} lists every {NOUN} file, with the ownership markers and the account of the keys")
     for stage in plan["stages"]:
-        if stage.get("on_archive") is True:
+        if readback is None and stage.get("on_archive") is True:
             print(f"{stage['file']}: was on archive.org before this run (listing checked); not downloaded again")
             continue
-        download(opener, stage["archive_url"], stage)
+        (readback or download)(opener, stage["archive_url"], stage)
         print(f"{stage['file']}: archive.org serves the pinned {stage['size']} bytes")
 
 
