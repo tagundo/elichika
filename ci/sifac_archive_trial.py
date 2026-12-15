@@ -14,7 +14,8 @@ import sifac_stage_links as links
 
 TEMP = Path(os.environ["RUNNER_TEMP"])
 ROOT = TEMP / "sifac-publish"
-DATA = json.loads(Path("trial/input.json").read_bytes())
+BATCH = Path("trial/batch.json")
+DATA = json.loads((BATCH if BATCH.is_file() else Path("trial/input.json")).read_bytes())
 KINDS = ("songs", "stages")
 
 
@@ -40,6 +41,32 @@ def save(doc, name, kind):
 def prepare():
     for kind in KINDS:
         (ROOT/kind).mkdir(parents=True)
+    if BATCH.is_file():
+        from adminui.tools import sifac_archive as archive
+        active = json.loads(Path("trial/active.json").read_bytes())
+        original = json.loads(Path("trial/input.json").read_bytes())
+        assert DATA["schema"] == 2 and 1 <= len(DATA["files"]) <= 8
+        assert DATA["items"] == original["items"] and DATA["sessions"] == original["sessions"]
+        installed_ids = {row["song"]["live_id"] for row in active["songs"]}
+        for row in DATA["files"]:
+            song = row["song"]
+            assert song["live_id"] not in installed_ids and row["fresh"]
+            installed_ids.add(song["live_id"])
+            src = TEMP / song["sha256"]
+            actual = archive.trial.describe(src, "", True)
+            del actual["path"]
+            assert actual == row
+            with zipfile.ZipFile(src) as z:
+                assert z.testzip() is None
+                files = json.loads(z.read("manifest.json"))["targets"]["standalone"]["files"]
+                for info in files.values():
+                    raw = z.read("payload/" + info["sha256"])
+                    assert len(raw) == info["bytes"] and ia._sha256_hex(raw) == info["sha256"]
+            shutil.copyfile(src, ROOT/"songs"/song["file"])
+            active["songs"].append(row)
+        archive.parse(json.dumps(active).encode())
+        save(manifest("songs", [r["song"] for r in DATA["files"]]), "fresh.json", "songs")
+        return
     pair, base, upgrade, second = DATA["files"]
     stage = DATA["pair"]["stage"]
     assert pair["song"]["sha256"] == DATA["pair"]["pack"]
@@ -74,12 +101,14 @@ def prepare():
 
 
 def plans():
-    for kind in KINDS:
+    for kind in (("songs",) if BATCH.is_file() else KINDS):
         ia.select(kind)
         lib = ia.library
         if kind == "songs":
             doc = lib.load_manifest(ROOT/"fresh.json")
-            entries = doc["songs"] + lib.load_manifest(ROOT/"upgrade.json")["songs"]
+            entries = list(doc["songs"])
+            if not BATCH.is_file():
+                entries.extend(lib.load_manifest(ROOT/"upgrade.json")["songs"])
         else:
             doc = lib.load_manifest(ROOT/"stages.json")
             entries = doc["stages"] + links.link_files(doc)

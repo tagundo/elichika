@@ -1,4 +1,4 @@
-"""Fetch the four pinned trial inputs with expiring, file-specific download links.
+"""Fetch the pinned trial inputs with expiring, file-specific download links.
 
 No repository credential is needed here. Only the runner can open the short-lived
 transfer envelope. There are no Archive credentials in this job step.
@@ -17,7 +17,8 @@ import urllib.request
 
 TEMP = Path(os.environ["RUNNER_TEMP"])
 KEY = TEMP/"trial.pem"
-DATA = json.loads(Path("trial/input.json").read_bytes())
+BATCH = Path("trial/batch.json")
+DATA = json.loads((BATCH if BATCH.is_file() else Path("trial/input.json")).read_bytes())
 
 
 def prepare():
