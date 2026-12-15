@@ -1,0 +1,31 @@
+name: Identify Android dependency failures
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/sifac-gradle-diagnosis.yml]
+permissions:
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Summarize the failed Gradle task from the public build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/tagundo/elichika/actions/jobs/152166286456/logs > "$RUNNER_TEMP/gradle.log"
+          python3 -I - <<'PY'
+          import os,re
+          from pathlib import Path
+          lines = Path(os.environ['RUNNER_TEMP'], 'gradle.log').read_text(errors='replace').splitlines()
+          for line in lines:
+              if "2026-12-15T01:15:" not in line and "2026-12-15T01:14:5" not in line:
+                  continue
+              if not re.search("Exception|Error|Could not|failed|status code|not found|Plugin |not resolve|No space|Couldn.t|Caused by|> [A-Z]|problem occurred|not download|HTTP [45]",line):
+                  continue
+              if re.search("token|secret|password|authorization|credential|environment|[Kk]eystore|signing",line,re.I):
+                  continue
+              line = re.sub(r'https?://([^/? ]+)[^ ]*', r'[host: \1]', line)
+              print('Gradle', line[28:205])
+          PY
