@@ -131,5 +131,9 @@
         ]
       }
     }
+  },
+  "sessions": {
+    "songs": "77c39cdadc84688161afe1ed8e5c54b9",
+    "stages": "a1e99ac225c5b802d1af00620c492567"
   }
 }
