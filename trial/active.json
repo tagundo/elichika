@@ -55,5 +55,59 @@
       ]
     }
   ],
-  "stages": []
+  "stages": [
+    {
+      "id": "st005",
+      "source": "st005_SIFAC",
+      "version": 1,
+      "platform": "android",
+      "pack_name": "sifacstage_st005_v1_ab1685c34e9f2f73",
+      "file": "sifacstage_st005_v1_ab1685c34e9f2f73.bin",
+      "size": 43763355,
+      "sha256": "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+      "link": {
+        "format": "elichika.sifac-stage-link/1",
+        "stage_sha256": "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+        "songs": [
+          {
+            "live_id": 93230,
+            "base": "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df",
+            "gates": "3fd5f61e9931072328a2c9392802ff8b5765533b2fd650637daa020ab8a6ed1c",
+            "assets": [
+              [
+                "live_timeline",
+                "b7724ab6",
+                "mvstudio_286fa786265ebda4_1d15d25ae310",
+                2475516,
+                "99b5d6baf4f40e2e27c7d827f007f3cbd3254e1ddf1d5d4d43b109756a89aece",
+                2069813,
+                [
+                  "27ada569",
+                  "50060b9a",
+                  "§Vr"
+                ]
+              ],
+              [
+                "stage",
+                "mvstage_9bfc07927d16a237",
+                "mvstudio_73a79b6d9ae8782d_523c126cc391",
+                34714787,
+                "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+                43763355,
+                [
+                  "§?D#",
+                  "§?{:",
+                  "§_3",
+                  "§gn",
+                  "§j^",
+                  "§v(U",
+                  "§{;"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }
