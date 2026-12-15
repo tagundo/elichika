@@ -91,7 +91,7 @@ def exercise(apk, scratch):
     extra = [row for row in listed.values() if row["fresh"] and
              row["song"]["live_id"] not in (93230, 94320, 94240)]
     items = [("songs", row["song"]) for row in (base, update, other, added, *extra)]
-    items.extend(("stages", entry) for entry in offers["st005-93230"][2]["assets"])
+    items.extend(("stages", entry) for offer in offers.values() for entry in offer[2]["assets"])
     prime(arc, root, items)
     results = []
     def perform(key, action, alternate=False):
@@ -121,6 +121,13 @@ def exercise(apk, scratch):
         perform("st005-93230", "new", True)
         assert stage.current(root) == [expected["pair"]["stage"]]
         assert delta.installed_catalog_digest(root, 93230) == base["song"]["catalogs"][0]
+        for key, (source, stage_doc, link) in offers.items():
+            if key == "st005-93230":
+                continue
+            perform(key, "new", True)
+            assert stage_doc in stage.current(root)
+            assert delta.installed_catalog_digest(root, link["live_id"]) == link["base"]
+        assert len(stage.current(root)) == len(offers)
         perform(update["song"]["sha256"], "update")
         assert delta.installed_catalog_digest(root, 93230) == update["song"]["catalogs"][0]
         assert delta.installed_catalog_digest(root, 94320) == other["song"]["catalogs"][0]
@@ -129,7 +136,7 @@ def exercise(apk, scratch):
         for row in extra:
             song = row["song"]
             assert delta.installed_catalog_digest(root, song["live_id"]) == song["catalogs"][0]
-        assert controller.operations == ["stop","restart"]*(5+len(extra)), controller.operations
+        assert controller.operations == ["stop","restart"]*(4+len(extra)+len(offers)), controller.operations
     print(json.dumps(dict(apk=sha(apk), checks=results, userDatabasePreserved=True,
                           transport="verified range cache", controller="simulated", host="CPython 3.13", device=False)))
 
