@@ -8,25 +8,25 @@
     "songs": "77c39cdadc84688161afe1ed8e5c54b9",
     "stages": "a1e99ac225c5b802d1af00620c492567"
   },
-  "source": "746405db9c0b5b0d1ca6e15c96c4bab2f7d8e6d4",
+  "source": "a60e8e6011b64250869a2b3f9a08d1485e4ec443",
   "files": [
     {
       "song": {
-        "live_id": 94340,
-        "title": "WONDERFUL STORIES · st101 · B40",
-        "file": "sifacsong_94340_684ce220c70001eb.sifasmv",
-        "size": 77208808,
-        "sha256": "684ce220c70001ebedc0ef30f0227ab138562cf67f3a7346d0fba15eeeb53b47",
-        "md5": "202f0220b811eeae374fe590265c865b",
+        "live_id": 94470,
+        "title": "One More Sunshine Story · st101 · B40",
+        "file": "sifacsong_94470_0b75f36162def012.sifasmv",
+        "size": 29313855,
+        "sha256": "0b75f36162def012bfcf52e9dbf8cffc79d10be8d9a4b13e656ef1dc1cbe9dd5",
+        "md5": "ccc3f8155138315c1a0d461431377cb3",
         "catalogs": [
-          "031bac2831f5ae30abed2d5c2ff7070ba3733b1234d412b3afb5f693aff5e061"
+          "093e7b6742ef77edcc8881dc2a110e68f057124f58d52ce2b4e4a06d215372ef"
         ],
         "stages": []
       },
       "replaces": [
-        "2a429bb84a0fc5602ee264d246bdc1979ff0a6dc2a6bc84de86c9af8b222412e",
-        "58b2d5500c991c0aca909404af6e6db84e47a62e70d9f84782edbaaf3d142b4d",
-        "a2c0c2a87267cee56349220fd4f1d4b73f4672b4b0ccb33ffcfb7b42c7459c48"
+        "5f490e715a63a63f7dad2435100fcc80c88dcd50bf6566a7992a06b26261d958",
+        "ac8a5f8e8b929e29bfec22d8614dfd1e96812269d9e223b30b7946a1f0b71917",
+        "fd0ecddb908ee395d457ea0fb81525cc5420d74e267bbf54b99c70615e28aa9c"
       ],
       "fresh": true
     }
