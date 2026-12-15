@@ -48,7 +48,8 @@ def prepare():
         original = json.loads(Path("trial/input.json").read_bytes())
         assert DATA["schema"] == 2 and 1 <= len(DATA["files"]) <= 8
         assert DATA["items"] == original["items"] and DATA["sessions"] == original["sessions"]
-        installed_ids = {row["song"]["live_id"] for row in active["songs"]}
+        from sifac_trial_merge import add_or_extend
+        installed_ids = set()
         for row in DATA["files"]:
             song = row["song"]
             assert song["live_id"] not in installed_ids and row["fresh"]
@@ -64,7 +65,7 @@ def prepare():
                     raw = z.read("payload/" + info["sha256"])
                     assert len(raw) == info["bytes"] and ia._sha256_hex(raw) == info["sha256"]
             shutil.copyfile(src, ROOT/"songs"/song["file"])
-            active["songs"].append(row)
+            add_or_extend(active, row)
         archive.parse(json.dumps(active).encode())
         save(manifest("songs", [r["song"] for r in DATA["files"]]), "fresh.json", "songs")
         return
