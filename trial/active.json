@@ -268,6 +268,128 @@
         "e7413215710daca863d3f9857f5278c42d7b2716dcf778c663c359f953c1ed94"
       ],
       "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 93280,
+        "title": "Love Wing Bell · st011 · B35",
+        "file": "sifacsong_93280_927b6e643bd332ef.sifasmv",
+        "size": 81781210,
+        "sha256": "927b6e643bd332efaa49d896f136f687c3e5189cce60445b03c2055b434e357a",
+        "md5": "6036f032a626dec604630a76c8d4a9a1",
+        "catalogs": [
+          "3af058d313eca6de545cdf023f2913993c21a5b063e140d031e4833d8566d8de"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "2248b85f4cec3c8ced0336390cd551ea5e384673f9ede7cb67e5a51618bb2abe",
+        "2ccc6e4b945e6bdfba1f88e07aa45336a4020b7f11ac358acfe15111aba92b5c",
+        "3ef0b9504d7d57e09629f2e4f4699b724a12288b05ab27a0969b2ea4c9098233",
+        "85c5131f0fba57f29d78992afc12c094ec14bd43591d2ae42ecde3edc11e2308",
+        "86e331ab03eb376c1ca52d2a403152ba67bdb7486e05a316f1bd6cf8cac60762",
+        "fc7812152cbabe4ec34360446b76b7caae9cde96d612efdb1d35f03d8a76f364"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 93330,
+        "title": "Korekara no Someday · st011 · B35",
+        "file": "sifacsong_93330_7ee22d73e9c7becf.sifasmv",
+        "size": 89458819,
+        "sha256": "7ee22d73e9c7becf381671ede9686f2d1f1d8ec1ceb57e1ad957c165bc55d9ec",
+        "md5": "168bc02827010035481b3bc613cd9e26",
+        "catalogs": [
+          "5e568b9343fc935efb0dfd263834622e2c325de8fc7e840061dd0ba213418433"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "4d73fedab3d388ecb17d42f583c5859b022cd5dacdce1f88e2a1f18f66a3f830",
+        "7406e28e02e403cc48bec915ec5c9e3a87ccd998ff28a4d7d5318c0816f3cca4",
+        "8698a5078c8d288a9c5c697767b3da536acbb84fd37c159d0b07bd96dd24f705",
+        "c1e7f14e014e9234911ea206c2f5c05ee69f8ddcf04d556e6203db38c827019e",
+        "dfc2e4e0207b61c0cb9c10440119ff3f5927c2c0306f1d1082355b21518401a9",
+        "e1018ba13689c61864fb4b6e01f6c9be38fc438116e694df9f7c130a6df8e489",
+        "e746c2cba60c8bce3b92db7a0f62c9319fa161568050b65a1aef6cde91b1973a"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94210,
+        "title": "SIFAC-1210-B37-st101",
+        "file": "sifacsong_94210_cc4285005eb69ce9.sifasmv",
+        "size": 50288002,
+        "sha256": "cc4285005eb69ce948ae7589a3e69cff58b00a3ff8222ac2f38b797540cd2e69",
+        "md5": "acc79d9d72ad92b4a4ed74a088fcb5fc",
+        "catalogs": [
+          "8219f5694fe059578e7d78ef8bd508531bf2575a3224c7a594b3cf5954a56fcf"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "390101d26c4a583a0a826e5b6df45906d91afcd53b22bc72c2c602dbdbecdf9a",
+        "46d237bc678e34603c861163365c5611d012ea9d022a375e3d2c433a4c220643",
+        "7749db4774cf9f43637b64779b3dad8c940b75318f0608cd804e487538b1f450",
+        "ae19ff60f3ba7f69b0c7d13a792bfff9c11e3e88db8422bdb9ff7adf0598064f",
+        "c9c333f9ab1f56150c6e525f1f14ed6c8e4305b5aee372615dad9aa74f1cc0c0",
+        "e6bb57bd0f083b172e58551877b9fe1352d2a31eff44491cda06c079724a3a4f"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94230,
+        "title": "SIFAC-1230-B37-st101",
+        "file": "sifacsong_94230_dc8164f42bfcee28.sifasmv",
+        "size": 38442750,
+        "sha256": "dc8164f42bfcee28aa4a01b22dc47e05f08cadc45a1f11a8c8b1294a2a9da48b",
+        "md5": "ea9dc7d269ed5a7955945542b8981cf7",
+        "catalogs": [
+          "98f801fb9e94219675306ada2338845fecab43d7e95aee08073f49bf0b4d8828"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "0d5c463c3907e29de7c74cad7b5d8a5e7d8f41afe656158255a286db4dff893e",
+        "0ddc20c113573d25c7e865d085e6d232fcafe8a5d880ea5825b44a2d9110d15f",
+        "4947af891226a71e3fcc483c9a41951747d8ea6246629d3df0a61be239d62a03",
+        "6c8264c49d72d9a3a4be057182f163e9d561cad54057e03395ebd073c1afe9ba",
+        "d3776eb25f0610bf8b34c75d3b15efbc084b057f819d738a3ee0e9689908c8ab",
+        "d8ca5664c0689c4bbec743100f78071d8a5aaed52638163724f5e312286ecb53"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94550,
+        "title": "SIFAC-1550-B37-st101",
+        "file": "sifacsong_94550_bfa7a872febba6f8.sifasmv",
+        "size": 39541636,
+        "sha256": "bfa7a872febba6f87b10600ce841b958b629e33a40caaeb0e6d51358e328bf0c",
+        "md5": "f143819008a3c67389add0e034214107",
+        "catalogs": [
+          "907e4d2b8fa7faf9be5346fb97b828206e5959893c0b581151af0c164f339689"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "05f7c4df2891f2b8e65899f370b19271425f5ca44dd7994fc57eab69dcff53d1",
+        "185f97b02c98714c2042d66f9ffbd250d19cf0bb062be7e75dabf221a1a1abb6",
+        "21bd9c2665af5bf07f28cd679364d8afa8bc3a4830f6f298ad29c6239e447952",
+        "24027d05df3e151722669ce154cdd97856d59d49ec181c2ca1e21e431916f1a3",
+        "244257944b4b0eba5be0c4cf8eeb49a0ba317ad40a13517b8eabd81792fa6989",
+        "3ca226f838526bced7b140d375f25e9552380933d0f7ca562a8e470b8a21489a",
+        "41dc78c215db10cfd291839acf4cb47b9a9e3d8c10bd91b262f47b9ebe10c086",
+        "9e0a8c2a6432c3f50211f147f5097d10e85ab78b06ed4c85f674b27c106b5bc8",
+        "afe6662115e957422930bb370614c4c7ef46b13e1ce51f065ef72e681d32e6af",
+        "c08a0ffca0723d63b229b909cfe179e86fc9b5b326d49ae27782c8e7538a9a33",
+        "e91ab80fee4f5bdc035e6bc98d321830db417deb6a7f18976d056c393c7b0d10",
+        "f044e571faacf83dd143d8e76063048a5e89437f8437abd3f134d607e6da29fd"
+      ],
+      "fresh": true
     }
   ],
   "stages": [
