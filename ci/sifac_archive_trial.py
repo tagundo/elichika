@@ -46,8 +46,15 @@ def prepare():
         from adminui.tools import sifac_archive as archive
         active = json.loads(Path("trial/active.json").read_bytes())
         original = json.loads(Path("trial/input.json").read_bytes())
-        assert DATA["schema"] == 2 and 1 <= len(DATA["files"]) <= 8
+        assert DATA["schema"] in (2, 3) and 1 <= len(DATA["files"]) <= 8
         assert DATA["items"] == original["items"] and DATA["sessions"] == original["sessions"]
+        if DATA["schema"] == 3:
+            from sifac_trial_stage import add_offer
+            stage = DATA["pair"]["stage"]
+            doc = manifest("stages", [stage])
+            add_offer(active, DATA, TEMP / DATA["pair"]["pack"], ROOT/"stages")
+            save(doc, "stages.json", "stages")
+            return
         from sifac_trial_merge import add_or_extend
         installed_ids = set()
         for row in DATA["files"]:
@@ -103,7 +110,8 @@ def prepare():
 
 
 def plans():
-    for kind in (("songs",) if INCREMENTAL else KINDS):
+    kinds = ("stages",) if DATA.get("schema") == 3 else ("songs",)
+    for kind in (kinds if INCREMENTAL else KINDS):
         ia.select(kind)
         lib = ia.library
         if kind == "songs":
