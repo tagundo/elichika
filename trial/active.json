@@ -1,0 +1,59 @@
+{
+  "schema": "elichika.archive-trial/1",
+  "songs": [
+    {
+      "song": {
+        "live_id": 93230,
+        "title": "Otomeshiki Renai Juku · st011 · B35",
+        "file": "sifacsong_93230_3522f72872fb9215.sifasmv",
+        "size": 54452740,
+        "sha256": "3522f72872fb92154fc1596cb66e7f14812ce7b3b46ec9c31b4f3d66908622af",
+        "md5": "d7d21b866e5d6d9ba58543645d9c4d0b",
+        "catalogs": [
+          "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
+        ],
+        "stages": []
+      },
+      "fresh": true,
+      "replaces": []
+    },
+    {
+      "song": {
+        "live_id": 93230,
+        "title": "Otomeshiki Renai Juku · st005 · B41",
+        "file": "sifacsong_93230_bd9fb4348715a895.sifasmv",
+        "size": 63099721,
+        "sha256": "bd9fb4348715a895d7c24acb880e495f3c3f8e15b4db6308ed0b6d59706bcd63",
+        "md5": "4f843db9440e8ce05350c7f79a5a014f",
+        "catalogs": [
+          "48c2944e626a96047ba6d236d651dc9ef89015daaf2aa11facd7e4fc77ebfa7b"
+        ],
+        "stages": []
+      },
+      "fresh": false,
+      "replaces": [
+        "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
+      ]
+    },
+    {
+      "song": {
+        "live_id": 94320,
+        "title": "Kimetayo Hand in Hand · st101 · B40",
+        "file": "sifacsong_94320_6994cd3642ee5b58.sifasmv",
+        "size": 41086423,
+        "sha256": "6994cd3642ee5b5876ece82b9c85dd4a73adaf7c111f37592a57241675486491",
+        "md5": "ff0da3a2fbf907621f69767a77793609",
+        "catalogs": [
+          "05ac74b8ecb44682a113df4cfbd4479db77d74388a728ff8ad7c2cfd1e7f3eb3"
+        ],
+        "stages": []
+      },
+      "fresh": true,
+      "replaces": [
+        "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
+        "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
+      ]
+    }
+  ],
+  "stages": []
+}
