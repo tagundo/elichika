@@ -222,6 +222,13 @@ class Handler(BaseHTTPRequestHandler):
         lang = self._lang()
         try:
             request = self._read_json_body()
+            if request.get("archive") is True:
+                from adminui.tools import sifac_archive
+                try:
+                    result = sifac_archive.options(request.get("stages") is True, lang)
+                except (ValueError, OSError):
+                    return self._send_json({"error": i18n.tr(sifac_archive.ERROR, lang)}, status=400)
+                return self._send_json(result)
             source = sifac_github
             if request.get("stages") is True:
                 from adminui.tools import sifac_stage_download

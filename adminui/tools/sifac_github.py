@@ -308,6 +308,10 @@ def transfer(reader, doc, item, folder, job):
 
 
 def run(job, params):
+    if params.get("archive") is True:
+        from adminui.tools import sifac_archive
+        params.pop("token", None)
+        return sifac_archive.run(job, params)
     if params.get("stages") is True:
         from adminui.tools import sifac_stage_download
         return sifac_stage_download.run(job, params)

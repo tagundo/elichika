@@ -119,7 +119,10 @@ function renderToolList() {
   }
 }
 
-function selectTool(id) {
+let archiveTrial = false;
+
+function selectTool(id, archive = false) {
+  archiveTrial = archive;
   state.currentTool = state.tools.find((t) => t.id === id);
   document.querySelectorAll("#tool-list button").forEach((b) => b.classList.toggle("active", b.dataset.id === (id === privateTool ? songTool : id)));
   renderForm();
@@ -141,17 +144,18 @@ function renderForm() {
   panel.appendChild(el("h2", { text: showSources ? song.label : tool.label }));
   if (showSources) {
     const sources = el("div", { class: "song-sources", role: "group", "aria-label": T("Download source") });
-    for (const source of [song, trial]) {
-      sources.appendChild(el("button", { type: "button", "data-id": source.id,
-        "aria-pressed": String(source.id === tool.id),
-        text: source === song ? T("Built-in list") : T("Private GitHub"),
-        onclick: () => { if (!state.running && source !== tool) selectTool(source.id); } }));
+    for (const [source, archive] of [[song, false], [trial, true], [trial, false]]) {
+      sources.appendChild(el("button", { type: "button", "data-id": archive ? "archive-trial" : source.id,
+        "aria-pressed": String(source.id === tool.id && archive === archiveTrial),
+        text: source === song ? T("Built-in list") : archive ? T("Archive.org trials") : T("Private GitHub"),
+        onclick: () => { if (!state.running && (source !== tool || archive !== archiveTrial)) selectTool(source.id, archive); } }));
     }
     panel.appendChild(sources);
   }
-  panel.appendChild(el("p", { class: "desc", text: tool.description || "" }));
+  panel.appendChild(el("p", { class: "desc", text: archiveTrial && tool.id === privateTool
+    ? T("Trial versions from archive.org. No GitHub token needed.") : tool.description || "" }));
 
-  if (tool.id === "download_sifac_github") return renderGitHubTests(panel);
+  if (tool.id === "download_sifac_github") return renderGitHubTests(panel, archiveTrial);
   if (tool.id === "game_quality" && window.GameQualitySettings) {
     window.GameQualitySettings.mount(panel, { language: state.lang, onBusy: setRunning, isBusy: () => state.running });
     return;
@@ -208,14 +212,14 @@ function cleanupOption() {
   ]);
 }
 
-function renderGitHubTests(panel) {
+function renderGitHubTests(panel, archive = false) {
   if (!localServer) {
     panel.appendChild(el("p", { text: T("Open this panel on the server device.") }));
     return;
   }
   // Keep the token out of collectParams, job context, query strings and local storage.
   const key = el("input", { type: "password", id: "trial-key", autocomplete: "off", spellcheck: "false" });
-  const refresh = el("button", { type: "button", class: "run-btn", text: T("Refresh private list") });
+  const refresh = el("button", { type: "button", class: "run-btn", text: archive ? T("Refresh Archive list") : T("Refresh private list") });
   const status = el("p", { class: "help", role: "status" });
   const choices = el("select", { id: "trial-packs" });
   const stages = el("input", { type: "checkbox", id: "trial-stages" });
@@ -260,9 +264,9 @@ function renderGitHubTests(panel) {
     try {
       const result = await (await fetch(withLang("/api/sifac-test-list"), {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: key.value.trim(), stages: stages.checked }),
+        body: JSON.stringify({ ...(archive ? { archive: true } : { token: key.value.trim() }), stages: stages.checked }),
       })).json();
-      if (!key.isConnected || current !== sequence) return;
+      if (!choices.isConnected || current !== sequence) return;
       if (result.error) { status.textContent = result.error; return; }
       revision = result.revision;
       for (const row of result.choices) {
@@ -284,14 +288,14 @@ function renderGitHubTests(panel) {
   };
   start.onclick = () => {
     if (state.running || !revision || !choices.value || choices.selectedOptions[0].dataset.ready !== "true") return;
-    const request = runTool({ pack: choices.value, revision, stages: stages.checked, clean: !stages.checked && $("#song-cleanup").checked, token: key.value.trim() });
+    const request = runTool({ pack: choices.value, revision, stages: stages.checked, clean: !stages.checked && $("#song-cleanup").checked, ...(archive ? { archive: true } : { token: key.value.trim() }) });
     key.value = "";
     clear();
     return request;
   };
   panel.appendChild(el("div", { class: "field" }, [
-    el("label", { for: "trial-key", text: T("GitHub fine-grained token") }), key,
-    el("p", { class: "help", text: T("Use Contents read access to tagundo/SIFAS-Client only. The token is not saved.") }),
+    ...(archive ? [] : [el("label", { for: "trial-key", text: T("GitHub fine-grained token") }), key,
+    el("p", { class: "help", text: T("Use Contents read access to tagundo/SIFAS-Client only. The token is not saved.") })]),
     el("label", { class: "song-cleanup" }, [stages, T("Show reversible stage choices")]),
     refresh, status,
     el("label", { for: "trial-packs", text: T("Song and stage") }), choices, reason,

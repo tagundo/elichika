@@ -1001,6 +1001,9 @@ _GITHUB_TRIAL_STRINGS = {
     "The private stage list or installed stage data could not be verified.": [
         "비공개 무대 목록 또는 설치된 무대 정보를 확인할 수 없습니다.",
         "非公開ステージのリストまたはインストール情報を確認できません。"],
+    "Archive.org trials": ["Archive.org 시험판", "Archive.org 試用版"],
+    "Refresh Archive list": ["시험판 목록 새로고침", "試用版リストを更新"],
+    "Trial versions from archive.org. No GitHub token needed.": ["archive.org에서 시험판을 받습니다. GitHub 토큰 없이 이용할 수 있습니다.", "archive.org の試用版を取得します。GitHub トークンは不要です。"],
     "Private GitHub": ["비공개 GitHub", "非公開 GitHub"],
     "Available {ready} / {total}": ["총 {total}개 중 {ready}개 설치 가능", "{total}件中{ready}件がインストール可能"],
     "Restore the song’s own stage and restart the server before updating.": [
