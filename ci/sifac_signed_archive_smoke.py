@@ -85,6 +85,10 @@ def exercise(apk, scratch):
     expected = json.loads(Path("trial/input.json").read_bytes())
     base, update, other = expected["files"][1:]
     _, listed, offers = arc.read()
+    current, = [row for row in listed.values() if row["fresh"] and row["song"]["live_id"] == 93230]
+    assert current["song"]["catalogs"] == base["song"]["catalogs"]
+    assert listed[update["song"]["sha256"]] == update
+    base = current
     added, = [row for row in listed.values() if row["song"]["live_id"] == 94240]
     other, = [row for row in listed.values() if row["song"]["live_id"] == 94320]
     assert other["song"]["catalogs"] == expected["files"][3]["song"]["catalogs"]
