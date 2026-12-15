@@ -1,0 +1,43 @@
+name: Verify the Archive trial in the signed Android payload
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/sifac-signed-archive-smoke.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require the reviewed Android run, APK name, archive digest and certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/tagundo/elichika/actions/runs/49434041005
+          test "$(gh api "$api" --jq '.head_sha')" = "c76739f7865ab96cf00638858ac0a24988581912"
+          gh api "$api/artifacts" --jq '.artifacts[] | select(.name=="elichika-release-apk" and .expired==false)' > "$RUNNER_TEMP/artifact.json"
+          id=$(jq -r .id "$RUNNER_TEMP/artifact.json")
+          sum=$(jq -r .digest "$RUNNER_TEMP/artifact.json")
+          test -n "$id"
+          cd "$RUNNER_TEMP"
+          gh api --allow-escape-sequences "repos/tagundo/elichika/actions/artifacts/$id/zip" > app.zip
+          echo "${sum#sha256:}  app.zip" | sha256sum -c -
+          unzip -jo app.zip '*elichika-2026.12.15.1.apk'
+          apk=elichika-2026.12.15.1.apk
+          sha256sum "$apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" > cert
+          grep 'certificate SHA-256 digest:' cert
+          grep -Fq 'certificate SHA-256 digest: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930' cert
+      - name: Verify two songs, reversible st005 registration and the B41 upgrade
+        run: |
+          py=$(find "$RUNNER_TOOL_CACHE/Python" -path '*/3.13.*/x64/bin/python3' | sort -V | tail -1)
+          test -x "$py"
+          "$py" -I -u ci/sifac_signed_archive_smoke.py "$RUNNER_TEMP/elichika-2026.12.15.1.apk"
