@@ -39,20 +39,25 @@
       "song": {
         "live_id": 94320,
         "title": "Kimetayo Hand in Hand · st101 · B40",
-        "file": "sifacsong_94320_6994cd3642ee5b58.sifasmv",
-        "size": 41086423,
-        "sha256": "6994cd3642ee5b5876ece82b9c85dd4a73adaf7c111f37592a57241675486491",
-        "md5": "ff0da3a2fbf907621f69767a77793609",
+        "file": "sifacsong_94320_fbbd8db88ada0125.sifasmv",
+        "size": 41108363,
+        "sha256": "fbbd8db88ada012510141d17fbbb28c58e37839c2e781477e6e50fd36339bff0",
+        "md5": "a1934c1d86c6873e0e697a837af8dc5a",
         "catalogs": [
           "05ac74b8ecb44682a113df4cfbd4479db77d74388a728ff8ad7c2cfd1e7f3eb3"
         ],
         "stages": []
       },
-      "fresh": true,
       "replaces": [
+        "0ebe4fc59998794ee0233c17b0959d23b4d814c8a31d66847a7a1046e38784c0",
+        "1f89b8e461428ff825aa7c45bb6545bed15226edbad31addac903a0e9d027f6b",
+        "293260e921a9d03590544abfa37215fe1f925c28c8b13032640f54a2625db285",
+        "3c985ac95c8c02571e679b287c6502662931c4b2d816d7f2753f2d38f980f182",
         "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
+        "9e53987f85d21510e55c56a08b5bbe761b1326e69dfef9aaf8679ed05633d35d",
         "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
-      ]
+      ],
+      "fresh": true
     },
     {
       "song": {
@@ -163,6 +168,59 @@
         "e527c74128e3ffaf03d0ecadb68d94688fc56d4b30d35256b4aafc059c580400",
         "f29576c62493114d31b868ec489940c965c392224362218f82be11620312f065",
         "feabfb2c410d159e96ac368ebc6db16389ff749d765fd3ba159cab9a5e66738d"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94460,
+        "title": "Yuki wa Doko ni? Kimi no Mune ni! · st101 · B40",
+        "file": "sifacsong_94460_f270ab6ebc15d0da.sifasmv",
+        "size": 85610657,
+        "sha256": "f270ab6ebc15d0da2f6ff259c3543fd8d9bbcf1aef122a13adc5e36aa6e4992d",
+        "md5": "8f4f76a8338245bd3c4a6839c000c15a",
+        "catalogs": [
+          "1e8d35d922da07b60d7aa2d9465fc69100db398b5d1b074beeb236446cc8d758"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "3656de7b18cfd6f131259cb19bca82afde251f84dc418f71d87d2809656e367c",
+        "4b14d815e473eebeddb1dc6f17cc8512e0ec2e55f4483cd1e7af0b53600717d1",
+        "5180b16ff78d26429447a19aac6238c36da9e53aff77f822b9b445fcb9b1656e",
+        "5835f58b1abb71566bfc0443297cb46bdd16a7944510eab545f551b0db01af33",
+        "7b2b80c20d34c5332203cd99ff03f2d6f2f5a43c77458d8c25f58b7823ccf77b",
+        "8bd77f19efbd5b34c6000c6acd46ecd24fe3be7e634b1c4feb800a2ee9fbd79f",
+        "966e1377bdd0fb710eee81c89230d646d2f594cc2c001e9f897745ebdacd7303",
+        "98c837ac693955dae6c08627e0124a8220713e78503c311ec272f38f0ecffd83",
+        "c296b3ba02e796890853873a0cdf62acab3e238c3cf18f5a9a27793de98af662",
+        "c5e23ca45a67f5a5c532763ae5903061810496847ee8284940cf4398eb1504a3",
+        "c65736c79491e191a0f44ac1ddfed0ff059912d08d5cff11abf512dc67872a5a",
+        "cd9e6aac40492f69a058233f4b05bb246d060a932caac0bfec835186474f1c2b"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94930,
+        "title": "Believe again · st101 · B40",
+        "file": "sifacsong_94930_29f17df95e36c933.sifasmv",
+        "size": 32763841,
+        "sha256": "29f17df95e36c933788b5e4f5120ff5d0927277ad57f91817b4d559480192f89",
+        "md5": "c00bb19799d8242816cc898e8b55ff0b",
+        "catalogs": [
+          "0d0d81f2d6b75ac7cca2a2f4983f903cffb5cc325cb19f5c551bca1f44eb3ec9"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "3c1ea71c73f17b63a643ff6dfe06f8b6fac72744e176b0b4f6ac191090b5e571",
+        "3d9a75979586f1b6c600fc3d5e9b0caa596d4228907e346b2ae014fa8ff866b7",
+        "624719d75e722a0783fee93ed406ac39256bf04cbe68fac066a0658e394bd3fc",
+        "90348d6c30388042040eb34707c9ffa5ec43f900cda1e0dd5d531734fb730ec4",
+        "b736c09de09b25c201356c1fcc98384d01e010cf642d2ec559ad99b2f7917086",
+        "c3a8315b3c53d86fbf5deaf6b77d0bcb7671c005f7cdfcb1015ff899739eb37e",
+        "c7bbc2036af6d5b01563746c5effe6b08a811278e5c872c0ab8ff429cbd30a84"
       ],
       "fresh": true
     }
