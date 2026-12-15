@@ -9,7 +9,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Archive sometimes takes more than 25 minutes to serve just one song.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -26,7 +27,7 @@ jobs:
           from adminui.jobs import Job
           from pathlib import Path
           from unittest.mock import patch
-          import tempfile, json, zipfile
+          import tempfile, json, time
           from urllib.request import urlopen
           active = Path("trial/active.json")
           data = json.loads(Path("trial/input.json").read_bytes())
@@ -48,11 +49,12 @@ jobs:
                           continue
                       assert str(ref["size"]) == str(have[ref["file"]]["size"])
                       sha = ref["sha256"]
+                      started = time.monotonic()
                       file = archive.fetch(Job("live", "archive"), kind, [ref])[sha]
                       assert archive.mv._library().sha256_file(file) == (ref["size"], sha)
                       if kind == "songs":
                           actual = archive.trial.describe(file, "", songs[sha]["fresh"])
                           del actual["path"]
                           assert actual == songs[sha]
-                      print("Verified", ref["file"], sha)
+                      print("Verified", ref["file"], sha, "seconds", round(time.monotonic() - started, 2))
           PY
