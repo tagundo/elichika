@@ -9,7 +9,9 @@
 pluginManagement {
     repositories {
         google()
-        val central = mavenCentral()
+        // Use Google's Maven Central mirror on the trial workers. Keep the
+        // Chaquopy group exclusive to Central and use the same pinned versions.
+        val central = maven("https://maven-central.storage-download.googleapis.com/maven2/")
         exclusiveContent {
             forRepositories(central)
             filter { includeGroup("com.chaquo.python") }
@@ -22,7 +24,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
-        mavenCentral()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
     }
 }
 

@@ -14,16 +14,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: c76739f7865ab96cf00638858ac0a24988581912
-      - name: Test the pinned Maven Central marker and plugin resolution
+          ref: ${{ github.sha }}
+      - name: Test the pinned dependencies with the Google-hosted Central mirror
         working-directory: android
         run: |
           set -eu
           p=com/chaquo/python/com.chaquo.python.gradle.plugin/17.0.0/com.chaquo.python.gradle.plugin-17.0.0.pom
-          curl -sS --max-time 30 -o "$RUNNER_TEMP/marker.pom" -w 'Central HTTP %{http_code}\n' "https://repo.maven.apache.org/maven2/$p"
+          curl -sS --max-time 30 -o "$RUNNER_TEMP/marker.pom" -w 'Central HTTP %{http_code}\n' "https://maven-central.storage-download.googleapis.com/maven2/$p"
           sha256sum "$RUNNER_TEMP/marker.pom"
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          ./gradlew help --no-daemon --info -PappVersionName=2026.12.15.1 -PappVersionCode=2026121501 > "$RUNNER_TEMP/resolve.log" 2>&1 || {
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon --info -PappVersionName=2026.12.15.1 -PappVersionCode=2026121501 > "$RUNNER_TEMP/resolve.log" 2>&1 || {
             grep -E 'com.chaquo.python|status code|Could not|problem occurred|^e: |^>|^FAILURE' "$RUNNER_TEMP/resolve.log" | tail -20
             exit 1
           }
+          if grep ' FAILED' "$RUNNER_TEMP/resolve.log"; then exit 1; fi
