@@ -14,7 +14,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/tagundo/elichika/actions/jobs/152166286456/logs > "$RUNNER_TEMP/gradle.log"
+          gh api --allow-escape-sequences repos/tagundo/elichika/actions/jobs/152166286456/logs > "$RUNNER_TEMP/gradle.log"
           python3 -I - <<'PY'
           import os,re
           from pathlib import Path
