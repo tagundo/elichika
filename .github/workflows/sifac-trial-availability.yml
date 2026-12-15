@@ -1,0 +1,37 @@
+name: Check SIFAC trial availability
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/sifac-trial-availability.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify published filenames and lengths without authentication
+        run: |
+          python3 -I - <<'PY'
+          import sys, os, json
+          sys.path.append(os.path.abspath("ci"))
+          import sifac_archive_trial as trial
+          ia, data = trial.ia, trial.DATA
+          for kind, item in data["items"].items():
+              ia.select(kind)
+              plan = {"item": item, "session": data["sessions"][kind]}
+              remote = ia.remote_files(ia.get_json(ia.default_opener(), ia.METADATA_BASE + item), plan)
+              if remote is None:
+                  print("Not visible yet", item)
+                  continue
+              stage = data["pair"]["stage"]
+              rows = ([i["song"] for i in data["files"][1:]] if kind == "songs" else
+                      [stage, *trial.links.link_files(trial.manifest("stages", [stage]))])
+              for row in rows:
+                  actual = remote.get(row["file"], {})
+                  print("Listed", row["file"], actual.get("size"), str(row["size"]) == str(actual.get("size")))
+          PY
