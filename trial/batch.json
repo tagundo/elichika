@@ -8,82 +8,110 @@
     "songs": "77c39cdadc84688161afe1ed8e5c54b9",
     "stages": "a1e99ac225c5b802d1af00620c492567"
   },
-  "source": "f0d2b0489743da823e222383befca21773056934",
+  "source": "3b5a8696629b1102e29ca2facae9557575ea6989",
   "files": [
     {
       "song": {
-        "live_id": 94320,
-        "title": "Kimetayo Hand in Hand · st101 · B40",
-        "file": "sifacsong_94320_fbbd8db88ada0125.sifasmv",
-        "size": 41108363,
-        "sha256": "fbbd8db88ada012510141d17fbbb28c58e37839c2e781477e6e50fd36339bff0",
-        "md5": "a1934c1d86c6873e0e697a837af8dc5a",
+        "live_id": 94340,
+        "title": "WONDERFUL STORIES · st101 · B40",
+        "file": "sifacsong_94340_6bfd9f146f8e9320.sifasmv",
+        "size": 77228346,
+        "sha256": "6bfd9f146f8e9320b2dbbb1b0a948e6b9ec129e9786154467bf2de251d0266b3",
+        "md5": "6bbb5aee75b9a4b8d72c8c02c57d818f",
         "catalogs": [
-          "05ac74b8ecb44682a113df4cfbd4479db77d74388a728ff8ad7c2cfd1e7f3eb3"
+          "031bac2831f5ae30abed2d5c2ff7070ba3733b1234d412b3afb5f693aff5e061"
         ],
         "stages": []
       },
       "replaces": [
-        "0ebe4fc59998794ee0233c17b0959d23b4d814c8a31d66847a7a1046e38784c0",
-        "1f89b8e461428ff825aa7c45bb6545bed15226edbad31addac903a0e9d027f6b",
-        "293260e921a9d03590544abfa37215fe1f925c28c8b13032640f54a2625db285",
-        "3c985ac95c8c02571e679b287c6502662931c4b2d816d7f2753f2d38f980f182",
-        "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
-        "9e53987f85d21510e55c56a08b5bbe761b1326e69dfef9aaf8679ed05633d35d",
-        "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
+        "2a429bb84a0fc5602ee264d246bdc1979ff0a6dc2a6bc84de86c9af8b222412e",
+        "58b2d5500c991c0aca909404af6e6db84e47a62e70d9f84782edbaaf3d142b4d",
+        "8e4857c9ddfac0aeb2b6aa6b44da939446366e97dd8734b62e9115d3cbf8978f",
+        "8fa689b4ce942db67eff87c53c8013c3a0ddb648500a743dd3306d4f20613e76",
+        "a2c0c2a87267cee56349220fd4f1d4b73f4672b4b0ccb33ffcfb7b42c7459c48",
+        "cc375274648197e2368504adf4d0615c0b5ea1ef2bcffaed6842cc3e11dc3db7",
+        "d7ad6afcb21b8450b9213b2dd1c630d22b73a2db5d19dbb1b18dc754e9116368"
       ],
       "fresh": true
     },
     {
       "song": {
-        "live_id": 94460,
-        "title": "Yuki wa Doko ni? Kimi no Mune ni! · st101 · B40",
-        "file": "sifacsong_94460_f270ab6ebc15d0da.sifasmv",
-        "size": 85610657,
-        "sha256": "f270ab6ebc15d0da2f6ff259c3543fd8d9bbcf1aef122a13adc5e36aa6e4992d",
-        "md5": "8f4f76a8338245bd3c4a6839c000c15a",
+        "live_id": 94370,
+        "title": "Daydream Warrior · st101 · B40",
+        "file": "sifacsong_94370_403ffd4ca01bb76d.sifasmv",
+        "size": 82015749,
+        "sha256": "403ffd4ca01bb76d80dd82eb2075f585dd71d8a36893ca9d71e4ec4531bf37a2",
+        "md5": "08f135332e219e72822289c03461990d",
         "catalogs": [
-          "1e8d35d922da07b60d7aa2d9465fc69100db398b5d1b074beeb236446cc8d758"
+          "1684b62971fb9e2874a3b622bacd639e17e1ff4d22eb8d0acd001ad75cdadd62"
         ],
         "stages": []
       },
       "replaces": [
-        "3656de7b18cfd6f131259cb19bca82afde251f84dc418f71d87d2809656e367c",
-        "4b14d815e473eebeddb1dc6f17cc8512e0ec2e55f4483cd1e7af0b53600717d1",
-        "5180b16ff78d26429447a19aac6238c36da9e53aff77f822b9b445fcb9b1656e",
-        "5835f58b1abb71566bfc0443297cb46bdd16a7944510eab545f551b0db01af33",
-        "7b2b80c20d34c5332203cd99ff03f2d6f2f5a43c77458d8c25f58b7823ccf77b",
-        "8bd77f19efbd5b34c6000c6acd46ecd24fe3be7e634b1c4feb800a2ee9fbd79f",
-        "966e1377bdd0fb710eee81c89230d646d2f594cc2c001e9f897745ebdacd7303",
-        "98c837ac693955dae6c08627e0124a8220713e78503c311ec272f38f0ecffd83",
-        "c296b3ba02e796890853873a0cdf62acab3e238c3cf18f5a9a27793de98af662",
-        "c5e23ca45a67f5a5c532763ae5903061810496847ee8284940cf4398eb1504a3",
-        "c65736c79491e191a0f44ac1ddfed0ff059912d08d5cff11abf512dc67872a5a",
-        "cd9e6aac40492f69a058233f4b05bb246d060a932caac0bfec835186474f1c2b"
+        "2ecdd29c9d20a96d7c1b3e7ee235797f603559c107375d5451835a20cc786dc6",
+        "2f670a7ce07af02cbe30e57880721871dc6ec10410b9f9335a6f0090dfffd3a4",
+        "533448f7a0f0581b20e6c179ced8d23ccd34b21a28cfbf60cfe42be9594b1c28",
+        "64b668dc99b6abea6fd7fd4b6357b7ac0228fa4cb04b1902b4defe3c32221760",
+        "8c353c77a13194b27a3cad71cfe456ad5c4ba4e36d186fc369e6008c394a794f",
+        "8f60aeaeaea3cbf739f334734f5cf510706431d5a44dc4ed7dc35e91c1233cb0",
+        "de88727d04a696a8f0ecaedc3bf780fe834b380af8b35fa1edc27788ad991aa6"
       ],
       "fresh": true
     },
     {
       "song": {
-        "live_id": 94930,
-        "title": "Believe again · st101 · B40",
-        "file": "sifacsong_94930_29f17df95e36c933.sifasmv",
-        "size": 32763841,
-        "sha256": "29f17df95e36c933788b5e4f5120ff5d0927277ad57f91817b4d559480192f89",
-        "md5": "c00bb19799d8242816cc898e8b55ff0b",
+        "live_id": 94380,
+        "title": "Awaken the power · st101 · B40",
+        "file": "sifacsong_94380_be3b6e326bcb3842.sifasmv",
+        "size": 106160337,
+        "sha256": "be3b6e326bcb384231ae0e53a7b0442c92e2dcebd66f6d5dab46773fc8601305",
+        "md5": "fdd65c923964abc8a732c5efcfd39c94",
         "catalogs": [
-          "0d0d81f2d6b75ac7cca2a2f4983f903cffb5cc325cb19f5c551bca1f44eb3ec9"
+          "5ff4b6419deddb6d840c4772b8015c5238a9c2c2bedd7a808a39f37e69ebb1f7"
         ],
         "stages": []
       },
       "replaces": [
-        "3c1ea71c73f17b63a643ff6dfe06f8b6fac72744e176b0b4f6ac191090b5e571",
-        "3d9a75979586f1b6c600fc3d5e9b0caa596d4228907e346b2ae014fa8ff866b7",
-        "624719d75e722a0783fee93ed406ac39256bf04cbe68fac066a0658e394bd3fc",
-        "90348d6c30388042040eb34707c9ffa5ec43f900cda1e0dd5d531734fb730ec4",
-        "b736c09de09b25c201356c1fcc98384d01e010cf642d2ec559ad99b2f7917086",
-        "c3a8315b3c53d86fbf5deaf6b77d0bcb7671c005f7cdfcb1015ff899739eb37e",
-        "c7bbc2036af6d5b01563746c5effe6b08a811278e5c872c0ab8ff429cbd30a84"
+        "074a559c5a0c79535b8dfa8b64de035cfeb76195660e613cf4dcd66149c747a6",
+        "161fd8f71d76b1af70d9ef0a71593dbb5ca9aae6332bd7e32fa161e9c7752dab",
+        "2e8cc518c764a90a7be46ce81cd72f31558ba49ffba1d46673a1cd2b2979746c",
+        "2fd34510545bb44e892fe48862c53bfe6c8661d582849031faccebef101da806",
+        "3200f2e2e45c89826bfcd75533d68769f123b2c28271a10625f2da384f5d0fd7",
+        "6c9bf71509b068aca31bf30a1776ab489a88d0ce9cd4e8b0914e11f41c3d9c3f",
+        "72716038ce3f65f4cc2029dd8c5beaee9f60c54746759e277897ffb5397d362a",
+        "777b9921fe3fbc4666e2b091096e870e772afc03f04b525e7d6211aec8577ea3",
+        "84eb9973c58c6db82baac419382c47ff48e6ad7cbeca6e2fee974bc5bedafec3",
+        "ac5727fc1ed90fd8c1688cb75c7c5590f19ccec2a22ade73135453b52adfef7c",
+        "c481eda452c9577e5a88ce135a2092c740655c00aa303255dad055496d43281c",
+        "e7413215710daca863d3f9857f5278c42d7b2716dcf778c663c359f953c1ed94"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94470,
+        "title": "One More Sunshine Story · st101 · B40",
+        "file": "sifacsong_94470_2242de924e40576c.sifasmv",
+        "size": 29345582,
+        "sha256": "2242de924e40576c49ffb6389f04226f9fe0dbb6349c86e8a07f955feb6c63f8",
+        "md5": "174ab417b562e79b2941649b5e0f0661",
+        "catalogs": [
+          "093e7b6742ef77edcc8881dc2a110e68f057124f58d52ce2b4e4a06d215372ef"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "1b15b3d7e4592ac3026f7d187b320c6c332a9b7692d82e715bdfd2fc83bf9214",
+        "1d20fdb06bfc96bdc19c9fa3fefa0a303c1e94e028364dccf480358557eed5c1",
+        "2ea9a2d01222ee222f77ea835d745c6b73227fe093958dbabf365cfd63fbc571",
+        "5f490e715a63a63f7dad2435100fcc80c88dcd50bf6566a7992a06b26261d958",
+        "82d0ef23482fee0e3fa8cc98f8be1f9d9b5c7664ec79893a855fe26543596499",
+        "976ee3e4aa7bd234b62109ade64466bf6857a468c958cdc443aaad2e942f5510",
+        "ac8a5f8e8b929e29bfec22d8614dfd1e96812269d9e223b30b7946a1f0b71917",
+        "bee0a6f3f02054cb37f7c68584e3e01c181e7bb8049baad4c2d90f32bc219b2a",
+        "c5104cbb61a647402d144d67222823d953402a9f23c42c3f488cde76681c36ba",
+        "f954ec356f9830ac51d03aea3f892de5e10034f2880498cb7e34c5e9215e5061",
+        "fd0ecddb908ee395d457ea0fb81525cc5420d74e267bbf54b99c70615e28aa9c"
       ],
       "fresh": true
     }
