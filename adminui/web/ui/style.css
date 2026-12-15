@@ -155,7 +155,7 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
 
 .song-sources { display: flex; gap: 4px; margin-bottom: 12px; background: var(--panel2);
   padding: 4px; border-radius: 12px; }
-.song-sources button { flex: 1; min-height: 44px; background: transparent; color: var(--text);
+.song-sources button { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; min-height: 44px; background: transparent; color: var(--text);
   border: 1px solid transparent; border-radius: 9px; font: inherit; cursor: pointer; }
 .song-sources button[aria-pressed=true] { background: var(--panel); border-color: var(--accent);
   color: var(--accent); font-weight: 600; }

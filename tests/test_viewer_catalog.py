@@ -10,7 +10,7 @@ import zlib
 
 class ViewerCatalogTest(unittest.TestCase):
     def test_served_database_needs_a_complete_matching_stream(self):
-        source, = Path("android/app/src/androidTest").rglob("ViewerPersistenceTest.kt")
+        source, = (Path(__file__).resolve().parents[1] / "android/app/src/androidTest").rglob("ViewerPersistenceTest.kt")
         script = source.read_text().split('private val goManifestInspectionScript = """', 1)[1].split('""".trimIndent()', 1)[0]
         namespace = {}
         exec(textwrap.dedent(script), namespace)

@@ -99,7 +99,7 @@ async function changeLang(code) {
   // preserve the current selection and re-render its form.
   const openId = state.currentTool ? state.currentTool.id : null;
   await loadTools();
-  if (openId) selectTool(openId);
+  if (openId) selectTool(openId, openId === privateTool && archiveTrial);
 }
 
 const songTool = "download_sifac_songs";
