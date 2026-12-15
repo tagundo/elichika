@@ -86,6 +86,28 @@ jobs:
           '
           "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
           sha256sum "$RUNNER_TEMP/app.apk"
+          python3 -I - <<'PYTHON'
+          import hashlib, os, struct, zlib
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"])
+          a, b = [(base / n).read_bytes() for n in ("verified.apk", "app.apk")]
+          assert hashlib.sha256(a).hexdigest() == "ebd84e83bba607edc77b79d52b8e83a6edaac1e0d2e3c48979c0f211f3d5935d"
+          def table(blob):
+              assert blob[-22:-18] == b"PK\\x05\\x06" and blob[-2:] == bytes(2)
+              return struct.unpack_from("<I", blob, len(blob) - 6)[0]
+          old, new = table(a), table(b)
+          assert a[:old] == b[:old] and a[old:-6] == b[new:-6]
+          assert 0 < new-old <= 65536 and b[new-16:new] == b'APK Sig Block 42'
+          (base / "delta").write_bytes(zlib.compress(b[old:new], 9))
+          PYTHON
+          openssl cms -encrypt -binary -aes256 -outform DER -out "$RUNNER_TEMP/transfer.cms" -in "$RUNNER_TEMP/delta" trial/receiver.crt
+          python3 -I - <<'PYTHON'
+          import base64, os
+          from pathlib import Path
+          sealed = base64.b64encode((Path(os.environ["RUNNER_TEMP"]) / "transfer.cms").read_bytes()).decode("ascii")
+          for i in range(0, len(sealed), 160):
+              print("SEALED-APK-%04d " % (i // 160) + sealed[i:i+160])
+          PYTHON
           openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/elichika.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
           unlink "$RUNNER_TEMP/app.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
