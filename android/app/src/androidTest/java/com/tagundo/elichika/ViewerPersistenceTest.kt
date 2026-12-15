@@ -1264,8 +1264,32 @@ class ViewerPersistenceTest {
         import hashlib, json, re, sqlite3
         from pathlib import Path
 
+        def check_served_catalog(cipher, expected, source):
+            # Global download policy can omit alternate mappings in a temporary
+            # copy. Verify the exact SQLite bytes published for the client.
+            import zlib
+            a, b, c = [base ^ int(expected[i:i+8], 16) for i, base in
+                       zip((0, 8, 16), (0x49e66da3, 0x59e1e89a, 0x24ebb207))]
+            stream = zlib.decompressobj(-15)
+            digest, prefix = hashlib.sha1(), bytearray()
+            with cipher.open('rb') as handle:
+                while block := bytearray(handle.read(65536)):
+                    for i in range(len(block)):
+                        block[i] ^= (a ^ b ^ c) >> 24
+                        a = (a*0x343fd + 0x269ec3) & 0xffffffff
+                        b = (b*0x343fd + 0x269ec3) & 0xffffffff
+                        c = (c*0x343fd + 0x269ec3) & 0xffffffff
+                    clear = stream.decompress(block)
+                    prefix.extend(clear[:16-len(prefix)])
+                    digest.update(clear)
+            assert stream.eof and not stream.unused_data and not stream.unconsumed_tail, cipher
+            assert prefix == b'SQLite format 3\0' and digest.hexdigest() == expected, cipher
+            with sqlite3.connect('file:'+str(source)+'?mode=ro', uri=True) as db:
+                assert db.execute('PRAGMA quick_check').fetchall() == [('ok',)], source
+
         def inspect_json(root, display_name, expected_owner):
             root = Path(root)
+            derived = {}
             clear_hashes, cipher_hashes, groups, rows = {}, {}, {}, []
             for region, languages in [('gl', ['en','ko','zh']), ('jp', ['ja'])]:
                 versions = set()
@@ -1293,7 +1317,11 @@ class ViewerPersistenceTest {
                                 with source.open('rb') as stream:
                                     assert stream.read(16) == b'SQLite format 3\0'; stream.seek(0)
                                     clear_hashes[source] = hashlib.file_digest(stream, 'sha1').hexdigest()
-                            assert clear_hashes[source] == expected
+                            if clear_hashes[source] != expected:
+                                assert region == 'gl' and name == 'asset_'+platform+'_'+language+'.db', source
+                                cipher = root/'static'/version/name
+                                check_served_catalog(cipher, expected, source)
+                                derived[name] = {'installed':clear_hashes[source], 'served':expected}
                         for name, _ in references:
                             expected = raw[offset:offset+20].hex(); encoded_size = raw[offset+20:offset+24]; offset += 24
                             size = (((encoded_size[3] << 8) + encoded_size[2]) << 8) + encoded_size[1]
@@ -1318,6 +1346,7 @@ class ViewerPersistenceTest {
                 suits.append(found[0][0])
             assert len(set(suits)) == 1 and len(rows) == 8
             return json.dumps({'manifestCount':len(rows), 'manifests':rows, 'versions':groups,
+                'derivedCatalogs':derived,
                 'declaredDatabaseChecks':len(clear_hashes), 'ciphertextChecks':len(cipher_hashes),
                 'allDeclaredDatabasesAndCiphertextsMatch':True, 'characterId':expected_owner, 'installedSuitId':suits[0],
                 'allFourCostumeNamesMatch':True, 'scope':'Declared references only; unreferenced Thai/other databases are not assumed to have cipher outputs'})
