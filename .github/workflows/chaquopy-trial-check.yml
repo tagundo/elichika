@@ -1,0 +1,29 @@
+name: Check pinned Chaquopy dependency availability
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/chaquopy-trial-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: c76739f7865ab96cf00638858ac0a24988581912
+      - name: Test the pinned Maven Central marker and plugin resolution
+        working-directory: android
+        run: |
+          set -eu
+          p=com/chaquo/python/com.chaquo.python.gradle.plugin/17.0.0/com.chaquo.python.gradle.plugin-17.0.0.pom
+          curl -sS --max-time 30 -o "$RUNNER_TEMP/marker.pom" -w 'Central HTTP %{http_code}\n' "https://repo.maven.apache.org/maven2/$p"
+          sha256sum "$RUNNER_TEMP/marker.pom"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew help --no-daemon --info -PappVersionName=2026.12.15.1 -PappVersionCode=2026121501 > "$RUNNER_TEMP/resolve.log" 2>&1 || {
+            grep -E 'com.chaquo.python|status code|Could not|problem occurred|^e: |^>|^FAILURE' "$RUNNER_TEMP/resolve.log" | tail -20
+            exit 1
+          }
