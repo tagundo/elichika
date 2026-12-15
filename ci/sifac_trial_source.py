@@ -47,7 +47,7 @@ def get_blob(opener):
     def get(path):
         req = urllib.request.Request(root + path, headers=headers)
         with opener.open(req, timeout=20) as src:
-            return base64.b64decode(json.loads(src.read(32768))["content"])
+            return base64.b64decode(json.loads(src.read(131072))["content"])
     for _ in range(90):
         try:
             request = json.loads(get("/contents/" + name + "?ref=" + ref))
@@ -80,6 +80,8 @@ def fetch(opener, encrypted, row):
             url = urllib.parse.urlsplit(link)
             assert url.scheme == "https" and url.netloc == "raw.githubusercontent.com"
             assert url.path.startswith("/tagundo/SIFAS-Client/" + DATA["source"] + "/")
+            if DATA.get("schema") == 4:
+                assert url.path == "/tagundo/SIFAS-Client/" + DATA["source"] + "/independent/" + song["sha256"] + ".sifasmv"
             assert url.path.endswith(".sifasmv" + (f".part{i:03d}" if split else "")) and not url.fragment
             end = min(song["size"], (i + 1) * chunk) if split else song["size"]
             with opener.open(link, timeout=120) as src:

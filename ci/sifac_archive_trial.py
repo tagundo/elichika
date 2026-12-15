@@ -137,13 +137,20 @@ def plans():
 
 
 def main(mode):
-    if mode == "plan":
-        prepare()
-    for kind, plan in plans():
+    if INCREMENTAL and DATA.get("schema") == 4:
+        from sifac_bank_trial import plan as independent
+        batches = [independent(DATA, TEMP, ROOT, mode == "plan")]
+    else:
+        if mode == "plan":
+            prepare()
+        batches = plans()
+    for kind, plan in batches:
         folder, actions = ROOT/kind, TEMP/(kind + ".json")
         account = TEMP/(kind + "-account.json")
         if mode in ("plan", "publish"):
-            ia.reconcile(plan, folder, actions, ia.default_opener())
+            result = ia.reconcile(plan, folder, actions, ia.default_opener())
+            if DATA.get("schema") == 4 and result["item_new"]:
+                raise ValueError("Missing trial collection")
         if mode == "publish":
             ia.upload(plan, folder, actions, TEMP/"ia/bin/ia", os.environ, account)
         if mode == "confirm":

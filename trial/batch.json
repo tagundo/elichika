@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 4,
   "items": {
     "songs": "elichika-sifac-songs",
     "stages": "elichika-sifac-stages"
@@ -8,180 +8,248 @@
     "songs": "77c39cdadc84688161afe1ed8e5c54b9",
     "stages": "a1e99ac225c5b802d1af00620c492567"
   },
-  "source": "1d0fcb3b3a3f657ea26fb4de58484980948b500f",
+  "source": "95d8a2e912f4a9ccc97b5ba6cb8273ca2d4dfa22",
+  "kind": "stages",
   "files": [
     {
+      "code": "st005",
       "song": {
-        "live_id": 93230,
-        "title": "Otomeshiki Renai Juku · st011 · B35",
-        "file": "sifacsong_93230_8894ea3830c76b2e.sifasmv",
-        "size": 54503584,
-        "sha256": "8894ea3830c76b2ec80aed7a344792e1fda30490a208bf3408a28523e3d94e69",
-        "md5": "f6e34feb56dc00eff6b9e135ece0e786",
-        "catalogs": [
-          "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "07fce6df9da89fecad851bb0cb5a05e0fd1ce6f4509bff286036135a93964c96",
-        "12cd4d6270edaf72f622bfc28e461358493746d9021063df376f36da8bdcfc7b",
-        "13b09931690c158e79b993f4ae3ba8271842861d51d87e50223886d389d25f87",
-        "2e6e09003c457c1ee65d5c99c7b833f9ff4ce8a496151248b6e35a5fc14760e0",
-        "2f5b19ec7d704c990e7c4515c88d791e43d9616d69492a39ad3970bf32d57d9a",
-        "416846d5dbb9c6b753f3b0b7a6fa6a61f02f197fa47254ea719a349503a5db5c",
-        "4d364e05dada35a7d94720a2647fbff240878bdfcb78ac2bc065ac71d8a01ec3",
-        "716ce3f45cfb70c3c722855995b4634d8db39c36d7746d045e5f1da5f313b495",
-        "befb060e4a793a88c437c9135020a85885c6cbf5336d828a5c2ba52f49d69d13",
-        "d955ebd96eeecee44f7857ce027b45f34b11139b836c3c350e16ca6e09e15774",
-        "e53e489048a6d0b2b303c8ce84acb53c34cc106578953ab3efdc20b93a330e3d",
-        "e6f8c4227499014b2a314dc64f5be50aa92488021abd1c15ec050ac9b5669f2d"
-      ],
-      "fresh": true
+        "file": "sfb_st005_f5276d640e651285ca59685c.bin",
+        "size": 19478040,
+        "sha256": "f5276d640e651285ca59685c5d1682c519088e2e679cfc6d1a2f9501b94da6be"
+      }
     },
     {
+      "code": "st011",
       "song": {
-        "live_id": 94220,
-        "title": "SIFAC-1220-B37-st101",
-        "file": "sifacsong_94220_853b0a755b9c300f.sifasmv",
-        "size": 41709851,
-        "sha256": "853b0a755b9c300f532708679193bf4cc5f15bebd834718faa4c00fc4d5d5a6c",
-        "md5": "119646bb29627e6a87a94af5c728fc49",
-        "catalogs": [
-          "32becb7c36069ca403ccd971994bf30a8ab6ac8209172634db8864a34684e513"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "672a414d35324e704f5a82c313b1718f2c56c2a3a345d50895315f31a5fd6ea5",
-        "7fba4da44cfa4a273a9f13ca7e1f1144433c7d83cf4d2edbb1f982b894fedd3b",
-        "82abe968b923865752bd85ec34a153b5037a3e897db9e20c0cb4d5669c16b66e",
-        "88705d8e34aaafe3323d79fb3916c539a9316e4c5ce76faaab1deb1238ce1b9f",
-        "b9a505adaaba2dd7621030b215636b19afacaf6390d63ae3ccd86e19ac0550d7"
-      ],
-      "fresh": true
+        "file": "sfb_st011_f93d0590be590a49caefa538.bin",
+        "size": 34659841,
+        "sha256": "f93d0590be590a49caefa53837263bc52ce749255c356863cd46472e5a2b317d"
+      }
     },
     {
+      "code": "st101",
       "song": {
-        "live_id": 94300,
-        "title": "SIFAC-1300-B37-st101",
-        "file": "sifacsong_94300_eb09d76b8ef5231b.sifasmv",
-        "size": 36464556,
-        "sha256": "eb09d76b8ef5231b02e29952699a4c828e1d0d2a71610a5e08dba07111607045",
-        "md5": "aa7108144e6fddcc968b02a0f45acb93",
-        "catalogs": [
-          "f36f7bf77210fd2662b196c999fd2c89db679cf3a3b0a698bcd8d91d6d70b9da"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "4ad879d9b514b8e2f03de8e1529a7aee5d21640f025424f7f82d7af40f98e713",
-        "534203d7ed05e292f7569dfbb28b09fcc2e91127b312e349157a0576a10c946a",
-        "72703b16b2494d10117e0eabdb5f1629e13a66dfe9e25e701df9db165f0e7d78",
-        "d3ceadfb83a067a351cd1d094acc5528a041898242d0c0470f4a66dbd52be1d0",
-        "dd944906072ef1f8b9d4a93ba2a3c346219d4d6bc32fa0186e381f5f45058ce3"
-      ],
-      "fresh": true
+        "file": "sfb_st101_523c2ec0424d596a0a38cc3d.bin",
+        "size": 9012609,
+        "sha256": "523c2ec0424d596a0a38cc3dde7c2369e2afc2b9914c1d8f0943609e994c76ff"
+      }
     },
     {
+      "code": "st112",
       "song": {
-        "live_id": 94310,
-        "title": "SIFAC-1310-B37-st101",
-        "file": "sifacsong_94310_ac9443ce83b260a7.sifasmv",
-        "size": 47924906,
-        "sha256": "ac9443ce83b260a7973d3870423465199ac7ef523fe2ffdf343e2e8e268238a2",
-        "md5": "dd2da1ee3a53f5488f39ec9d16991ac1",
-        "catalogs": [
-          "a2d76bd667d6d0670f8b12bf15b38069f689b335aded09854ba5624999bba9b8"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "10123f5df7990ad4dfbd65fe0e76dca7d224e18a7ad0f0de6bdb6379593f324d",
-        "8f9b0c56de8404e35b0fa65b506ac5b618f8728d9697d90fdf1b02e871b0c11d",
-        "a162107c5c3b22f43e59a22cc77f878546e688e043852031afe8309c4f73713c",
-        "ba27da649c1a577745f3528dbe68629e77521a843f799c2931d90754692fd714",
-        "d67baf8ffcbdf41234c377e2d2b95e2a26baefd42bc8860ac334cdc5c551d702"
-      ],
-      "fresh": true
+        "file": "sfb_st112_e55dbcf616b16718569fa054.bin",
+        "size": 19342410,
+        "sha256": "e55dbcf616b16718569fa0544885af4e837288267496d7867e36d179e7e9691d"
+      }
     },
     {
+      "code": "st001",
       "song": {
-        "live_id": 94480,
-        "title": "SIFAC-1480-B37-st101",
-        "file": "sifacsong_94480_cfe5fd79a0dec9a6.sifasmv",
-        "size": 29262499,
-        "sha256": "cfe5fd79a0dec9a60cf5a82503edef1d0fbd2e61a82e692e682d0f138c9aa762",
-        "md5": "18075b039849cb46418d4c0c212f7b4e",
-        "catalogs": [
-          "bbf37817ed6f6048ef50705d798db8bc0d932b8cd9be809c7b24a0875095dac6"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "134ee0a98fd48f5b2a0c8f392e4a807e4126cde05c47be04f3041b35c94c91ea",
-        "13c16ea5041e7451e4a8166366e00fc0aaa53639f1a1134dea075d15f23c0b1b",
-        "1a83b909a03c01d6f9eca084d27772caab510b22f36df637ab8634e9e829b9a0",
-        "1d74d9b9fd6670a5ec73a0b77e5f4da414bf5223b1157e04da5ce2ecf4b8e20e",
-        "5efa4083f1dc219ef527577c3b07fb8aeb3959eef3ff592ba7ea4896c17a4a86",
-        "6e44d304d96292146490891a5a3dae9aff90cb21daca9670d5ddb6b8f93d7c6f",
-        "80127ef369102d5ba61cfdda06264287420f0dbe92cb0af28fd69f64e01f64a1",
-        "9dee794e76491afc88d9eaa5b2d85761017fbf5e4057aefa4489cd14b12b140c",
-        "ba6582227226c934a9842b2ba3ef0378e8ca3c9708cc14e1bcc64f0c5c387792"
-      ],
-      "fresh": true
+        "file": "sfb_st001_5b7f4b1499287ff8494ac98e.bin",
+        "size": 14349371,
+        "sha256": "5b7f4b1499287ff8494ac98e33413cda4f45e9c03697c13e9d84ff9ec4450fb3"
+      }
     },
     {
+      "code": "st002",
       "song": {
-        "live_id": 94490,
-        "title": "SIFAC-1490-B37-st101",
-        "file": "sifacsong_94490_290f8c6a91c0cdd0.sifasmv",
-        "size": 39336268,
-        "sha256": "290f8c6a91c0cdd089aa7fa9d205b3786c7aebfa88cc71b9b5cb80f1240b09e5",
-        "md5": "528eee3855041e7743ee6451ffc61c8a",
-        "catalogs": [
-          "a52891f55deb4ad59c6581b1902d10a030cdf22d7ad364f45d65a13401ebdc20"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "052a63fac82547505dbcdf5e8bfc3b6c607153dde85d1b55bea460623e02c8b2",
-        "2c7a0b42666a51c15203b5348ecc03bda0db9b5774d8351a5f631f77281ae81d",
-        "31b650758bf1392f774647559077bac1cc0416acc7a6bd6e10bedbae89568d11",
-        "35096091197929b8fa79d38d96636cf415185bc376d578a679c96acb292273f0",
-        "6439b5fd4b07d09c95d5487d54b19e9965460ab722c4d5968df6129c056f1efb",
-        "67396b28a467927b5b12ec0cbb3865631b257b42d0fbbca5223fc6625b7c5cf5",
-        "740cad7268e4fc41d529ddd01f3640b567ed38ad3a58b265533a3f541f11400b",
-        "7920f4d1e358ef5e3306029fc7977d14ea738f81f03a243eb7458b19e429875d",
-        "867075c5b93f82716666fc8caf937509bbf391e574a8419faf48a0f8a0f50b03"
-      ],
-      "fresh": true
+        "file": "sfb_st002_c0599dc8c4a0abe87de9451c.bin",
+        "size": 18134675,
+        "sha256": "c0599dc8c4a0abe87de9451cbdfe0ea7407c618cdcbf17584105d553754371d8"
+      }
     },
     {
+      "code": "st003",
       "song": {
-        "live_id": 94500,
-        "title": "SIFAC-1500-B37-st101",
-        "file": "sifacsong_94500_e618e746a5e74781.sifasmv",
-        "size": 38337799,
-        "sha256": "e618e746a5e747812a148ec8b8f5619769aa54d2abf6c2e738649e0d227c9d13",
-        "md5": "de3b1fe357a06a52a3d74a32fae6252e",
-        "catalogs": [
-          "589eab5f6ac9e99efa6cee401b06a5b86c356836cb001652940a2eac3d0a9d45"
-        ],
-        "stages": []
-      },
-      "replaces": [
-        "147deb57a803be5bfa8aa896c648814f71af05293c8087d69a53a718af0f2ea4",
-        "214cf7dccf1510dff07ca90376e2005df072b432213d4f3e98c5042fe99e0fa5",
-        "28f5b98242017117c9738b734be43b3ea93bae9a7129875b28598f26f751bcc7",
-        "7f82007f6fcb33efa7d40c9efec4aee7521f8fb6fe2d9a8fa03263c4f592efff",
-        "7fc2cd5626a687b1afa5079e1477963e8d7f6aa34a7f57b00fdf1bfe01870704",
-        "a19b68a2bae9b14789f49bc87dc8f799d45fdfe2724fb19d6aad47e3f2e877e4",
-        "d37e7dbed1669b0c0c616610797a30b33b3cc09fb8c58a866b20af57e66a942c",
-        "ee17f794c3fe15d8d1a3c76cdda46907b800a78befdd999b3cd6bf319e082293",
-        "f63c1ccf02595aa96584c76395fc682237998bc6e74a52df701468fa3882eaa7"
-      ],
-      "fresh": true
+        "file": "sfb_st003_11fd87b137631d5fe60b8e7c.bin",
+        "size": 39433779,
+        "sha256": "11fd87b137631d5fe60b8e7c48c320121ee096aca954e300beb2fbd83d19615d"
+      }
+    },
+    {
+      "code": "st004",
+      "song": {
+        "file": "sfb_st004_41059f2f119b976fe5d5137d.bin",
+        "size": 30929089,
+        "sha256": "41059f2f119b976fe5d5137db2b61c3e3ed710230a8f28eb18e3349cc92677ba"
+      }
+    },
+    {
+      "code": "st006",
+      "song": {
+        "file": "sfb_st006_170bc5d779a27db80e577bb5.bin",
+        "size": 12173433,
+        "sha256": "170bc5d779a27db80e577bb5adca89e06a0a46a4e7a0ea1a37e78eea67528ebd"
+      }
+    },
+    {
+      "code": "st007",
+      "song": {
+        "file": "sfb_st007_81b4326a0258be1cc6a32ab5.bin",
+        "size": 21934606,
+        "sha256": "81b4326a0258be1cc6a32ab54ff9061f635915e4876ad60042a87abf345ae978"
+      }
+    },
+    {
+      "code": "st008",
+      "song": {
+        "file": "sfb_st008_981fefd8ebb4242f7456d0ee.bin",
+        "size": 29505712,
+        "sha256": "981fefd8ebb4242f7456d0ee1614f19b505bd3735ec378d9c364512f592ed1e8"
+      }
+    },
+    {
+      "code": "st009",
+      "song": {
+        "file": "sfb_st009_7ad84424d20a4059ab45f2b8.bin",
+        "size": 15738185,
+        "sha256": "7ad84424d20a4059ab45f2b8b8a86a75e8e72ad33a023cb3f32694f3f760b1ef"
+      }
+    },
+    {
+      "code": "st012",
+      "song": {
+        "file": "sfb_st012_0acd031af28c3f5c30d1bf9f.bin",
+        "size": 16565897,
+        "sha256": "0acd031af28c3f5c30d1bf9ff90174dc24e816b970d7cd4a0abc168e56177855"
+      }
+    },
+    {
+      "code": "st013",
+      "song": {
+        "file": "sfb_st013_496a39024f72bde9dd09954c.bin",
+        "size": 8579888,
+        "sha256": "496a39024f72bde9dd09954c269f0379158334afaa06e2dbca874b3d989bf0ef"
+      }
+    },
+    {
+      "code": "st014",
+      "song": {
+        "file": "sfb_st014_0dd3b6e37c1353f6933be1fe.bin",
+        "size": 28648881,
+        "sha256": "0dd3b6e37c1353f6933be1fe77bd96fdac3e0ad6c436ae904ef4ea5b385f1edf"
+      }
+    },
+    {
+      "code": "st015",
+      "song": {
+        "file": "sfb_st015_2959adedbdeaf76057b7da59.bin",
+        "size": 18502435,
+        "sha256": "2959adedbdeaf76057b7da59f4d87ca072bae1767ffe552fb9416db66b9d2ca1"
+      }
+    },
+    {
+      "code": "st016",
+      "song": {
+        "file": "sfb_st016_09c7018f69e03f6566959ce4.bin",
+        "size": 46944200,
+        "sha256": "09c7018f69e03f6566959ce4633ca61c68da6b993ba18f577ebecbd0b2e3fced"
+      }
+    },
+    {
+      "code": "st017",
+      "song": {
+        "file": "sfb_st017_5e447ea356690fae31c57297.bin",
+        "size": 10174510,
+        "sha256": "5e447ea356690fae31c572975fd0d403433cff6b0a55f6a1ebdcdef6685d0791"
+      }
+    },
+    {
+      "code": "st018",
+      "song": {
+        "file": "sfb_st018_d5ae2e21cfaf43617bbf1068.bin",
+        "size": 30636368,
+        "sha256": "d5ae2e21cfaf43617bbf106844b8355bed1a27a1ac796b57a4290ce863d1554b"
+      }
+    },
+    {
+      "code": "st019",
+      "song": {
+        "file": "sfb_st019_3cb406c67fa7c07a90e9bd81.bin",
+        "size": 30773948,
+        "sha256": "3cb406c67fa7c07a90e9bd81c14ecc14a2de5cabc161ae1bf363da532f3e8856"
+      }
+    },
+    {
+      "code": "st102",
+      "song": {
+        "file": "sfb_st102_6ed2df9c46abed396c1670ef.bin",
+        "size": 18491660,
+        "sha256": "6ed2df9c46abed396c1670ef12d7ef982a411e94a1420dd94adfd834831e050e"
+      }
+    },
+    {
+      "code": "st103",
+      "song": {
+        "file": "sfb_st103_0ceab8450c6d6a847b81bcb5.bin",
+        "size": 15963124,
+        "sha256": "0ceab8450c6d6a847b81bcb526b1bdde5c558db377f3aec5388195dc58b05262"
+      }
+    },
+    {
+      "code": "st104",
+      "song": {
+        "file": "sfb_st104_95ec21536974a1a51dcfff59.bin",
+        "size": 14710358,
+        "sha256": "95ec21536974a1a51dcfff59dfab12a8f8e3d414df799b75514cd80a925d07a7"
+      }
+    },
+    {
+      "code": "st105",
+      "song": {
+        "file": "sfb_st105_6a8c2acde2863803c7d3c4e9.bin",
+        "size": 18616138,
+        "sha256": "6a8c2acde2863803c7d3c4e9e6ec08fc974d7e7d8880872a15a82cbe53db30ad"
+      }
+    },
+    {
+      "code": "st106",
+      "song": {
+        "file": "sfb_st106_6c01168102660c6846eebe53.bin",
+        "size": 15776117,
+        "sha256": "6c01168102660c6846eebe535284f3173306aabb80dd85066cef1ee81b9d8dc6"
+      }
+    },
+    {
+      "code": "st107",
+      "song": {
+        "file": "sfb_st107_510ce919c15528c8c1eb91f7.bin",
+        "size": 10477100,
+        "sha256": "510ce919c15528c8c1eb91f7c278563a068e63b5c1fc29ecdc66b7123298309d"
+      }
+    },
+    {
+      "code": "st108",
+      "song": {
+        "file": "sfb_st108_ee3ea0b159e27f6471fedbb0.bin",
+        "size": 17799901,
+        "sha256": "ee3ea0b159e27f6471fedbb0b5515bcb79bfd0fca7a56c5f0bdbdc8f52b589d3"
+      }
+    },
+    {
+      "code": "st109",
+      "song": {
+        "file": "sfb_st109_159e476bbe88ce4b4ad35014.bin",
+        "size": 48476283,
+        "sha256": "159e476bbe88ce4b4ad35014f8a70812ff028036ea3222ed872a40b370b7f263"
+      }
+    },
+    {
+      "code": "st110",
+      "song": {
+        "file": "sfb_st110_a6042d8214902bcaac233709.bin",
+        "size": 17047337,
+        "sha256": "a6042d8214902bcaac2337091e999e866fad9161e56af8faad0413e98b19e31f"
+      }
+    },
+    {
+      "code": "st111",
+      "song": {
+        "file": "sfb_st111_8cc6162036d3af594ce8245b.bin",
+        "size": 6327337,
+        "sha256": "8cc6162036d3af594ce8245b904cd921a563aebef10fa59b1f61383b59d28a06"
+      }
     }
   ]
 }
