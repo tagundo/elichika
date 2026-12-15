@@ -2,7 +2,7 @@ name: Verify SIFAC Archive trials in Elichika
 on:
   push:
     branches: [codex/sifac-archive-trial-20261215]
-    paths: [.github/workflows/sifac-archive-qa.yml, trial/active.json, adminui/tools/sifac_archive.py, tests/test_sifac_archive.py]
+    paths: [.github/workflows/sifac-archive-qa.yml, trial/active.json, adminui/tools/sifac_archive.py, tests/test_sifac_archive.py, ci/sifac_trial_qa.py, tests/test_sifac_trial_qa.py]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,46 +15,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Run offline install, update, cancellation and stage tests
         run: |
           node --check adminui/web/ui/app.js
-          PYTHONPATH=.:tests python3 -m unittest test_sifac_archive test_sifac_github test_sifac_song_packs
-      - name: Use the Elichika downloader to verify publicly listed trials
+          PYTHONPATH=.:tests python3 -m unittest test_sifac_archive test_sifac_github test_sifac_song_packs test_sifac_trial_qa
+      - name: Verify public index and affected files through Elichika
         if: always()
-        run: |
-          python3 -u - <<'PY'
-          from adminui.tools import sifac_archive as archive
-          from adminui.jobs import Job
-          from pathlib import Path
-          from unittest.mock import patch
-          import tempfile, json, time
-          from urllib.request import urlopen
-          active = Path("trial/active.json")
-          data = json.loads(Path("trial/input.json").read_bytes())
-          candidate = {"schema":"elichika.archive-trial/1", "songs":data["files"][1:], "stages":[data["pair"]["stage"]]}
-          revision, songs, stages = archive.parse(active.read_bytes() if active.exists() else json.dumps(candidate).encode())
-          if active.exists():
-              assert archive.read() == (revision, songs, stages)
-          with tempfile.TemporaryDirectory() as folder, patch.object(archive.mv, "_root", return_value=Path(folder)):
-              for kind, rows in (("songs", [item["song"] for item in songs.values()]),
-                                 ("stages", [a for row in stages.values() for a in row[2]["assets"]])):
-                  with urlopen("https://archive.org/metadata/"+archive.HOSTS[kind], timeout=35) as src:
-                      meta = json.load(src)
-                  if meta:
-                      assert meta["metadata"]["elichikasession"] == data["sessions"][kind]
-                  have = {e["name"]: e for e in meta.get("files", [])}
-                  for ref in rows:
-                      if ref["file"] not in have and not active.exists():
-                          print("Processing", ref["file"])
-                          continue
-                      assert str(ref["size"]) == str(have[ref["file"]]["size"])
-                      sha = ref["sha256"]
-                      started = time.monotonic()
-                      file = archive.fetch(Job("live", "archive"), kind, [ref])[sha]
-                      assert archive.mv._library().sha256_file(file) == (ref["size"], sha)
-                      if kind == "songs":
-                          actual = archive.trial.describe(file, "", songs[sha]["fresh"])
-                          del actual["path"]
-                          assert actual == songs[sha]
-                      print("Verified", ref["file"], sha, "seconds", round(time.monotonic() - started, 2))
-          PY
+        env:
+          PRIOR_SHA: ${{ github.event.before }}
+        run: python3 -u -m ci.sifac_trial_qa
