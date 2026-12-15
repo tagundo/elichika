@@ -1,12 +1,12 @@
 {
   "schema": 5,
-  "source": "4f2c0266ea1d674614278687ecacdd15298abe7b",
+  "source": "47d805dcc43bd26803dc98a827882ea9625517d4",
   "files": [
     {
       "song": {
         "file": "elichika.apk",
-        "sha256": "249ea663fcb294518583605f935fa2c732adfef8bf46ccb676aab93b5e11f898",
-        "size": 409654958
+        "sha256": "76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e",
+        "size": 410336302
       }
     }
   ]

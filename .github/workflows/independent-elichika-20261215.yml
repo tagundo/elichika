@@ -1,4 +1,4 @@
-name: Verify and sign Elichika 2026.12.15.4 for private testing
+name: Verify and sign Elichika 2026.12.15.5 for private testing
 on:
   push:
     branches: [codex/sifac-independent-sign-20261215]
@@ -52,12 +52,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          echo '249ea663fcb294518583605f935fa2c732adfef8bf46ccb676aab93b5e11f898  249ea663fcb294518583605f935fa2c732adfef8bf46ccb676aab93b5e11f898' | sha256sum -c -
-          mv 249ea663fcb294518583605f935fa2c732adfef8bf46ccb676aab93b5e11f898 verified.apk
+          echo '76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e  76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e' | sha256sum -c -
+          mv 76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e verified.apk
           tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
           "$tools/zipalign" -c -p 4 verified.apk
           "$tools/aapt" dump badging verified.apk > package-details.txt
-          grep -F "package: name='com.tagundo.elichika' versionCode='2026121504' versionName='2026.12.15.4'" package-details.txt
+          grep -F "package: name='com.tagundo.elichika' versionCode='2026121505' versionName='2026.12.15.5'" package-details.txt
       - name: Sign this pinned Elichika build only
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -68,7 +68,7 @@ jobs:
           set -euo pipefail
           umask 077
           cd "$RUNNER_TEMP"
-          echo '249ea663fcb294518583605f935fa2c732adfef8bf46ccb676aab93b5e11f898  verified.apk' | sha256sum -c -
+          echo '76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e  verified.apk' | sha256sum -c -
           tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
           keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
           trap 'unlink "$keystore"' EXIT
@@ -90,7 +90,7 @@ jobs:
           unlink "$RUNNER_TEMP/app.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: elichika-encrypted-2026121504
+          name: elichika-encrypted-2026121505
           path: ${{ runner.temp }}/elichika.cms
           if-no-files-found: error
           compression-level: 0
