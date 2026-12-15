@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "items": {
+    "songs": "elichika-sifac-songs",
+    "stages": "elichika-sifac-stages"
+  },
+  "source": "44eb28a039bae9cb7e2d1d6c1759401958e3facb",
+  "files": [
+    {
+      "song": {
+        "live_id": 93230,
+        "title": "Otomeshiki Renai Juku · st005 · B35",
+        "file": "sifacsong_93230_204a9dcdc8f81b9f.sifasmv",
+        "size": 63095602,
+        "sha256": "204a9dcdc8f81b9fb268bedf73e49b104ec2124aee4d1afaa5779285a11d6470",
+        "md5": "b82982007eebf42abd4a1325a222f7d4",
+        "catalogs": [
+          "93dcba7b739b07c270d87852c3e850e5989f1c7c6c680d9528cbedb0207bc7a0"
+        ],
+        "stages": []
+      },
+      "fresh": true,
+      "replaces": []
+    },
+    {
+      "song": {
+        "live_id": 93230,
+        "title": "Otomeshiki Renai Juku · st011 · B35",
+        "file": "sifacsong_93230_3522f72872fb9215.sifasmv",
+        "size": 54452740,
+        "sha256": "3522f72872fb92154fc1596cb66e7f14812ce7b3b46ec9c31b4f3d66908622af",
+        "md5": "d7d21b866e5d6d9ba58543645d9c4d0b",
+        "catalogs": [
+          "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
+        ],
+        "stages": []
+      },
+      "fresh": true,
+      "replaces": []
+    },
+    {
+      "song": {
+        "live_id": 93230,
+        "title": "Otomeshiki Renai Juku · st005 · B41",
+        "file": "sifacsong_93230_bd9fb4348715a895.sifasmv",
+        "size": 63099721,
+        "sha256": "bd9fb4348715a895d7c24acb880e495f3c3f8e15b4db6308ed0b6d59706bcd63",
+        "md5": "4f843db9440e8ce05350c7f79a5a014f",
+        "catalogs": [
+          "48c2944e626a96047ba6d236d651dc9ef89015daaf2aa11facd7e4fc77ebfa7b"
+        ],
+        "stages": []
+      },
+      "fresh": false,
+      "replaces": [
+        "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
+      ]
+    },
+    {
+      "song": {
+        "live_id": 94320,
+        "title": "Kimetayo Hand in Hand · st101 · B40",
+        "file": "sifacsong_94320_6994cd3642ee5b58.sifasmv",
+        "size": 41086423,
+        "sha256": "6994cd3642ee5b5876ece82b9c85dd4a73adaf7c111f37592a57241675486491",
+        "md5": "ff0da3a2fbf907621f69767a77793609",
+        "catalogs": [
+          "05ac74b8ecb44682a113df4cfbd4479db77d74388a728ff8ad7c2cfd1e7f3eb3"
+        ],
+        "stages": []
+      },
+      "fresh": true,
+      "replaces": [
+        "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
+        "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
+      ]
+    }
+  ],
+  "pair": {
+    "pack": "204a9dcdc8f81b9fb268bedf73e49b104ec2124aee4d1afaa5779285a11d6470",
+    "stage": {
+      "id": "st005",
+      "source": "st005_SIFAC",
+      "version": 1,
+      "platform": "android",
+      "pack_name": "sifacstage_st005_v1_ab1685c34e9f2f73",
+      "file": "sifacstage_st005_v1_ab1685c34e9f2f73.bin",
+      "size": 43763355,
+      "sha256": "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+      "link": {
+        "format": "elichika.sifac-stage-link/1",
+        "stage_sha256": "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+        "songs": [
+          {
+            "live_id": 93230,
+            "base": "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df",
+            "gates": "3fd5f61e9931072328a2c9392802ff8b5765533b2fd650637daa020ab8a6ed1c",
+            "assets": [
+              [
+                "live_timeline",
+                "b7724ab6",
+                "mvstudio_286fa786265ebda4_1d15d25ae310",
+                2475516,
+                "99b5d6baf4f40e2e27c7d827f007f3cbd3254e1ddf1d5d4d43b109756a89aece",
+                2069813,
+                [
+                  "27ada569",
+                  "50060b9a",
+                  "§Vr"
+                ]
+              ],
+              [
+                "stage",
+                "mvstage_9bfc07927d16a237",
+                "mvstudio_73a79b6d9ae8782d_523c126cc391",
+                34714787,
+                "ab1685c34e9f2f7347c97225f9e4511523eaab6580d1dd1dcf67d34d43bfc764",
+                43763355,
+                [
+                  "§?D#",
+                  "§?{:",
+                  "§_3",
+                  "§gn",
+                  "§j^",
+                  "§v(U",
+                  "§{;"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
