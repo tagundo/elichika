@@ -18,7 +18,8 @@ import urllib.request
 TEMP = Path(os.environ["RUNNER_TEMP"])
 KEY = TEMP/"trial.pem"
 BATCH = Path("trial/batch.json")
-DATA = json.loads((BATCH if BATCH.is_file() else Path("trial/input.json")).read_bytes())
+INCREMENTAL = __name__ == "__main__" and BATCH.is_file()
+DATA = json.loads((BATCH if INCREMENTAL else Path("trial/input.json")).read_bytes())
 
 
 def prepare():

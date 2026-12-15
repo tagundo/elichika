@@ -15,7 +15,8 @@ import sifac_stage_links as links
 TEMP = Path(os.environ["RUNNER_TEMP"])
 ROOT = TEMP / "sifac-publish"
 BATCH = Path("trial/batch.json")
-DATA = json.loads((BATCH if BATCH.is_file() else Path("trial/input.json")).read_bytes())
+INCREMENTAL = __name__ == "__main__" and BATCH.is_file()
+DATA = json.loads((BATCH if INCREMENTAL else Path("trial/input.json")).read_bytes())
 KINDS = ("songs", "stages")
 
 
@@ -41,7 +42,7 @@ def save(doc, name, kind):
 def prepare():
     for kind in KINDS:
         (ROOT/kind).mkdir(parents=True)
-    if BATCH.is_file():
+    if INCREMENTAL:
         from adminui.tools import sifac_archive as archive
         active = json.loads(Path("trial/active.json").read_bytes())
         original = json.loads(Path("trial/input.json").read_bytes())
@@ -101,7 +102,7 @@ def prepare():
 
 
 def plans():
-    for kind in (("songs",) if BATCH.is_file() else KINDS):
+    for kind in (("songs",) if INCREMENTAL else KINDS):
         ia.select(kind)
         lib = ia.library
         if kind == "songs":

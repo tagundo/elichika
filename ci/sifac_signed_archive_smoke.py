@@ -1,4 +1,8 @@
 """Exercise the signed trial's own embedded server modules using a temporary GL installation."""
+import concurrent.futures
+import http.client
+import time
+import urllib.request
 import hashlib
 import io
 import json
@@ -13,6 +17,45 @@ import zipfile
 def sha(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def prime(arc, root, selections):
+    """Separate transport latency from the signed module's install/cache checks."""
+    folder = root / "sifac-archive-trial"
+    folder.mkdir()
+    lib = arc.mv._library()
+
+    def one(pair):
+        kind, entry = pair
+        address = "https://archive.org/download/" + arc.HOSTS[kind] + "/" + entry["file"]
+        path = folder / entry["file"]
+        assert path.parent == folder and not lib.url_refusal(address)
+        size = entry["size"]
+        opener = lib.default_opener()
+        with path.open("xb") as out:
+            for start in range(0, size, 4 << 20):
+                end = min(size, start + (4 << 20)) - 1
+                request = urllib.request.Request(address, headers={
+                    "Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"})
+                for attempt in range(3):
+                    try:
+                        with opener.open(request, timeout=50) as response:
+                            assert response.status == 206 and not lib.url_refusal(response.geturl())
+                            assert response.headers["Content-Range"] == f"bytes {start}-{end}/{size}"
+                            data = response.read(end-start+2)
+                            if len(data) != end-start+1:
+                                raise OSError("incomplete range")
+                        break
+                    except (OSError, http.client.HTTPException):
+                        if attempt == 2:
+                            raise
+                        time.sleep(2 + 2 * attempt)
+                out.write(data)
+        assert path.stat().st_size == size and sha(path) == entry["sha256"]
+        print("Verified cache", path.name, size, flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(one, selections))
 
 
 def exercise(apk, scratch):
@@ -41,6 +84,11 @@ def exercise(apk, scratch):
     controller = Controller()
     expected = json.loads(Path("trial/input.json").read_bytes())
     base, update, other = expected["files"][1:]
+    _, listed, offers = arc.read()
+    added, = [row for row in listed.values() if row["song"]["live_id"] == 94240]
+    items = [("songs", row["song"]) for row in (base, update, other, added)]
+    items.extend(("stages", entry) for entry in offers["st005-93230"][2]["assets"])
+    prime(arc, root, items)
     results = []
     def perform(key, action, alternate=False):
         index = arc.options(alternate, "ko")
@@ -62,6 +110,7 @@ def exercise(apk, scratch):
                    for x in arc.options(False, "ko")["choices"])
         perform(base["song"]["sha256"], "new")
         perform(other["song"]["sha256"], "new")
+        perform(added["song"]["sha256"], "new")
         state = sha(root/"userdata.db")
         perform("st005-93230", "new", True)
         assert stage.current(root) == [expected["pair"]["stage"]]
@@ -69,10 +118,11 @@ def exercise(apk, scratch):
         perform(update["song"]["sha256"], "update")
         assert delta.installed_catalog_digest(root, 93230) == update["song"]["catalogs"][0]
         assert delta.installed_catalog_digest(root, 94320) == other["song"]["catalogs"][0]
+        assert delta.installed_catalog_digest(root, 94240) == added["song"]["catalogs"][0]
         assert sha(root/"userdata.db") == state
-        assert controller.operations == ["stop","restart"]*4, controller.operations
+        assert controller.operations == ["stop","restart"]*5, controller.operations
     print(json.dumps(dict(apk=sha(apk), checks=results, userDatabasePreserved=True,
-                          controller="simulated", host="CPython 3.13", device=False)))
+                          transport="verified range cache", controller="simulated", host="CPython 3.13", device=False)))
 
 
 if __name__ == "__main__":
