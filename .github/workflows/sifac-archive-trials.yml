@@ -1,0 +1,72 @@
+name: Publish verified SIFAC trials to Internet Archive
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/sifac-archive-trials.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sifac-archive-trials
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/sifac-archive-trial-20261215'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Check packages, stages, timelines, catalogs and remote collisions
+        run: |
+          python3 -I -u ci/sifac_archive_trial.py plan
+          python3 -m venv "$RUNNER_TEMP/ia"
+          "$RUNNER_TEMP/ia/bin/python" -m pip install --disable-pip-version-check -q --require-hashes --only-binary=:all: -r ci/sifac_stage_upload.requirements.txt
+      - name: Verify ownership and send only missing trial files
+        env:
+          IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
+          IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
+        run: python3 -I -u ci/sifac_archive_trial.py publish
+      - name: Wait for public metadata and read back all files
+        run: python3 -I -u ci/sifac_archive_trial.py confirm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-catalogs
+          path: ${{ runner.temp }}/sifac-publish/*.json
+          if-no-files-found: error
