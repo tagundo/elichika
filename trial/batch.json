@@ -8,57 +8,82 @@
     "songs": "77c39cdadc84688161afe1ed8e5c54b9",
     "stages": "a1e99ac225c5b802d1af00620c492567"
   },
-  "source": "b21b6bb1164274ffb5bd0e25bf4ff6b4579f7b35",
+  "source": "f0d2b0489743da823e222383befca21773056934",
   "files": [
     {
       "song": {
-        "live_id": 94240,
-        "title": "Natsu no Owari no Amaoto ga · st101 · B40",
-        "file": "sifacsong_94240_d8a29e2865b35b1e.sifasmv",
-        "size": 31390383,
-        "sha256": "d8a29e2865b35b1eaf5e1a60a1059df45b8148c93a733eecb680a93a425f410d",
-        "md5": "62865c2a49159d9176701f7b2780a8a8",
+        "live_id": 94320,
+        "title": "Kimetayo Hand in Hand · st101 · B40",
+        "file": "sifacsong_94320_fbbd8db88ada0125.sifasmv",
+        "size": 41108363,
+        "sha256": "fbbd8db88ada012510141d17fbbb28c58e37839c2e781477e6e50fd36339bff0",
+        "md5": "a1934c1d86c6873e0e697a837af8dc5a",
         "catalogs": [
-          "bb12813a38bbe9096f28da4535e9ffe606a734238347c4e7b65142c6b855e425"
+          "05ac74b8ecb44682a113df4cfbd4479db77d74388a728ff8ad7c2cfd1e7f3eb3"
         ],
         "stages": []
       },
       "replaces": [
-        "2b595d0c2957a15513727aa442ee9aac46d81eb4272fd09ee57125bd4a84bd4c",
-        "619269efb05c7e49aeb2baab57f291128f7a4388d278ae30dc27c51144c2b184",
-        "64b4cc0f885a12afbe7139868ef06dc2a5eca914fd4b77f73a916f7068f0e9c1",
-        "6fe41174e8ded99d28268c5576dfa350203baea882f19701adb132a0bc18d2a6",
-        "8b97461f926c866dd4bfc2a7f20c52058a199316014b0268ebb2f79b3399aea5",
-        "8d1734142f09be9e5ee2c006c66f8ad201b6ce435f7f7b8ad723177af53197d8",
-        "cba36c0506eb01cbd234a2a2814c39f2ac4641743cd99dbcf39359c4b666b89e"
+        "0ebe4fc59998794ee0233c17b0959d23b4d814c8a31d66847a7a1046e38784c0",
+        "1f89b8e461428ff825aa7c45bb6545bed15226edbad31addac903a0e9d027f6b",
+        "293260e921a9d03590544abfa37215fe1f925c28c8b13032640f54a2625db285",
+        "3c985ac95c8c02571e679b287c6502662931c4b2d816d7f2753f2d38f980f182",
+        "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
+        "9e53987f85d21510e55c56a08b5bbe761b1326e69dfef9aaf8679ed05633d35d",
+        "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
       ],
       "fresh": true
     },
     {
       "song": {
-        "live_id": 94430,
-        "title": "Omoiyo Hitotsuninare · st101 · B40",
-        "file": "sifacsong_94430_08f447d17080915e.sifasmv",
-        "size": 97795969,
-        "sha256": "08f447d17080915ea24710fa267ed1c2e6eda3232ef9cfab370bf85978838ea7",
-        "md5": "443269c6241a706b67ed2da869e04341",
+        "live_id": 94460,
+        "title": "Yuki wa Doko ni? Kimi no Mune ni! · st101 · B40",
+        "file": "sifacsong_94460_f270ab6ebc15d0da.sifasmv",
+        "size": 85610657,
+        "sha256": "f270ab6ebc15d0da2f6ff259c3543fd8d9bbcf1aef122a13adc5e36aa6e4992d",
+        "md5": "8f4f76a8338245bd3c4a6839c000c15a",
         "catalogs": [
-          "6aa79c9b9a2c4aed1cc2fcbe99157c8cfe9e9f783d52d323878ec22feef1726e"
+          "1e8d35d922da07b60d7aa2d9465fc69100db398b5d1b074beeb236446cc8d758"
         ],
         "stages": []
       },
       "replaces": [
-        "460e21a4ef2c69557a81840cf76b1c0863439689ee11e86f0a204dd7691ee7a6",
-        "47ac49ec8e61c4f71aaa640213d646b28d2ecbfb2d2a8a41aa36fd256fe3b795",
-        "4ca3be73aa784ac73a7a5cfb05ce7ecfee648ac6a9436322280c76743e4b2479",
-        "73676b8d53fd3370a4084be65f62649cff8e52d141c6acd76ec74bbe29ecae1c",
-        "8b4f8d04f71f00e596b1961948710c59b5c939ae53254c4468abcfdf747c089c",
-        "8f86ba850124485ef4f6121b0af15a1b2fbab1eeea3f94de05c792736e4f3f15",
-        "ace82c30604a67882f6fcd0675031125cc840c5e1ea8bf8c7aa3ec0dd0ee9910",
-        "d42f38e6fc795eeddfd134cfebf43b387696ee40c74fd232cb585f188cdf21db",
-        "e527c74128e3ffaf03d0ecadb68d94688fc56d4b30d35256b4aafc059c580400",
-        "f29576c62493114d31b868ec489940c965c392224362218f82be11620312f065",
-        "feabfb2c410d159e96ac368ebc6db16389ff749d765fd3ba159cab9a5e66738d"
+        "3656de7b18cfd6f131259cb19bca82afde251f84dc418f71d87d2809656e367c",
+        "4b14d815e473eebeddb1dc6f17cc8512e0ec2e55f4483cd1e7af0b53600717d1",
+        "5180b16ff78d26429447a19aac6238c36da9e53aff77f822b9b445fcb9b1656e",
+        "5835f58b1abb71566bfc0443297cb46bdd16a7944510eab545f551b0db01af33",
+        "7b2b80c20d34c5332203cd99ff03f2d6f2f5a43c77458d8c25f58b7823ccf77b",
+        "8bd77f19efbd5b34c6000c6acd46ecd24fe3be7e634b1c4feb800a2ee9fbd79f",
+        "966e1377bdd0fb710eee81c89230d646d2f594cc2c001e9f897745ebdacd7303",
+        "98c837ac693955dae6c08627e0124a8220713e78503c311ec272f38f0ecffd83",
+        "c296b3ba02e796890853873a0cdf62acab3e238c3cf18f5a9a27793de98af662",
+        "c5e23ca45a67f5a5c532763ae5903061810496847ee8284940cf4398eb1504a3",
+        "c65736c79491e191a0f44ac1ddfed0ff059912d08d5cff11abf512dc67872a5a",
+        "cd9e6aac40492f69a058233f4b05bb246d060a932caac0bfec835186474f1c2b"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94930,
+        "title": "Believe again · st101 · B40",
+        "file": "sifacsong_94930_29f17df95e36c933.sifasmv",
+        "size": 32763841,
+        "sha256": "29f17df95e36c933788b5e4f5120ff5d0927277ad57f91817b4d559480192f89",
+        "md5": "c00bb19799d8242816cc898e8b55ff0b",
+        "catalogs": [
+          "0d0d81f2d6b75ac7cca2a2f4983f903cffb5cc325cb19f5c551bca1f44eb3ec9"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "3c1ea71c73f17b63a643ff6dfe06f8b6fac72744e176b0b4f6ac191090b5e571",
+        "3d9a75979586f1b6c600fc3d5e9b0caa596d4228907e346b2ae014fa8ff866b7",
+        "624719d75e722a0783fee93ed406ac39256bf04cbe68fac066a0658e394bd3fc",
+        "90348d6c30388042040eb34707c9ffa5ec43f900cda1e0dd5d531734fb730ec4",
+        "b736c09de09b25c201356c1fcc98384d01e010cf642d2ec559ad99b2f7917086",
+        "c3a8315b3c53d86fbf5deaf6b77d0bcb7671c005f7cdfcb1015ff899739eb37e",
+        "c7bbc2036af6d5b01563746c5effe6b08a811278e5c872c0ab8ff429cbd30a84"
       ],
       "fresh": true
     }
