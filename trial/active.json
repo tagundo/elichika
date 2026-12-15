@@ -5,17 +5,30 @@
       "song": {
         "live_id": 93230,
         "title": "Otomeshiki Renai Juku · st011 · B35",
-        "file": "sifacsong_93230_3522f72872fb9215.sifasmv",
-        "size": 54452740,
-        "sha256": "3522f72872fb92154fc1596cb66e7f14812ce7b3b46ec9c31b4f3d66908622af",
-        "md5": "d7d21b866e5d6d9ba58543645d9c4d0b",
+        "file": "sifacsong_93230_8894ea3830c76b2e.sifasmv",
+        "size": 54503584,
+        "sha256": "8894ea3830c76b2ec80aed7a344792e1fda30490a208bf3408a28523e3d94e69",
+        "md5": "f6e34feb56dc00eff6b9e135ece0e786",
         "catalogs": [
           "ec85a90e6f19761ed14dd783a3000770fec6794e5e9c6760a5836499ba5e63df"
         ],
         "stages": []
       },
-      "fresh": true,
-      "replaces": []
+      "replaces": [
+        "07fce6df9da89fecad851bb0cb5a05e0fd1ce6f4509bff286036135a93964c96",
+        "12cd4d6270edaf72f622bfc28e461358493746d9021063df376f36da8bdcfc7b",
+        "13b09931690c158e79b993f4ae3ba8271842861d51d87e50223886d389d25f87",
+        "2e6e09003c457c1ee65d5c99c7b833f9ff4ce8a496151248b6e35a5fc14760e0",
+        "2f5b19ec7d704c990e7c4515c88d791e43d9616d69492a39ad3970bf32d57d9a",
+        "416846d5dbb9c6b753f3b0b7a6fa6a61f02f197fa47254ea719a349503a5db5c",
+        "4d364e05dada35a7d94720a2647fbff240878bdfcb78ac2bc065ac71d8a01ec3",
+        "716ce3f45cfb70c3c722855995b4634d8db39c36d7746d045e5f1da5f313b495",
+        "befb060e4a793a88c437c9135020a85885c6cbf5336d828a5c2ba52f49d69d13",
+        "d955ebd96eeecee44f7857ce027b45f34b11139b836c3c350e16ca6e09e15774",
+        "e53e489048a6d0b2b303c8ce84acb53c34cc106578953ab3efdc20b93a330e3d",
+        "e6f8c4227499014b2a314dc64f5be50aa92488021abd1c15ec050ac9b5669f2d"
+      ],
+      "fresh": true
     },
     {
       "song": {
@@ -388,6 +401,150 @@
         "c08a0ffca0723d63b229b909cfe179e86fc9b5b326d49ae27782c8e7538a9a33",
         "e91ab80fee4f5bdc035e6bc98d321830db417deb6a7f18976d056c393c7b0d10",
         "f044e571faacf83dd143d8e76063048a5e89437f8437abd3f134d607e6da29fd"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94220,
+        "title": "SIFAC-1220-B37-st101",
+        "file": "sifacsong_94220_853b0a755b9c300f.sifasmv",
+        "size": 41709851,
+        "sha256": "853b0a755b9c300f532708679193bf4cc5f15bebd834718faa4c00fc4d5d5a6c",
+        "md5": "119646bb29627e6a87a94af5c728fc49",
+        "catalogs": [
+          "32becb7c36069ca403ccd971994bf30a8ab6ac8209172634db8864a34684e513"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "672a414d35324e704f5a82c313b1718f2c56c2a3a345d50895315f31a5fd6ea5",
+        "7fba4da44cfa4a273a9f13ca7e1f1144433c7d83cf4d2edbb1f982b894fedd3b",
+        "82abe968b923865752bd85ec34a153b5037a3e897db9e20c0cb4d5669c16b66e",
+        "88705d8e34aaafe3323d79fb3916c539a9316e4c5ce76faaab1deb1238ce1b9f",
+        "b9a505adaaba2dd7621030b215636b19afacaf6390d63ae3ccd86e19ac0550d7"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94300,
+        "title": "SIFAC-1300-B37-st101",
+        "file": "sifacsong_94300_eb09d76b8ef5231b.sifasmv",
+        "size": 36464556,
+        "sha256": "eb09d76b8ef5231b02e29952699a4c828e1d0d2a71610a5e08dba07111607045",
+        "md5": "aa7108144e6fddcc968b02a0f45acb93",
+        "catalogs": [
+          "f36f7bf77210fd2662b196c999fd2c89db679cf3a3b0a698bcd8d91d6d70b9da"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "4ad879d9b514b8e2f03de8e1529a7aee5d21640f025424f7f82d7af40f98e713",
+        "534203d7ed05e292f7569dfbb28b09fcc2e91127b312e349157a0576a10c946a",
+        "72703b16b2494d10117e0eabdb5f1629e13a66dfe9e25e701df9db165f0e7d78",
+        "d3ceadfb83a067a351cd1d094acc5528a041898242d0c0470f4a66dbd52be1d0",
+        "dd944906072ef1f8b9d4a93ba2a3c346219d4d6bc32fa0186e381f5f45058ce3"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94310,
+        "title": "SIFAC-1310-B37-st101",
+        "file": "sifacsong_94310_ac9443ce83b260a7.sifasmv",
+        "size": 47924906,
+        "sha256": "ac9443ce83b260a7973d3870423465199ac7ef523fe2ffdf343e2e8e268238a2",
+        "md5": "dd2da1ee3a53f5488f39ec9d16991ac1",
+        "catalogs": [
+          "a2d76bd667d6d0670f8b12bf15b38069f689b335aded09854ba5624999bba9b8"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "10123f5df7990ad4dfbd65fe0e76dca7d224e18a7ad0f0de6bdb6379593f324d",
+        "8f9b0c56de8404e35b0fa65b506ac5b618f8728d9697d90fdf1b02e871b0c11d",
+        "a162107c5c3b22f43e59a22cc77f878546e688e043852031afe8309c4f73713c",
+        "ba27da649c1a577745f3528dbe68629e77521a843f799c2931d90754692fd714",
+        "d67baf8ffcbdf41234c377e2d2b95e2a26baefd42bc8860ac334cdc5c551d702"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94480,
+        "title": "SIFAC-1480-B37-st101",
+        "file": "sifacsong_94480_cfe5fd79a0dec9a6.sifasmv",
+        "size": 29262499,
+        "sha256": "cfe5fd79a0dec9a60cf5a82503edef1d0fbd2e61a82e692e682d0f138c9aa762",
+        "md5": "18075b039849cb46418d4c0c212f7b4e",
+        "catalogs": [
+          "bbf37817ed6f6048ef50705d798db8bc0d932b8cd9be809c7b24a0875095dac6"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "134ee0a98fd48f5b2a0c8f392e4a807e4126cde05c47be04f3041b35c94c91ea",
+        "13c16ea5041e7451e4a8166366e00fc0aaa53639f1a1134dea075d15f23c0b1b",
+        "1a83b909a03c01d6f9eca084d27772caab510b22f36df637ab8634e9e829b9a0",
+        "1d74d9b9fd6670a5ec73a0b77e5f4da414bf5223b1157e04da5ce2ecf4b8e20e",
+        "5efa4083f1dc219ef527577c3b07fb8aeb3959eef3ff592ba7ea4896c17a4a86",
+        "6e44d304d96292146490891a5a3dae9aff90cb21daca9670d5ddb6b8f93d7c6f",
+        "80127ef369102d5ba61cfdda06264287420f0dbe92cb0af28fd69f64e01f64a1",
+        "9dee794e76491afc88d9eaa5b2d85761017fbf5e4057aefa4489cd14b12b140c",
+        "ba6582227226c934a9842b2ba3ef0378e8ca3c9708cc14e1bcc64f0c5c387792"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94490,
+        "title": "SIFAC-1490-B37-st101",
+        "file": "sifacsong_94490_290f8c6a91c0cdd0.sifasmv",
+        "size": 39336268,
+        "sha256": "290f8c6a91c0cdd089aa7fa9d205b3786c7aebfa88cc71b9b5cb80f1240b09e5",
+        "md5": "528eee3855041e7743ee6451ffc61c8a",
+        "catalogs": [
+          "a52891f55deb4ad59c6581b1902d10a030cdf22d7ad364f45d65a13401ebdc20"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "052a63fac82547505dbcdf5e8bfc3b6c607153dde85d1b55bea460623e02c8b2",
+        "2c7a0b42666a51c15203b5348ecc03bda0db9b5774d8351a5f631f77281ae81d",
+        "31b650758bf1392f774647559077bac1cc0416acc7a6bd6e10bedbae89568d11",
+        "35096091197929b8fa79d38d96636cf415185bc376d578a679c96acb292273f0",
+        "6439b5fd4b07d09c95d5487d54b19e9965460ab722c4d5968df6129c056f1efb",
+        "67396b28a467927b5b12ec0cbb3865631b257b42d0fbbca5223fc6625b7c5cf5",
+        "740cad7268e4fc41d529ddd01f3640b567ed38ad3a58b265533a3f541f11400b",
+        "7920f4d1e358ef5e3306029fc7977d14ea738f81f03a243eb7458b19e429875d",
+        "867075c5b93f82716666fc8caf937509bbf391e574a8419faf48a0f8a0f50b03"
+      ],
+      "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94500,
+        "title": "SIFAC-1500-B37-st101",
+        "file": "sifacsong_94500_e618e746a5e74781.sifasmv",
+        "size": 38337799,
+        "sha256": "e618e746a5e747812a148ec8b8f5619769aa54d2abf6c2e738649e0d227c9d13",
+        "md5": "de3b1fe357a06a52a3d74a32fae6252e",
+        "catalogs": [
+          "589eab5f6ac9e99efa6cee401b06a5b86c356836cb001652940a2eac3d0a9d45"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "147deb57a803be5bfa8aa896c648814f71af05293c8087d69a53a718af0f2ea4",
+        "214cf7dccf1510dff07ca90376e2005df072b432213d4f3e98c5042fe99e0fa5",
+        "28f5b98242017117c9738b734be43b3ea93bae9a7129875b28598f26f751bcc7",
+        "7f82007f6fcb33efa7d40c9efec4aee7521f8fb6fe2d9a8fa03263c4f592efff",
+        "7fc2cd5626a687b1afa5079e1477963e8d7f6aa34a7f57b00fdf1bfe01870704",
+        "a19b68a2bae9b14789f49bc87dc8f799d45fdfe2724fb19d6aad47e3f2e877e4",
+        "d37e7dbed1669b0c0c616610797a30b33b3cc09fb8c58a866b20af57e66a942c",
+        "ee17f794c3fe15d8d1a3c76cdda46907b800a78befdd999b3cd6bf319e082293",
+        "f63c1ccf02595aa96584c76395fc682237998bc6e74a52df701468fa3882eaa7"
       ],
       "fresh": true
     }
