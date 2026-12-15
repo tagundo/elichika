@@ -93,6 +93,26 @@
         "a2c0c2a87267cee56349220fd4f1d4b73f4672b4b0ccb33ffcfb7b42c7459c48"
       ],
       "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94470,
+        "title": "One More Sunshine Story · st101 · B40",
+        "file": "sifacsong_94470_0b75f36162def012.sifasmv",
+        "size": 29313855,
+        "sha256": "0b75f36162def012bfcf52e9dbf8cffc79d10be8d9a4b13e656ef1dc1cbe9dd5",
+        "md5": "ccc3f8155138315c1a0d461431377cb3",
+        "catalogs": [
+          "093e7b6742ef77edcc8881dc2a110e68f057124f58d52ce2b4e4a06d215372ef"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "5f490e715a63a63f7dad2435100fcc80c88dcd50bf6566a7992a06b26261d958",
+        "ac8a5f8e8b929e29bfec22d8614dfd1e96812269d9e223b30b7946a1f0b71917",
+        "fd0ecddb908ee395d457ea0fb81525cc5420d74e267bbf54b99c70615e28aa9c"
+      ],
+      "fresh": true
     }
   ],
   "stages": [
