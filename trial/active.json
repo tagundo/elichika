@@ -53,6 +53,26 @@
         "78067cabab6590407c4d064e6939a80fa624c3fd94fb97424b271dbe9fedbee7",
         "ae5c865bbc42027cc711db9551e80851dc4a85a9cf099449fe1908ab53358a75"
       ]
+    },
+    {
+      "song": {
+        "live_id": 94240,
+        "title": "Natsu no Owari no Amaoto ga · st101 · B40",
+        "file": "sifacsong_94240_b55993c81205b23f.sifasmv",
+        "size": 31373408,
+        "sha256": "b55993c81205b23fe5799c20e851097edad47df19e1a8cd2fc33c94eae9dc664",
+        "md5": "536f898d0ef441c30552d30c6beb1c32",
+        "catalogs": [
+          "bb12813a38bbe9096f28da4535e9ffe606a734238347c4e7b65142c6b855e425"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "6fe41174e8ded99d28268c5576dfa350203baea882f19701adb132a0bc18d2a6",
+        "8d1734142f09be9e5ee2c006c66f8ad201b6ce435f7f7b8ad723177af53197d8",
+        "cba36c0506eb01cbd234a2a2814c39f2ac4641743cd99dbcf39359c4b666b89e"
+      ],
+      "fresh": true
     }
   ],
   "stages": [
