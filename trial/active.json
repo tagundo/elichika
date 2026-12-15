@@ -73,6 +73,26 @@
         "cba36c0506eb01cbd234a2a2814c39f2ac4641743cd99dbcf39359c4b666b89e"
       ],
       "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94340,
+        "title": "WONDERFUL STORIES · st101 · B40",
+        "file": "sifacsong_94340_684ce220c70001eb.sifasmv",
+        "size": 77208808,
+        "sha256": "684ce220c70001ebedc0ef30f0227ab138562cf67f3a7346d0fba15eeeb53b47",
+        "md5": "202f0220b811eeae374fe590265c865b",
+        "catalogs": [
+          "031bac2831f5ae30abed2d5c2ff7070ba3733b1234d412b3afb5f693aff5e061"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "2a429bb84a0fc5602ee264d246bdc1979ff0a6dc2a6bc84de86c9af8b222412e",
+        "58b2d5500c991c0aca909404af6e6db84e47a62e70d9f84782edbaaf3d142b4d",
+        "a2c0c2a87267cee56349220fd4f1d4b73f4672b4b0ccb33ffcfb7b42c7459c48"
+      ],
+      "fresh": true
     }
   ],
   "stages": [
