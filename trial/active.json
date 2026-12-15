@@ -113,6 +113,26 @@
         "fd0ecddb908ee395d457ea0fb81525cc5420d74e267bbf54b99c70615e28aa9c"
       ],
       "fresh": true
+    },
+    {
+      "song": {
+        "live_id": 94370,
+        "title": "Daydream Warrior · st101 · B40",
+        "file": "sifacsong_94370_bcbf5dc7d7f092c4.sifasmv",
+        "size": 81996276,
+        "sha256": "bcbf5dc7d7f092c40078fdbad15de3444a3605766b53c0d79b5906244232420f",
+        "md5": "6ba3cdbf59f1492cd946ff287afe2064",
+        "catalogs": [
+          "1684b62971fb9e2874a3b622bacd639e17e1ff4d22eb8d0acd001ad75cdadd62"
+        ],
+        "stages": []
+      },
+      "replaces": [
+        "2ecdd29c9d20a96d7c1b3e7ee235797f603559c107375d5451835a20cc786dc6",
+        "533448f7a0f0581b20e6c179ced8d23ccd34b21a28cfbf60cfe42be9594b1c28",
+        "8c353c77a13194b27a3cad71cfe456ad5c4ba4e36d186fc369e6008c394a794f"
+      ],
+      "fresh": true
     }
   ],
   "stages": [
