@@ -445,6 +445,69 @@
           }
         ]
       }
+    },
+    {
+      "id": "st112",
+      "source": "st112_SIFAC",
+      "version": 1,
+      "platform": "android",
+      "pack_name": "sifacstage_st112_v1_735260c445cb1547",
+      "file": "sifacstage_st112_v1_735260c445cb1547.bin",
+      "size": 34558569,
+      "sha256": "735260c445cb1547a3ae5140f440c174c163f62b0a18647eba43002f78fd0527",
+      "link": {
+        "format": "elichika.sifac-stage-link/1",
+        "stage_sha256": "735260c445cb1547a3ae5140f440c174c163f62b0a18647eba43002f78fd0527",
+        "songs": [
+          {
+            "live_id": 94380,
+            "base": "5ff4b6419deddb6d840c4772b8015c5238a9c2c2bedd7a808a39f37e69ebb1f7",
+            "gates": "953e05e19b44539c45344cb9207c7f32fcbc85a64a5a9b692b07be4664189546",
+            "assets": [
+              [
+                "live_timeline",
+                "482c1115",
+                "mvstudio_a2e0733520e6d614_7bf3e8704dab",
+                1891559,
+                "e0a8c931699b89b813a90a3a00fc04d177714e42ab910d19adc445694174a782",
+                2062091,
+                [
+                  "18de795d",
+                  "25c7d14a",
+                  "2a8d088b",
+                  "2d47e88e",
+                  "3b153024",
+                  "7ddd21db",
+                  "824067bd",
+                  "86ae97d6",
+                  "Is'",
+                  "a9ab5403",
+                  "b0b93f62",
+                  "b9500763",
+                  "§Vr"
+                ]
+              ],
+              [
+                "stage",
+                "mvstage_d060267434436bfd",
+                "mvstudio_29617b332a1b0840_3f50a05a0efa",
+                24607658,
+                "735260c445cb1547a3ae5140f440c174c163f62b0a18647eba43002f78fd0527",
+                34558569,
+                [
+                  "§?D#",
+                  "§?{:",
+                  "§_3",
+                  "§gn",
+                  "§j^",
+                  "§v(U",
+                  "§{;"
+                ]
+              ]
+            ]
+          }
+        ]
+      }
     }
   ]
 }
