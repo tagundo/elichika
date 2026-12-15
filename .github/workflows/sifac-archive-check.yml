@@ -1,0 +1,37 @@
+name: SIFAC Archive account check
+on:
+  push:
+    branches: [codex/sifac-archive-trial-20261215]
+    paths: [.github/workflows/sifac-archive-check.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/sifac-archive-trial-20261215'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify Archive authentication without uploading or logging identity
+        env:
+          IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
+          IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
+        run: |
+          python3 -I - <<'PY'
+          import os, sys
+          sys.path.append(os.path.abspath("ci"))
+          import sifac_stage_upload as upload
+          if not all(os.getenv(name) for name in upload.KEY_VARIABLES):
+              sys.exit("The Archive key pair is not configured for this run.")
+          try:
+              upload.archive_account(os.environ, upload.no_redirect_opener())
+          except Exception:
+              sys.exit("Archive authentication could not be verified.")
+          print("Archive accepted the configured keys. No uploads performed.")
+          PY
