@@ -86,7 +86,11 @@ def exercise(apk, scratch):
     base, update, other = expected["files"][1:]
     _, listed, offers = arc.read()
     added, = [row for row in listed.values() if row["song"]["live_id"] == 94240]
-    items = [("songs", row["song"]) for row in (base, update, other, added)]
+    other, = [row for row in listed.values() if row["song"]["live_id"] == 94320]
+    assert other["song"]["catalogs"] == expected["files"][3]["song"]["catalogs"]
+    extra = [row for row in listed.values() if row["fresh"] and
+             row["song"]["live_id"] not in (93230, 94320, 94240)]
+    items = [("songs", row["song"]) for row in (base, update, other, added, *extra)]
     items.extend(("stages", entry) for entry in offers["st005-93230"][2]["assets"])
     prime(arc, root, items)
     results = []
@@ -111,6 +115,8 @@ def exercise(apk, scratch):
         perform(base["song"]["sha256"], "new")
         perform(other["song"]["sha256"], "new")
         perform(added["song"]["sha256"], "new")
+        for row in extra:
+            perform(row["song"]["sha256"], "new")
         state = sha(root/"userdata.db")
         perform("st005-93230", "new", True)
         assert stage.current(root) == [expected["pair"]["stage"]]
@@ -120,7 +126,10 @@ def exercise(apk, scratch):
         assert delta.installed_catalog_digest(root, 94320) == other["song"]["catalogs"][0]
         assert delta.installed_catalog_digest(root, 94240) == added["song"]["catalogs"][0]
         assert sha(root/"userdata.db") == state
-        assert controller.operations == ["stop","restart"]*5, controller.operations
+        for row in extra:
+            song = row["song"]
+            assert delta.installed_catalog_digest(root, song["live_id"]) == song["catalogs"][0]
+        assert controller.operations == ["stop","restart"]*(5+len(extra)), controller.operations
     print(json.dumps(dict(apk=sha(apk), checks=results, userDatabasePreserved=True,
                           transport="verified range cache", controller="simulated", host="CPython 3.13", device=False)))
 

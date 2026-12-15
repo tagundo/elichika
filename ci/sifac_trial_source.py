@@ -67,20 +67,28 @@ def fetch(opener, encrypted, row):
     command = ["openssl", "pkeyutl", "-decrypt", "-inkey", str(KEY),
                "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
                "-pkeyopt", "rsa_mgf1_md:sha256"]
-    link = subprocess.check_output(command, input=bytes.fromhex(encrypted)).decode("ascii")
-    url = urllib.parse.urlsplit(link)
-    assert url.scheme == "https" and url.netloc == "raw.githubusercontent.com"
-    assert url.path.startswith("/tagundo/SIFAS-Client/" + DATA["source"] + "/")
-    assert url.path.endswith(".sifasmv") and not url.fragment
+    parts = encrypted if isinstance(encrypted, list) else [encrypted]
     song = row["song"]
+    chunk = 45 * 2**20
+    split = song["size"] >= 100 * 2**20
+    assert len(parts) == ((song["size"] + chunk - 1) // chunk if split else 1)
     dest = TEMP / song["sha256"]
     digest = hashlib.sha256()
-    with opener.open(link, timeout=120) as src, dest.open("xb") as out:
-        while block := src.read(1 << 20):
-            if out.tell() + len(block) > song["size"]:
-                raise ValueError("oversized")
-            out.write(block)
-            digest.update(block)
+    with dest.open("xb") as out:
+        for i, cipher in enumerate(parts):
+            link = subprocess.check_output(command, input=bytes.fromhex(cipher)).decode("ascii")
+            url = urllib.parse.urlsplit(link)
+            assert url.scheme == "https" and url.netloc == "raw.githubusercontent.com"
+            assert url.path.startswith("/tagundo/SIFAS-Client/" + DATA["source"] + "/")
+            assert url.path.endswith(".sifasmv" + (f".part{i:03d}" if split else "")) and not url.fragment
+            end = min(song["size"], (i + 1) * chunk) if split else song["size"]
+            with opener.open(link, timeout=120) as src:
+                while block := src.read(1 << 20):
+                    if out.tell() + len(block) > end:
+                        raise ValueError("oversized")
+                    out.write(block)
+                    digest.update(block)
+            assert out.tell() == end
     assert dest.stat().st_size == song["size"] and digest.hexdigest() == song["sha256"]
     print("Checked", song["file"], dest.stat().st_size, flush=True)
 
