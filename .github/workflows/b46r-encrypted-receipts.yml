@@ -1,0 +1,33 @@
+name: Private test encrypted signing receipts
+on:
+  push:
+    branches: [codex/encrypted-receipts-eli-20261216-10]
+    paths: [.github/workflows/b46r-encrypted-receipts.yml]
+permissions:
+  actions: read
+jobs:
+  receipts:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify encrypted archives and retain only CMS metadata and encrypted tails
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          gh api repos/tagundo/elichika/actions/artifacts/17007338563/zip > e.zip
+          echo '59d58ab2bb1d0749e52587ba9c46d1cd357e2c7630d0bff85e761a7614a994ff  e.zip' | sha256sum -c -
+          unzip -p e.zip elichika.cms > e.cms
+          openssl cms -inform DER -in e.cms -cmsout -outform DER -out e.der
+          head -c 4096 e.der > receipts/e.start
+          tail -c 3145728 e.der > receipts/e.end
+          stat -c %s e.der > receipts/e.size
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-signing-receipts
+          path: receipts
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
