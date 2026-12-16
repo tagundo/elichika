@@ -3,8 +3,8 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='578b4a4a22c7a7b2f332dc0b407b58e8cebe08963c33235d86a23a8be78cc43e'
-ARM='05ce3ff37bd87e300e98e70fd3521d4a58ac8449e801dafa43a78dfefaa89174'
+SOURCE='8b4302272ca3f93a40d64d4b98d9dacc6e92e7706502deddf7e058dc728ffd45'
+ARM='6bfed264b91fb6eddfea69a7f311a883494b88b50bbdba3ba3ae9b0fda563e01'
 DEX='288af15a4e6e450bd694a1d3aabb9752029bb837e657ac510d67bfcc72680350'
 BANK='18f466809e835d0549f4d1ac05c2d9f5b8d2d0f68f179dc5b2cec2a17855f2e9'
 INDEX='fe6162fbe0d6329b4724f4cce4dd794053bf8aae28bf936b1f96a2915df260fa'
@@ -36,7 +36,7 @@ def build():
     src=work/'payload'
     assert sha(work/'base.apk')==BASE and sha(work/'sources.zip')==SOURCE
     with zipfile.ZipFile('sources.zip') as z:
-        assert len(set(z.namelist()))==len(z.namelist())==60
+        assert len(set(z.namelist()))==len(z.namelist())==70
         for k in z.namelist():
             assert not Path(k).is_absolute() and '..' not in Path(k).parts
         z.extractall(src)
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.15.5'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.15.5',versionCode=2026121505)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.16.3'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.16.3',versionCode=2026121603)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
