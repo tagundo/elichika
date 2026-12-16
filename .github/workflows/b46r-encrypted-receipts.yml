@@ -1,0 +1,40 @@
+name: Private test encrypted signing receipts
+on:
+  push:
+    branches: [codex/encrypted-receipts-b46r-d5]
+    paths: [.github/workflows/b46r-encrypted-receipts.yml]
+permissions:
+  actions: read
+jobs:
+  receipts:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify encrypted archives and retain only CMS metadata and encrypted tails
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          gh api repos/tagundo/elichika/actions/artifacts/16981086029/zip > e.zip
+          echo 'd31a4f904804521fdd3ae35a8b4dee5987f31178bde8ce080e27cc8c2b0af138  e.zip' | sha256sum -c -
+          unzip -p e.zip elichika.cms > e.cms
+          openssl cms -inform DER -in e.cms -cmsout -outform DER -out e.der
+          head -c 4096 e.der > receipts/e.start
+          tail -c 3145728 e.der > receipts/e.end
+          stat -c %s e.der > receipts/e.size
+          gh api repos/tagundo/elichika/actions/artifacts/16981247735/zip > g.zip
+          echo 'b6f7c8433882d4a1cf4e1030f5c0c868380dee8b64b37fb3000857135498a168  g.zip' | sha256sum -c -
+          unzip -p g.zip gl.apk.cms > g.cms
+          openssl cms -inform DER -in g.cms -cmsout -outform DER -out g.der
+          head -c 4096 g.der > receipts/g.start
+          tail -c 3145728 g.der > receipts/g.end
+          stat -c %s g.der > receipts/g.size
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-signing-receipts
+          path: receipts
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
