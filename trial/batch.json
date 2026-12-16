@@ -1,12 +1,12 @@
 {
   "schema": 5,
-  "source": "47d805dcc43bd26803dc98a827882ea9625517d4",
+  "source": "a8ad79697e6692480d42921a2090ac0be7924a6e",
   "files": [
     {
       "song": {
-        "file": "elichika.apk",
-        "sha256": "76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e",
-        "size": 410336302
+        "file": "GL-android-verified-sources.zip",
+        "sha256": "578b4a4a22c7a7b2f332dc0b407b58e8cebe08963c33235d86a23a8be78cc43e",
+        "size": 72503486
       }
     }
   ]
