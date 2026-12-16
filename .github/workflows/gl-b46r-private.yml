@@ -1,7 +1,7 @@
-name: Build and sign GL 2026.12.15.5 for private testing
+name: Build and sign GL 2026.12.16.6 for private testing
 on:
   push:
-    branches: [codex/gl-b46r-private-20261216]
+    branches: [codex/gl-b46r-mp4-d6-20261216]
     paths: [.github/workflows/gl-b46r-private.yml]
 
 permissions:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   package:
-    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/gl-b46r-private-20261216'
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/gl-b46r-mp4-d6-20261216'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:
@@ -55,7 +55,7 @@ jobs:
           umask 077
           builder="$GITHUB_WORKSPACE/ci/b46r_gl_candidate.py"
           cd "$RUNNER_TEMP"
-          mv 578b4a4a22c7a7b2f332dc0b407b58e8cebe08963c33235d86a23a8be78cc43e sources.zip
+          mv b2fe5ca5ce2ccffff7351fa364f5b5a8a972abf620bdf6484cebcdacbb4301ec sources.zip
           tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
           if [[ ! -x "$tools/apksigner" || ! -d "$ANDROID_SDK_ROOT/ndk/28.2.13676358" ]]; then
             "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;34.0.0" "ndk;28.2.13676358"
@@ -64,9 +64,9 @@ jobs:
           echo 'abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6  base.apk' | sha256sum -c -
           "$tools/apksigner" verify --print-certs base.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930'
           python3 -I -B "$builder" build
-          test "$(python3 -I -B "$builder" unsigned verified.apk)" = 30af95108801bec5bf997700db953356ae84d7a2eeb4968ccfedacc5b8ec72ab
+          test "$(python3 -I -B "$builder" unsigned verified.apk)" = 66046adf2840644ee14a17cbda30bda3943e2b0c63e005798f2da86109f6de39
           "$tools/aapt" dump badging verified.apk > package-details.txt
-          grep -F "package: name='com.klab.lovelive.allstars.global' versionCode='2026121505' versionName='3.12.0-fovmod.2026.12.15.5'" package-details.txt
+          grep -F "package: name='com.klab.lovelive.allstars.global' versionCode='2026121606' versionName='3.12.0-fovmod.2026.12.16.6'" package-details.txt
           grep -F "launchable-activity: name='com.klab.lovelive.allstars.fovmod.FovSettingsActivity'" package-details.txt
           echo "approved=$(sha256sum verified.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Sign this verified GL build only
@@ -97,13 +97,13 @@ jobs:
             END { if (count != 1) exit 1 }
           '
           "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
-          test "$(python3 -I -B ci/b46r_gl_candidate.py signed "$RUNNER_TEMP/app.apk")" = 30af95108801bec5bf997700db953356ae84d7a2eeb4968ccfedacc5b8ec72ab
+          test "$(python3 -I -B ci/b46r_gl_candidate.py signed "$RUNNER_TEMP/app.apk")" = 66046adf2840644ee14a17cbda30bda3943e2b0c63e005798f2da86109f6de39
           sha256sum "$RUNNER_TEMP/app.apk"
           openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/gl.apk.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
           unlink "$RUNNER_TEMP/app.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gl-private-encrypted-2026121505
+          name: gl-private-encrypted-2026121606
           path: ${{ runner.temp }}/gl.apk.cms
           if-no-files-found: error
           compression-level: 0
