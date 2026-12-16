@@ -78,7 +78,7 @@ jobs:
       - name: Verify the expected signer and encrypt the APK for its recipient
         run: |
           set -euo pipefail
-          echo '153a711fbe892e116d2e237bc4ecc34d400a66abea2e110d192464fc8d577cfc  trial/receiver.crt' | sha256sum -c -
+          echo '379c2f573fab6b2da9ee5c8e61f777c6dd1cae83b4eaf7045b5f9ce67ad855e7  trial/receiver.crt' | sha256sum -c -
           tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
           "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
             /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
