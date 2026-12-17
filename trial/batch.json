@@ -1,12 +1,12 @@
 {
   "schema": 5,
-  "source": "8da875eb44cf2d1d571df7d05893318ee13fbd1e",
+  "source": "39e75d0eedb2f8ab6e9e16b69fffa72d89d508cc",
   "files": [
     {
       "song": {
         "file": "GL-android-verified-sources.zip",
-        "sha256": "47460688949c274a8d63a0c9aed437b754504ce3356d21d9849c27ef03c85156",
-        "size": 72037891
+        "sha256": "78bf307f4ccf3e2f916cab9cdb5dd216f7e0767a8e59a91c2f2c0d898d746702",
+        "size": 72039298
       }
     }
   ]
