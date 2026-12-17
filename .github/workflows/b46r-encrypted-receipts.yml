@@ -1,7 +1,7 @@
 name: Private test encrypted signing receipts
 on:
   push:
-    branches: [codex/encrypted-receipts-eli-20261217-9]
+    branches: [codex/encrypted-receipts-eli-20261217-10]
     paths: [.github/workflows/b46r-encrypted-receipts.yml]
 permissions:
   actions: read
@@ -17,8 +17,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir receipts
-          gh api repos/tagundo/elichika/actions/artifacts/17103415475/zip > e.zip
-          echo '0ce7158e474691b830e4bd1b8bb61cfc4a763b56dd6d6c8a8f5f98c85f431785  e.zip' | sha256sum -c -
+          gh api repos/tagundo/elichika/actions/artifacts/17122653345/zip > e.zip
+          echo 'd40d95509de9810b944343cced2e9b7f7b4eea2a610874a4b165c1235af8360b  e.zip' | sha256sum -c -
           unzip -p e.zip elichika.cms > e.cms
           openssl cms -inform DER -in e.cms -cmsout -outform DER -out e.der
           head -c 4096 e.der > receipts/e.start
