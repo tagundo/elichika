@@ -3,9 +3,9 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='62bc2a15446b50c8747ba5df085f751a4b3b5128ff595a230b192fd60f2eba33'
-ARM='5d705cd8e3f5015b842f25c3ebe7ec8d0a13f0cfb65f0869a742cae17a2ad753'
-DEX='e5bbe3254b0af918efa417b1fa661d2b44e1df9cda276ad29db521c4190de8c4'
+SOURCE='642d7551665968e59d939185e1a18f3b6cd4e4405e25d03bd2bf3cc1e31c9fbb'
+ARM='833802e2ef863e4dc40ede11cd655a6cf092d72f1e12de01cf4426e03ab568a5'
+DEX='0f071f404aebb066e6dc3576f552da8e11d2ab270c0e8cbb2e500abd75d482aa'
 BANK='18f466809e835d0549f4d1ac05c2d9f5b8d2d0f68f179dc5b2cec2a17855f2e9'
 INDEX='fe6162fbe0d6329b4724f4cce4dd794053bf8aae28bf936b1f96a2915df260fa'
 SIGNATURES={'META-INF/MANIFEST.MF','META-INF/ELICHIKA.SF','META-INF/ELICHIKA.RSA'}
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.16.12'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.16.12',versionCode=2026121612)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.1'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.1',versionCode=2026121701)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
