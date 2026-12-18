@@ -3,8 +3,8 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='643280fc8802236256221fa519eec92e0121ebabb6336d23ddbbfd5d1128a0d7'
-ARM='68e9054e6c5d0b3b3f092f2f8e5d2821df893edbd67079a2205388886faf2c9b'
+SOURCE='d975670f88439ec114b4f64ed8da52122529a5f3397f0aede68955608e747e54'
+ARM='8955b9f31f367d8ddbd302a616ed2d3dd022b02c7c53202eeecc038314822492'
 DEX='9e88bedc6ce3e259ddc7e9feaf7ea7107bd3641f2cc16c6ae84e0275fc9ae238'
 BANK='3f4aa2ffcfa1b40697e74461347f3a7ebde569cbb7ae161d77aa1f7d6f0c3109'
 INDEX='68c3bf7861b4995133206edafec049df6578e81104656d2c477eb6b7c3ecabfb'
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.46'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.46',versionCode=2026121746)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.47'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.47',versionCode=2026121747)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
