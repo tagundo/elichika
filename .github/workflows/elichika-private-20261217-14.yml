@@ -1,0 +1,120 @@
+name: Verify and sign Elichika 2026.12.17.14 for private testing
+on:
+  push:
+    branches: [codex/elichika-sifac-20261217-14]
+    paths: [.github/workflows/elichika-private-20261217-14.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/elichika-sifac-20261217-14'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          echo '76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e  76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e' | sha256sum -c -
+          echo 'c1f83c9ed5e9f348434cbd5e5ed410fdba2eb5e6a8554a0d828226d0e632c5dd  c1f83c9ed5e9f348434cbd5e5ed410fdba2eb5e6a8554a0d828226d0e632c5dd' | sha256sum -c -
+          python3 -I - <<'PYTHON'
+          import json, zipfile
+          with open('76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e', 'rb') as original, zipfile.ZipFile('c1f83c9ed5e9f348434cbd5e5ed410fdba2eb5e6a8554a0d828226d0e632c5dd') as z, open('verified.apk','xb') as out:
+              assert z.namelist()==['ops.json','literal']
+              ops=json.loads(z.read('ops.json'))
+              literal=z.read('literal')
+              assert len(ops)==18
+              for changed,offset,size in ops:
+                  assert changed in (0,1) and offset>=0 and size>0
+                  if changed:
+                      block=literal[offset:offset+size]
+                      assert len(block)==size
+                      out.write(block)
+                  else:
+                      original.seek(offset)
+                      while size:
+                          block=original.read(min(size,1<<20))
+                          assert block
+                          out.write(block)
+                          size-=len(block)
+              assert out.tell()==595225231
+          PYTHON
+          echo 'ab17c63bd8da6ce18ffa0ec9bf86424f73991c44949ad81471244e44f2f9c2a0  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.tagundo.elichika' versionCode='2026121714' versionName='2026.12.17.14'" package-details.txt
+      - name: Sign this pinned Elichika build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo 'ab17c63bd8da6ce18ffa0ec9bf86424f73991c44949ad81471244e44f2f9c2a0  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo '379c2f573fab6b2da9ee5c8e61f777c6dd1cae83b4eaf7045b5f9ce67ad855e7  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          sha256sum "$RUNNER_TEMP/app.apk"
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/elichika.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/app.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: elichika-encrypted-2026121714
+          path: ${{ runner.temp }}/elichika.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
