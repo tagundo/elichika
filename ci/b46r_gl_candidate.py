@@ -3,8 +3,8 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='22c8576090d32d9cf4623870a72b26435154a503b6a7c619914b0796f207c927'
-ARM='1021abe2b29c0bc785cf019668ab27cc21a6c3e96b262be90e41ae6beeced75e'
+SOURCE='a34bf3a092451f9e3deaebef6f3fee155e4caf9fb377322a2f580ae57946771f'
+ARM='91c0dc578c9fd2eaa1854e43c6f90ddc09c1a9d90a4ff686958a8c4936fe6939'
 DEX='9e88bedc6ce3e259ddc7e9feaf7ea7107bd3641f2cc16c6ae84e0275fc9ae238'
 BANK='3f4aa2ffcfa1b40697e74461347f3a7ebde569cbb7ae161d77aa1f7d6f0c3109'
 INDEX='68c3bf7861b4995133206edafec049df6578e81104656d2c477eb6b7c3ecabfb'
@@ -36,7 +36,7 @@ def build():
     src=work/'payload'
     assert sha(work/'base.apk')==BASE and sha(work/'sources.zip')==SOURCE
     with zipfile.ZipFile('sources.zip') as z:
-        assert len(set(z.namelist()))==len(z.namelist())==89
+        assert len(set(z.namelist()))==len(z.namelist())==93
         for k in z.namelist():
             assert not Path(k).is_absolute() and '..' not in Path(k).parts
         z.extractall(src)
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.50'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.50',versionCode=2026121750)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.51'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.51',versionCode=2026121751)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
