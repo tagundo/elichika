@@ -60,7 +60,7 @@ jobs:
               assert z.namelist()==['ops.json','literal']
               ops=json.loads(z.read('ops.json'))
               literal=z.read('literal')
-              assert len(ops)==18
+              assert len(ops)==20
               for changed,offset,size in ops:
                   assert changed in (0,1) and offset>=0 and size>0
                   if changed:
