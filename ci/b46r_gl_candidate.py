@@ -3,11 +3,11 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='35c26d8f94f0c2e42ac1be3c08c390454eb3382a69d2bf94f1ec5824ac92d465'
-ARM='7fdd7ed45d756d3933cab6283e63abfdcbd12a3eb2993d7f3facb729cc7791b7'
-DEX='9e88bedc6ce3e259ddc7e9feaf7ea7107bd3641f2cc16c6ae84e0275fc9ae238'
-BANK='3f4aa2ffcfa1b40697e74461347f3a7ebde569cbb7ae161d77aa1f7d6f0c3109'
-INDEX='68c3bf7861b4995133206edafec049df6578e81104656d2c477eb6b7c3ecabfb'
+SOURCE='97b166db397280955433290d1fc5f2264d0d05cc0d29a4636d901b8c18131b4c'
+ARM='d920b17fe43d35baecefea1e56ac963cecb75693c83c59d4bcc90b5fc26d5f04'
+DEX='461d0e96571276f6c63d918480c18c24b7a6d3a24b8b0521e0a471c5db1e172d'
+BANK='c24fb81bb9dac8ad16ac3caa446b23fec2532b657e6df50f6927514f3bd58e54'
+INDEX='49c23c032f97ecb452bb5df533c7e6963ed72debad3dca39d63b0926a006947f'
 SIGNATURES={'META-INF/MANIFEST.MF','META-INF/ELICHIKA.SF','META-INF/ELICHIKA.RSA'}
 def sha(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -36,7 +36,7 @@ def build():
     src=work/'payload'
     assert sha(work/'base.apk')==BASE and sha(work/'sources.zip')==SOURCE
     with zipfile.ZipFile('sources.zip') as z:
-        assert len(set(z.namelist()))==len(z.namelist())==93
+        assert len(set(z.namelist()))==len(z.namelist())==100
         for k in z.namelist():
             assert not Path(k).is_absolute() and '..' not in Path(k).parts
         z.extractall(src)
@@ -60,7 +60,7 @@ def build():
             data=controls.read(name)
             assert len(data)==int(size) and hashlib.sha256(data).hexdigest()==h
             names.append(name)
-        assert len(names)==226 and controls.namelist()==['index',*names]
+        assert len(names)==247 and controls.namelist()==['index',*names]
         libmeta=json.loads(controls.read('inputs/library.json'))
         assert len(libmeta['songs'])==65 and len(libmeta['stages'])==30
     expected=inventory(work/'base.apk')
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.60'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.60',versionCode=2026121760)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.61'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.61',versionCode=2026121761)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
@@ -88,7 +88,7 @@ def build():
     subprocess.run([align,'-p','4','raw.apk','verified.apk'],check=True)
     subprocess.run([align,'-c','-p','4','verified.apk'],check=True)
     assert inventory(work/'verified.apk')==expected and len(expected)==3728
-    print('Verified native library, 15 JNI exports, 226 controls, 3728 entries',stamp(expected))
+    print('Verified native library, 15 JNI exports, 247 controls, 3728 entries',stamp(expected))
     print('Candidate SHA256',sha(work/'verified.apk'))
 if __name__=='__main__':
     if sys.argv[1]=='build':build()
