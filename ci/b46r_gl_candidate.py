@@ -3,11 +3,11 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='97b166db397280955433290d1fc5f2264d0d05cc0d29a4636d901b8c18131b4c'
-ARM='d920b17fe43d35baecefea1e56ac963cecb75693c83c59d4bcc90b5fc26d5f04'
-DEX='461d0e96571276f6c63d918480c18c24b7a6d3a24b8b0521e0a471c5db1e172d'
-BANK='c24fb81bb9dac8ad16ac3caa446b23fec2532b657e6df50f6927514f3bd58e54'
-INDEX='49c23c032f97ecb452bb5df533c7e6963ed72debad3dca39d63b0926a006947f'
+SOURCE='bfaa99fbe220b02cc309fa1aefb5548004ffe5d24fe49d840a8da4e975255a3e'
+ARM='cea3d4fd579995bc4df72d38d692760c348e60e14aa3e5c0b1f66d6a5961da4c'
+DEX='e919104de229c73e8018935df7a74780cfaa017022a33d8767dcc1943d7793fa'
+BANK='3d3116f8aab97cb2927bb90b3d92ddef8749653a26744fb36c47f008fa3ca0ad'
+INDEX='5276f753f218febd64ce93b606cb9136917e4ac2a1ee482263ca939fca172a95'
 SIGNATURES={'META-INF/MANIFEST.MF','META-INF/ELICHIKA.SF','META-INF/ELICHIKA.RSA'}
 def sha(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -36,7 +36,7 @@ def build():
     src=work/'payload'
     assert sha(work/'base.apk')==BASE and sha(work/'sources.zip')==SOURCE
     with zipfile.ZipFile('sources.zip') as z:
-        assert len(set(z.namelist()))==len(z.namelist())==100
+        assert len(set(z.namelist()))==len(z.namelist())==101
         for k in z.namelist():
             assert not Path(k).is_absolute() and '..' not in Path(k).parts
         z.extractall(src)
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.61'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.61',versionCode=2026121761)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.62'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.62',versionCode=2026121762)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
