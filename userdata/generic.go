@@ -49,6 +49,18 @@ func (session *Session) PopulateUserModelField(fieldName string) {
 		if rMethod.IsValid() {
 			rMethod.Call([]reflect.Value{reflect.ValueOf(session.Db), reflect.ValueOf(session.UserId),
 				reflect.ValueOf(tableName), reflect.ValueOf(keyColumn)})
+			switch fieldName {
+			case "UserSuitBySuitId":
+				session.populateDefaultSuits()
+			case "UserCustomBackgroundById":
+				session.populateDefaultCustomBackgrounds()
+			case "UserEmblemByEmblemId":
+				session.populateDefaultEmblems()
+			case "UserReferenceBookById":
+				session.populateDefaultReferenceBooks()
+			case "UserUnlockScenesByEnum":
+				session.populateDefaultUnlockScenes()
+			}
 		} else {
 			log.Panic(fmt.Sprint("Tagged but not supported: ", i, rField, rMethod, tableName, keyColumn))
 		}

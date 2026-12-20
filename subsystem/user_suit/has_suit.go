@@ -1,18 +1,13 @@
 package user_suit
 
 import (
-	"elichika/client"
 	"elichika/userdata"
-	"elichika/utils"
 )
 
 func HasSuit(session *userdata.Session, suitMasterId int32) bool {
-	_, exists := session.Gamedata.Suit[suitMasterId]
-	if !exists {
+	if session.Gamedata == nil {
 		return false
 	}
-	exists, err := session.Db.Table("u_suit").
-		Where("user_id = ? AND suit_master_id = ?", session.UserId, suitMasterId).Exist(&client.UserSuit{})
-	utils.CheckErr(err)
+	_, exists := session.Gamedata.Suit[suitMasterId]
 	return exists
 }

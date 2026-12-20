@@ -13,9 +13,15 @@ func GetUserCustomBackground(session *userdata.Session, customBackgroundMasterId
 		Get(&userCustomBackground)
 	utils.CheckErr(err)
 	if !exist {
+		isNew := true
+		if session.Gamedata != nil {
+			if _, ok := session.Gamedata.CustomBackground[customBackgroundMasterId]; ok {
+				isNew = false
+			}
+		}
 		userCustomBackground = client.UserCustomBackground{
 			CustomBackgroundMasterId: customBackgroundMasterId,
-			IsNew:                    true,
+			IsNew:                    isNew,
 		}
 	}
 	return userCustomBackground

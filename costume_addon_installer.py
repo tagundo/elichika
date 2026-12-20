@@ -1149,16 +1149,15 @@ for mass_addon in batch_proccess_list:
         if chara_id == 209:
             cursor.execute("INSERT INTO main.m_suit_view (suit_master_id, view_status, model_asset_path) VALUES (?, '2', ?);", (costume_id_masterdata, rina_unmask_costume_path))
 
-    # ---- userdata : 모든 유저에게 지급 + 나비 코스튬 교체 ----
+    # ---- userdata : 나비 코스튬 교체 (코스튬 잠금 해제는 서버에서 자동 처리) ----
     with sqlite3.connect('userdata.db') as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT user_id FROM u_status")
         user_ids = cursor.fetchall()
         for user_id_ins in user_ids:
             user_id_ins = user_id_ins[0]
-            cursor.execute("INSERT INTO main.u_suit (user_id, suit_master_id, is_new) VALUES (?, ?, '0');", (user_id_ins, costume_id_masterdata))
             cursor.execute("UPDATE u_member SET suit_master_id = ? WHERE user_id = ? AND member_master_id = ?;", (costume_id_masterdata, user_id_ins, chara_id))
-            print(f"added to user id {user_id_ins} & changed navi costume")
+            print(f"changed navi costume for user id {user_id_ins}")
 
     # ---- 플랫폼에 맞는 에셋 DB에 다운로드 패키지 등록 ----
     package_ctx = dict(asset_ctx)

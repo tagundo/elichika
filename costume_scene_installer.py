@@ -691,12 +691,6 @@ def prepare_package(decoded, root="."):
                             row = dict(mapping[pack_name], package_key="main")
                             plan.add(relative, "m_asset_package_mapping", row)
                             plan.shared_updates.append(relative)
-        user_path = _safe_file(plan.root / "userdata.db")
-        if user_path.exists():
-            with closing(_connect(user_path, readonly=True)) as db:
-                for (user_id,) in db.execute("SELECT user_id FROM u_status"):
-                    plan.add("userdata.db", "u_suit", {"user_id": user_id,
-                             "suit_master_id": plan.suit_id, "is_new": 0})
         archive = plan.root / ".costume-management" / "sources" / (plan.install_key + ".zip")
         plan.files["source_archive"] = {"path": archive, "data": decoded["raw"],
                                        "sha256": decoded["sha256"], "size": len(decoded["raw"])}

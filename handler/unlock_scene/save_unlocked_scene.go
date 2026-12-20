@@ -23,6 +23,9 @@ func saveUnlockedScene(ctx *gin.Context) {
 	session := ctx.MustGet("session").(*userdata.Session)
 
 	for _, sceneType := range req.UnlockSceneTypes.Slice {
+		if sceneType >= enum.UnlockSceneTypeLesson && sceneType <= enum.UnlockSceneTypeMemberGuild {
+			continue
+		}
 		user_unlock_scene.UnlockScene(session, sceneType, enum.UnlockSceneStatusOpened)
 	}
 

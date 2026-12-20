@@ -14,9 +14,22 @@ import (
 
 // add love point and return the love point added (in case maxed out)
 func AddMemberLovePoint(session *userdata.Session, memberId, point int32) int32 {
+	if point <= 0 {
+		return 0
+	}
 	member := GetMember(session, memberId)
-	if point > member.LovePointLimit-member.LovePoint {
-		point = member.LovePointLimit - member.LovePoint
+	effectiveLimit := member.LovePointLimit
+	if session.Gamedata.MemberLoveLevelCount > 0 {
+		maxMasterLovePoint := session.Gamedata.MemberLoveLevelLovePoint[session.Gamedata.MemberLoveLevelCount]
+		if effectiveLimit <= 0 || effectiveLimit > maxMasterLovePoint {
+			effectiveLimit = maxMasterLovePoint
+		}
+	}
+	if member.LovePoint >= effectiveLimit {
+		return 0
+	}
+	if point > effectiveLimit-member.LovePoint {
+		point = effectiveLimit - member.LovePoint
 	}
 	member.LovePoint += point
 

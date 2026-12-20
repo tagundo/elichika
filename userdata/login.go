@@ -3,6 +3,7 @@ package userdata
 import (
 	"elichika/client"
 	"elichika/client/response"
+	"elichika/enum"
 	"elichika/utils"
 
 	"time"
@@ -49,6 +50,7 @@ func (session *Session) Login() response.LoginResponse {
 		populator(session)
 	}
 	session.grantScopedMvSuits()
+	session.grantDefaultUnlocks()
 	session.NormalizeTutorialState()
 	// only this part is necessary
 	login.MemberLovePanels.Slice = session.MemberLovePanels
@@ -70,4 +72,78 @@ func (session *Session) grantScopedMvSuits() {
 		GenericDatabaseInsert(session, "u_suit", suit)
 		owned.Set(id, suit)
 	}
+}
+
+func (session *Session) populateDefaultSuits() {
+	if session.Gamedata == nil {
+		return
+	}
+	for id := range session.Gamedata.Suit {
+		if _, exists := session.UserModel.UserSuitBySuitId.Get(id); !exists {
+			session.UserModel.UserSuitBySuitId.Set(id, client.UserSuit{
+				SuitMasterId: id,
+				IsNew:        false,
+			})
+		}
+	}
+}
+
+func (session *Session) populateDefaultCustomBackgrounds() {
+	if session.Gamedata == nil {
+		return
+	}
+	for id := range session.Gamedata.CustomBackground {
+		if _, exists := session.UserModel.UserCustomBackgroundById.Get(id); !exists {
+			session.UserModel.UserCustomBackgroundById.Set(id, client.UserCustomBackground{
+				CustomBackgroundMasterId: id,
+				IsNew:                    false,
+			})
+		}
+	}
+}
+
+func (session *Session) populateDefaultEmblems() {
+	if session.Gamedata == nil {
+		return
+	}
+	for id := range session.Gamedata.Emblem {
+		if _, exists := session.UserModel.UserEmblemByEmblemId.Get(id); !exists {
+			session.UserModel.UserEmblemByEmblemId.Set(id, client.UserEmblem{
+				EmblemMId: id,
+				IsNew:     false,
+			})
+		}
+	}
+}
+
+func (session *Session) populateDefaultReferenceBooks() {
+	if session.Gamedata == nil {
+		return
+	}
+	for id := range session.Gamedata.ReferenceBook {
+		if _, exists := session.UserModel.UserReferenceBookById.Get(id); !exists {
+			session.UserModel.UserReferenceBookById.Set(id, client.UserReferenceBook{
+				ReferenceBookId: id,
+			})
+		}
+	}
+}
+
+func (session *Session) populateDefaultUnlockScenes() {
+	for sceneType := enum.UnlockSceneTypeLesson; sceneType <= enum.UnlockSceneTypeMemberGuild; sceneType++ {
+		if _, exists := session.UserModel.UserUnlockScenesByEnum.Get(sceneType); !exists {
+			session.UserModel.UserUnlockScenesByEnum.Set(sceneType, client.UserUnlockScene{
+				UnlockSceneType: sceneType,
+				Status:          enum.UnlockSceneStatusOpened,
+			})
+		}
+	}
+}
+
+func (session *Session) grantDefaultUnlocks() {
+	session.populateDefaultSuits()
+	session.populateDefaultCustomBackgrounds()
+	session.populateDefaultEmblems()
+	session.populateDefaultReferenceBooks()
+	session.populateDefaultUnlockScenes()
 }

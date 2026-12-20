@@ -249,8 +249,6 @@ def prepare_package(decoded, root):
     user=root/"userdata.db"
     if user.is_file():
         with closing(shared._connect(user,readonly=True)) as db:
-            for (user_id,) in db.execute("SELECT user_id FROM u_status"):
-                plan.add("userdata.db","u_suit",dict(user_id=user_id,suit_master_id=plan.suit_id,is_new=0))
             if "u_member" in {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
                 columns=shared._columns(db,"u_member")
                 for row in db.execute("SELECT * FROM u_member WHERE member_master_id=?",(member,)):

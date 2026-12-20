@@ -96,7 +96,8 @@ type Gamedata struct {
 
 	ConstantInt []int32
 
-	Emblem map[int32]*Emblem
+	Emblem        map[int32]*Emblem
+	ReferenceBook map[int32]*ReferenceBook
 
 	EventActive         EventActive
 	EventAvailable      EventAvailable

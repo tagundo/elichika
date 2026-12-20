@@ -486,10 +486,7 @@ def _clone_costume(src_id, costume_id, tgt_id, use_no_mask=False, log=print, do_
         n_users = 0
         if os.path.exists(USERDATA):
             user_conn = sqlite3.connect(USERDATA)
-            user_ids = [r[0] for r in user_conn.execute("SELECT user_id FROM u_status")]
-            user_conn.executemany("INSERT INTO u_suit (user_id,suit_master_id,is_new) VALUES (?,?,'0')",
-                [(uid, new_id) for uid in user_ids])
-            n_users = len(user_ids)
+            n_users = user_conn.execute("SELECT COUNT(*) FROM u_status").fetchone()[0]
         else:
             log(f"⚠ {USERDATA} missing; the clone will not be granted to any user")
 

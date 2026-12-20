@@ -21,7 +21,11 @@ func saveReferenceBook(ctx *gin.Context) {
 
 	session := ctx.MustGet("session").(*userdata.Session)
 
-	user_reference_book.InsertUserReferenceBook(session, req.ReferenceBookId)
+	if session.Gamedata == nil {
+		user_reference_book.InsertUserReferenceBook(session, req.ReferenceBookId)
+	} else if _, exists := session.Gamedata.ReferenceBook[req.ReferenceBookId]; !exists {
+		user_reference_book.InsertUserReferenceBook(session, req.ReferenceBookId)
+	}
 
 	common.JsonResponse(ctx, response.UserModelResponse{
 		UserModel: &session.UserModel,
