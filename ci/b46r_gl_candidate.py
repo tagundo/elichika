@@ -3,9 +3,9 @@ import copy, hashlib, io, json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 BASE='abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6'
-SOURCE='4a63276bd910b62ffef0287edd60c56765c5a7f713b43e3ca2a17dc59c24d9ae'
-ARM='5e55bc8b54e796aeaf76455652fe73d659235dfcf668b6905ed58b01f72576f0'
-DEX='83bba41e496ebffeb4b781a6b7f0319d64d3e68233533a173df438091eb35360'
+SOURCE='cd7f9246cd517c89f0c4da07c26503d649614aeb63311860dc7b682c0778b9f9'
+ARM='3968542f11350ddb1e16169b120badd252a3f165b2f30e979778def81e1a5a08'
+DEX='73a5f30c3f8a1a0a22ceb75da709ab86bfc57c1acc725c9a05862d13d5bd5803'
 BANK='5e82cdc43a871a4479bd6c2454fe7876727a86046290ecc788246a6bd2393d98'
 INDEX='fed3f5014eafd406e7cc5d3a681f86bbfedcd90407556e9850d2adcb61a2e030'
 SIGNATURES={'META-INF/MANIFEST.MF','META-INF/ELICHIKA.SF','META-INF/ELICHIKA.RSA'}
@@ -36,7 +36,7 @@ def build():
     src=work/'payload'
     assert sha(work/'base.apk')==BASE and sha(work/'sources.zip')==SOURCE
     with zipfile.ZipFile('sources.zip') as z:
-        assert len(set(z.namelist()))==len(z.namelist())==100
+        assert len(set(z.namelist()))==len(z.namelist())==104
         for k in z.namelist():
             assert not Path(k).is_absolute() and '..' not in Path(k).parts
         z.extractall(src)
@@ -68,8 +68,8 @@ def build():
     with zipfile.ZipFile('base.apk') as z,zipfile.ZipFile('raw.apk','w') as out:
         old=z.read('AndroidManifest.xml')
         assert m.android_manifest_versions(old)['versionCode']==2026120802
-        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.64'))
-        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.64',versionCode=2026121764)
+        manifest=m.update_android_manifest(old,BuildVersion.parse('2026.12.17.72'))
+        assert m.android_manifest_versions(manifest)==dict(versionName='3.12.0-fovmod.2026.12.17.72',versionCode=2026121772)
         rep={'AndroidManifest.xml':manifest,'classes.dex':(src/'classes.dex').read_bytes(),'lib/arm64-v8a/libfovmod.so':lib.read_bytes()}
         assert rep.keys()<=expected.keys() and 'assets/sifac-inputs.zip' not in expected
         for entry in z.infolist():
