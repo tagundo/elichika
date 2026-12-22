@@ -1,19 +1,12 @@
 {
   "schema": 5,
-  "source": "cf40f78c6734b071cf1fe4a787cd985ef3f98bf5",
+  "source": "881d95f559ef346915bcb5e9d46152ea93c55c95",
   "files": [
     {
       "song": {
-        "file": "elichika.apk",
-        "sha256": "76428d6ee976852a8be342b3b42fa5adf5506768a81bb14923c30f3bdee7491e",
-        "size": 410336302
-      }
-    },
-    {
-      "song": {
-        "file": "private-update.zip",
-        "size": 216599058,
-        "sha256": "2d8856eaa419e4e0981928f8a47f984b2f63d9f1839e61ee1c906f4745b8e0d6"
+        "file": "gl.apk",
+        "size": 224706180,
+        "sha256": "6e7a323404273e8492545fa040b3cae54e84c616b469dd16e5bcf2ce535e6304"
       }
     }
   ]
