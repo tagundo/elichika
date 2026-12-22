@@ -1,6 +1,6 @@
 {
   "schema": 5,
-  "source": "03cb3d52f529a2cace6f7f2bb4e2706cf5d2fcf7",
+  "source": "945427d06d21b513d2c518ea58c53bd7d9f27a5b",
   "files": [
     {
       "song": {
@@ -12,8 +12,8 @@
     {
       "song": {
         "file": "private-update.zip",
-        "size": 214362071,
-        "sha256": "03ec3f5b45455048698be99dda793efeaa5cffad1cca26461c67ef7e04e15b07"
+        "size": 216482763,
+        "sha256": "54e45f2b3946c9ae5a299769a04f3980a167f32a747d5fe3ee4a1e294d45a45d"
       }
     }
   ]
