@@ -1,0 +1,97 @@
+name: Verify and sign GL bench 2026.12.17.93 for private testing
+on:
+  push:
+    branches: [codex/gl-compare-d91-20261217-93]
+    paths: [.github/workflows/gl-bench-private-20261217-93.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/gl-compare-d91-20261217-93'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mv 30333f1c28f32b62dbd65145e299d1c2ec26647a22e320295f43ab75703a7641 verified.apk
+          echo '30333f1c28f32b62dbd65145e299d1c2ec26647a22e320295f43ab75703a7641  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.klab.lovelive.allstars.global' versionCode='2026121793' versionName='3.12.0-fovmod.2026.12.17.93'" package-details.txt
+      - name: Sign this pinned GL bench build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo '30333f1c28f32b62dbd65145e299d1c2ec26647a22e320295f43ab75703a7641  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo '379c2f573fab6b2da9ee5c8e61f777c6dd1cae83b4eaf7045b5f9ce67ad855e7  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          sha256sum "$RUNNER_TEMP/app.apk"
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/elichika.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/app.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gl-bench-encrypted-2026121793
+          path: ${{ runner.temp }}/elichika.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
