@@ -1,6 +1,6 @@
 {
   "schema": 5,
-  "source": "cf40f78c6734b071cf1fe4a787cd985ef3f98bf5",
+  "source": "984b43256dd4063503a53f78efc2312ca4000b1d",
   "files": [
     {
       "song": {
@@ -14,6 +14,13 @@
         "file": "private-update.zip",
         "size": 216599058,
         "sha256": "2d8856eaa419e4e0981928f8a47f984b2f63d9f1839e61ee1c906f4745b8e0d6"
+      }
+    },
+    {
+      "song": {
+        "file": "private-update-2.zip",
+        "size": 15961032,
+        "sha256": "19a0584d5dc437536e7e255c3f694cb0e886395ffd5aa71228cff1a9120c18e0"
       }
     }
   ]
