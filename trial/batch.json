@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "source": "1ea137ce2d6ed1b87bc6e17154332547064fbb05",
+  "files": [
+    {
+      "song": {
+        "file": "GL-2026.12.24.19.apk",
+        "sha256": "df3362f8d61200018a8ad5a650400cd5ab0144105fa5a3352275ae3357f492b5",
+        "size": 224974652
+      }
+    },
+    {
+      "song": {
+        "file": "JP-2026.12.24.19.apk",
+        "sha256": "fc05ec1dd60210e48c78fdabc579ad84e88e03d7cb4222772ef1da133414eb85",
+        "size": 226371689
+      }
+    }
+  ]
+}
