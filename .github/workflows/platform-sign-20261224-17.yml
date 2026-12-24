@@ -1,0 +1,191 @@
+name: Verify and sign three pinned Android packages 2026.12.24 for private testing
+on:
+  push:
+    branches: [codex/platform-sign-20261224-17]
+    paths: [.github/workflows/platform-sign-20261224-17.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/platform-sign-20261224-17'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Check helper and receiver fingerprints
+        run: |
+          echo '9813ab727d4a36a7682ca857a8f65b83646568368d4adb44dda568775bd1554a  ci/sifac_trial_source.py' | sha256sum -c -
+          echo '9cda4709685c198e0023aeb12686e0251d99e69914e39ee2dbabff4fba541736  trial/receiver.crt' | sha256sum -c -
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mv 1682de1b534da3eb4ac7f4f1bcd728e230c6afb6498c47178b0100ca898dce93 verified.apk
+          echo '1682de1b534da3eb4ac7f4f1bcd728e230c6afb6498c47178b0100ca898dce93  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.tagundo.elichika' versionCode='2026122417' versionName='2026.12.24.17'" package-details.txt
+      - name: Sign this pinned Elichika build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo '1682de1b534da3eb4ac7f4f1bcd728e230c6afb6498c47178b0100ca898dce93  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo '9cda4709685c198e0023aeb12686e0251d99e69914e39ee2dbabff4fba541736  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          (cd "$RUNNER_TEMP" && sha256sum app.apk | cut -d" " -f1 > Elichika.sha256)
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/Elichika.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/app.apk"
+          unlink "$RUNNER_TEMP/verified.apk"
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mv 7b305017e43f3d129ef23c4e1ab8556fac7b4489e3ff44fffeb93c959548cfb2 verified.apk
+          echo '7b305017e43f3d129ef23c4e1ab8556fac7b4489e3ff44fffeb93c959548cfb2  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.klab.lovelive.allstars.global' versionCode='2026122417' versionName='3.12.0-fovmod.2026.12.24.17'" package-details.txt
+      - name: Sign this pinned GL build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo '7b305017e43f3d129ef23c4e1ab8556fac7b4489e3ff44fffeb93c959548cfb2  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo '9cda4709685c198e0023aeb12686e0251d99e69914e39ee2dbabff4fba541736  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          (cd "$RUNNER_TEMP" && sha256sum app.apk | cut -d" " -f1 > GL.sha256)
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/GL.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/app.apk"
+          unlink "$RUNNER_TEMP/verified.apk"
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mv 0aa498d7280284a319cb452fd080c4a83678fd38f0d7fa09acca8701487ae95f verified.apk
+          echo '0aa498d7280284a319cb452fd080c4a83678fd38f0d7fa09acca8701487ae95f  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.klab.lovelive.allstars' versionCode='2026122417' versionName='3.12.0-fovmod.2026.12.24.17'" package-details.txt
+      - name: Sign this pinned JP build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo '0aa498d7280284a319cb452fd080c4a83678fd38f0d7fa09acca8701487ae95f  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo '9cda4709685c198e0023aeb12686e0251d99e69914e39ee2dbabff4fba541736  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          (cd "$RUNNER_TEMP" && sha256sum app.apk | cut -d" " -f1 > JP.sha256)
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/JP.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/app.apk"
+          unlink "$RUNNER_TEMP/verified.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-encrypted-20261224-17
+          path: |
+            ${{ runner.temp }}/Elichika.cms
+            ${{ runner.temp }}/Elichika.sha256
+            ${{ runner.temp }}/GL.cms
+            ${{ runner.temp }}/GL.sha256
+            ${{ runner.temp }}/JP.cms
+            ${{ runner.temp }}/JP.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
