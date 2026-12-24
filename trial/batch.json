@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "7408fe7de18f31cf16949136774a306e1c532aca",
+  "files": [
+    {
+      "song": {
+        "file": "sifac-charts.zip",
+        "sha256": "2b7265028726a7931b78a46a45c024662b1d3e0498619efded6e5eb6c2d71d6d",
+        "size": 348200
+      }
+    }
+  ]
+}

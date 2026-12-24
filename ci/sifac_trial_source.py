@@ -1,0 +1,112 @@
+"""Fetch the pinned trial inputs with expiring, file-specific download links.
+
+No repository credential is needed here. Only the runner can open the short-lived
+transfer envelope. There are no Archive credentials in this job step.
+"""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+TEMP = Path(os.environ["RUNNER_TEMP"])
+KEY = TEMP/"trial.pem"
+BATCH = Path("trial/batch.json")
+INCREMENTAL = __name__ == "__main__" and BATCH.is_file()
+DATA = json.loads((BATCH if INCREMENTAL else Path("trial/input.json")).read_bytes())
+
+
+def prepare():
+    os.umask(0o077)
+    subprocess.run(["openssl", "genrsa", "-out", str(KEY), "3072"], check=True)
+    public = subprocess.check_output(["openssl", "rsa", "-in", str(KEY), "-noout", "-modulus"])
+    modulus = public.decode().strip().split("=")[1]
+    assert re.fullmatch("[0-9A-F]{768}", modulus)
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        for i in range(4):
+            print(f"part{i}={modulus[192*i:192*i+192]}", file=out)
+    (TEMP/"issuer.txt").write_text(os.environ["GITHUB_SHA"] + "\n")
+
+
+class Direct(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def get_blob(opener):
+    root = "https://api.github.com/repos/tagundo/elichika"
+    name = "trial/requests/" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"] + ".json"
+    ref = urllib.parse.quote(os.environ["GITHUB_REF_NAME"], safe="")
+    headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
+    def get(path):
+        req = urllib.request.Request(root + path, headers=headers)
+        with opener.open(req, timeout=20) as src:
+            return base64.b64decode(json.loads(src.read(32768))["content"])
+    for _ in range(90):
+        try:
+            request = json.loads(get("/contents/" + name + "?ref=" + ref))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            time.sleep(8)
+            continue
+        assert request["commit"] == os.environ["GITHUB_SHA"]
+        assert re.fullmatch("[0-9a-f]{40}", request["envelope"])
+        data = get("/git/blobs/" + request["envelope"])
+        return json.loads(data)
+    raise SystemExit("Transfer request timed out.")
+
+
+def fetch(opener, encrypted, row):
+    command = ["openssl", "pkeyutl", "-decrypt", "-inkey", str(KEY),
+               "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
+               "-pkeyopt", "rsa_mgf1_md:sha256"]
+    parts = encrypted if isinstance(encrypted, list) else [encrypted]
+    song = row["song"]
+    chunk = 45 * 2**20
+    split = song["size"] >= 100 * 2**20
+    assert len(parts) == ((song["size"] + chunk - 1) // chunk if split else 1)
+    dest = TEMP / song["sha256"]
+    digest = hashlib.sha256()
+    with dest.open("xb") as out:
+        for i, cipher in enumerate(parts):
+            link = subprocess.check_output(command, input=bytes.fromhex(cipher)).decode("ascii")
+            url = urllib.parse.urlsplit(link)
+            assert url.scheme == "https" and url.netloc == "raw.githubusercontent.com"
+            assert url.path.startswith("/tagundo/SIFAS-Client/" + DATA["source"] + "/")
+            assert url.path == "/tagundo/SIFAS-Client/" + DATA["source"] + "/sifac-charts.zip" and not url.fragment
+            end = min(song["size"], (i + 1) * chunk) if split else song["size"]
+            with opener.open(link, timeout=120) as src:
+                while block := src.read(1 << 20):
+                    if out.tell() + len(block) > end:
+                        raise ValueError("oversized")
+                    out.write(block)
+                    digest.update(block)
+            assert out.tell() == end
+    assert dest.stat().st_size == song["size"] and digest.hexdigest() == song["sha256"]
+    print("Checked", song["file"], dest.stat().st_size, flush=True)
+
+
+def receive():
+    opener = urllib.request.build_opener(Direct())
+    try:
+        envelopes = get_blob(opener)
+        for enc, item in zip(envelopes, DATA["files"], strict=True):
+            try:
+                fetch(opener, enc, item)
+            except urllib.error.HTTPError as exc:
+                sys.exit(f"Source returned HTTP {exc.code}. Request new links.")
+            except Exception:
+                sys.exit("Could not verify " + item["song"]["file"])
+    finally:
+        KEY.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    {"prepare": prepare, "receive": receive}[sys.argv[1]]()
