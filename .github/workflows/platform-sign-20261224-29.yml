@@ -1,0 +1,222 @@
+name: Verify and sign Elichika Android manager 2026.12.24.29 for private testing
+on:
+  push:
+    branches: [codex/platform-sign-20261224-29]
+    paths: [.github/workflows/platform-sign-20261224-29.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/platform-sign-20261224-29'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Check helper and receiver fingerprints
+        run: |
+          echo '9813ab727d4a36a7682ca857a8f65b83646568368d4adb44dda568775bd1554a  ci/sifac_trial_source.py' | sha256sum -c -
+          echo 'ef4585308f9678ec303fbe83578532c0253921b404549971e6fe83fbf3ba2af7  trial/receiver.crt' | sha256sum -c -
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Verify the fixed build and Android application identity
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mv f7b494ec086a8099d5502c0ba0fc41bfe0cbf77dc9ce6a64467b633e8090c91d verified.apk
+          echo 'f7b494ec086a8099d5502c0ba0fc41bfe0cbf77dc9ce6a64467b633e8090c91d  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/zipalign" -c -p 4 verified.apk
+          "$tools/aapt" dump badging verified.apk > package-details.txt
+          grep -F "package: name='com.tagundo.elichika' versionCode='2026122429' versionName='2026.12.24.29'" package-details.txt
+      - name: Sign this pinned Elichika build only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          echo 'f7b494ec086a8099d5502c0ba0fc41bfe0cbf77dc9ce6a64467b633e8090c91d  verified.apk' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/update.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD             --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD             --v4-signing-enabled false --out app.apk verified.apk
+      - name: Verify the expected signer and encrypt the APK for its recipient
+        run: |
+          set -euo pipefail
+          echo 'ef4585308f9678ec303fbe83578532c0253921b404549971e6fe83fbf3ba2af7  trial/receiver.crt' | sha256sum -c -
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app.apk" | awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930") exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
+          (cd "$RUNNER_TEMP" && sha256sum app.apk | cut -d" " -f1 > Elichika.sha256)
+          openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/Elichika.cms" -in "$RUNNER_TEMP/app.apk" trial/receiver.crt
+          unlink "$RUNNER_TEMP/verified.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-encrypted-20261224-29
+          path: |
+            ${{ runner.temp }}/Elichika.cms
+            ${{ runner.temp }}/Elichika.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Capture isolated Android UI on a disposable emulator
+        continue-on-error: true
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/emulator:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          mkdir -p "$RUNNER_TEMP/captures"
+          sudo chmod a+rw /dev/kvm
+          sdkmanager "emulator" "platform-tools" "system-images;android-31;google_apis;x86_64" >/dev/null
+          echo no | avdmanager create avd --force -n trial --package "system-images;android-31;google_apis;x86_64" --device pixel_4 >/dev/null
+          cd "$RUNNER_TEMP"
+          emulator -avd trial -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -partition-size 7000 -memory 4096 -cores 2 -camera-front none -camera-back none >emu.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 220 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell wm size 1200x1920
+          adb shell wm density 240
+          adb install -g app.apk
+          adb shell appops set com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
+          python3 -I -u - <<'PY'
+          import subprocess as sp,time,xml.etree.ElementTree as ET,re,hashlib,pathlib
+          out=pathlib.Path('captures')
+          def adb(*cmd):
+           return sp.check_output(['adb',*map(str,cmd)],timeout=25,stderr=sp.DEVNULL)
+          def shell(*cmd):return adb('shell',*cmd)
+          def tree():
+           for _ in range(3):
+            try:
+             shell('uiautomator','dump','/sdcard/screen.xml')
+             return list(ET.fromstring(adb('exec-out','cat','/sdcard/screen.xml')).iter('node'))
+            except Exception:time.sleep(1)
+           return []
+          def rect(n):return [int(x) for x in re.findall(r'\d+',n.get('bounds',''))]
+          def tap(pattern,axis='x',reverse=False):
+           for attempt in range(2):
+            nodes=tree()
+            for n in nodes:
+             if not re.search(pattern,n.get('text','') or n.get('content-desc',''),re.I):continue
+             x,y,r,b=rect(n)
+             if r<=x or b<=y or n.get('enabled')=='false':continue
+             shell('input','tap',(x+r)//2,(y+b)//2);time.sleep(1.3)
+             return True
+            scroll=[n for n in nodes if n.get('scrollable')=='true']
+            if attempt or not scroll:break
+            x,y,r,b=rect(next((n for n in scroll if ('Horizontal' in n.get('class',''))==(axis=='x')),scroll[0]))
+            a,c=(x+r)//2,(y+b)//2
+            dx,dy=((r-x)//3,0) if axis=='x' else (0,(b-y)//3)
+            if reverse:dx,dy=-dx,-dy
+            shell('input','swipe',a+dx,c+dy,a-dx,c-dy,350);time.sleep(.6)
+           return False
+          seen=set()
+          def shot(name):
+           time.sleep(.8)
+           if b'com.tagundo.elichika' not in shell('dumpsys','window','windows').split(b'mCurrentFocus=')[-1][:240] and not any(n.get('package')=='com.tagundo.elichika' for n in tree()):return
+           pic=adb('exec-out','screencap','-p')
+           sig=hashlib.sha256(pic).digest()
+           if sig in seen or not pic.startswith(b'\x89PNG'):return
+           seen.add(sig);(out/(name+'.png')).write_bytes(pic);print('Frame',len(seen),flush=True)
+          def start():
+           shell('am','start','-W','-n','com.tagundo.elichika/.MainActivity')
+           time.sleep(3)
+          def back():
+           shell('input','keyevent','4');time.sleep(1)
+          def suite(label):
+           start()
+           if not any(n.get('text')=='Console' for n in tree()):
+            if not tap('^(Close|Later|Got it|OK|Done)$','y'):back()
+            start()
+           shot(label+'-home')
+           if tap('^App settings','y'):
+            shot(label+'-preferences');back()
+           if tap('^Find connection problems','y'):
+            shot(label+'-connection');back()
+           if tap('^Accounts$'):shot(label+'-accounts')
+           if tap('^Server settings$'):shot(label+'-settings')
+           if tap('^Server content$'):
+            time.sleep(4);shot(label+'-content')
+            if tap('SIFAC.*(update|song)','y'):shot(label+'-updates')
+            if tap('^Install or update$','y'):shot(label+'-songs')
+           if tap('^Asset editing tools$'):
+            time.sleep(3);shot(label+'-assets')
+           if tap('^3D model$'):
+            time.sleep(3);shot(label+'-model')
+           if tap('^3D MV$'):
+            time.sleep(3);shot(label+'-mv')
+          start();shot('first-launch')
+          if not tap('^(Close|OK|Got it|Done)$','y'):back()
+          start()
+          time.sleep(18)
+          for mode,rot,label in [('no',0,'portrait'),('yes',1,'wide'),('yes',0,'dark'),('no',1,'landscape')]:
+           try:
+            shell('cmd','uimode','night',mode)
+            shell('settings','put','system','user_rotation',rot)
+            time.sleep(3)
+            shell('am','force-stop','com.tagundo.elichika')
+            suite(label)
+           except Exception as e: print('Skipped',type(e).__name__,flush=True)
+
+          PY
+      - name: Seal emulator images
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/app.apk"
+          (cd "$RUNNER_TEMP/captures" && zip -q -0 "$RUNNER_TEMP/shots.zip" *.png)
+          openssl cms -encrypt -binary -aes256 -outform DER -out "$RUNNER_TEMP/shots.cms" -in "$RUNNER_TEMP/shots.zip" trial/receiver.crt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-29-shots
+          path: ${{ runner.temp }}/shots.cms
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 1
