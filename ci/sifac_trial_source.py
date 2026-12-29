@@ -82,7 +82,15 @@ def fetch(opener, encrypted, row):
             assert url.path.startswith("/tagundo/SIFAS-Client/" + row["source"] + "/")
             assert url.path.endswith(".sifasmv" + (f".part{i:03d}" if split else "")) and not url.fragment
             end = min(song["size"], (i + 1) * chunk) if split else song["size"]
-            with opener.open(link, timeout=120) as src:
+            for retry in range(5):
+                try:
+                    stream = opener.open(link, timeout=90)
+                    break
+                except urllib.error.HTTPError as exc:
+                    if retry == 4 or exc.code not in (429, 500, 502, 503, 504):
+                        raise
+                    time.sleep(2 + retry)
+            with stream as src:
                 while block := src.read(1 << 20):
                     if out.tell() + len(block) > end:
                         raise ValueError("oversized")
@@ -112,7 +120,7 @@ def receive():
             print("Incomplete source", item["song"]["file"], flush=True)
         return False
     try:
-        for generation in range(3):
+        for generation in range(5):
             envelopes = get_blob(urllib.request.build_opener(Direct()), generation)
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 checks = list(pool.map(one, zip(envelopes, DATA["files"], strict=True)))

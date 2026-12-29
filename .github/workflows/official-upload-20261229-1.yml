@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - name: Check receiver
-        run: echo 'c22e631d5da4ca7fab5eadbaba25f7868889b01d2ff3fd7ea7564f1123b483d9  ci/sifac_trial_source.py' | sha256sum -c -
+        run: echo 'bc961433775ce762436f973810ae9c047bc1d18f50f7a76795fc00d1fd406940  ci/sifac_trial_source.py' | sha256sum -c -
       - name: Prepare single-use public key
         id: recipient
         run: python3 -I ci/sifac_trial_source.py prepare
