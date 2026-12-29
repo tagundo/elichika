@@ -76,7 +76,7 @@ on:
         required: false
         default: false
       release_tag:
-        description: "CalVer tag to publish a GitHub Release as (e.g. v2026.07.02.1). The tag is created on the run's commit — no local git needed. Leave blank to only build APK artifacts."
+        description: "New CalVer tag for manual publication from a branch (e.g. v2026.07.02.1). Existing tags and releases are refused. Leave blank for artifacts only."
         required: false
         default: ""
       release_notes:
@@ -92,12 +92,11 @@ on:
     # (clientdb/, config/, handler/, …) must trigger a rebuild. A narrow filter
     # previously skipped a clientdb/ fix and shipped a stale APK.
     branches: [claude/elichika-apk-build-wwkuu3, main, codex/release-readiness-audit, codex/first-lesson-rank-compat, codex/console-tools-release]
-    # Pushing a CalVer tag (vYYYY.MM.DD, e.g. v2026.07.02) builds a release-signed APK and publishes it
-    # to a GitHub Release. See android/README.md for the one-time secret setup.
-    tags: ['v*']
+    # Branch pushes build artifacts only. Publishing a release creates a tag
+    # which must never start a second publisher for that release.
 
 permissions:
-  contents: write   # needed to create a GitHub Release on tag builds
+  contents: read
   actions: read
 
 jobs:
@@ -791,7 +790,13 @@ jobs:
 
   publish:
     needs: [build, native-compatibility, android-upgrade, apk-audit]
-    if: ${{ !inputs.original_mv_release_candidate && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && inputs.release_tag != '' && !inputs.original_mv_release_candidate }}
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: android-publish-${{ inputs.release_tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Download validated release APK
@@ -800,14 +805,26 @@ jobs:
           name: elichika-release-apk
           path: release
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.release_tag }}
-          target_commitish: ${{ github.sha }}
-          files: release/*.apk
-          # release_notes (if given) appears at the top; with
-          # generate_release_notes the changelog is appended below it.
-          body: ${{ github.event.inputs.release_notes }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+      - name: Create a new GitHub Release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          NOTES: ${{ inputs.release_notes }}
+          APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="release/elichika-${TAG#v}.apk"
+          echo "$APK_SHA256  $apk" | sha256sum --check -
+
+          # Withdrawn releases can retain their tag. Unpublished drafts can
+          # exist without one. Fail closed if either lookup fails.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs" || grep -Fxq "$TAG" <<< "$releases"; then
+            echo "::error::Tag or release $TAG already exists. Choose a new version."
+            exit 1
+          fi
+
+          gh release create "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --generate-notes --notes "$NOTES"

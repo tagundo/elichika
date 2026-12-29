@@ -255,7 +255,14 @@ can issue updates. One-time setup:
    - `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` (=`elichika`), `RELEASE_KEY_PASSWORD`
 3. Choose a CalVer tag, such as `v2026.10.01.1`. CI derives `versionName` and a
    strictly increasing `versionCode` from it.
-4. Push that tag, or supply it as `release_tag` in **Build Android APK**.
+4. Run **Build Android APK** manually on the intended branch and enter a new
+   `release_tag`. Leave it empty for an artifact-only build. The publisher refuses
+   existing tags, published releases and drafts, including withdrawn versions.
+
+Branch pushes only produce artifacts. Tag pushes do not trigger this workflow.
+For a release assembled separately from verified packages, leave `release_tag`
+empty and use the separate release process. Avoid rerunning older tag workflows
+that still contain the automatic publisher.
 
 CI builds `assembleRelease` signed with your private key and publishes it only
 after the APK audit, Android upgrade and 4 KB/16 KB native execution checks pass.

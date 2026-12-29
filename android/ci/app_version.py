@@ -24,8 +24,7 @@ def derive_version(release_tag='', build_version='', ref='', today=None):
     if release_tag and build_version:
         raise ValueError('release_tag and build_version cannot be used together')
     if build_version:
-        # A tag ref itself authorizes the existing publish job. Do not let an
-        # artifact-only version override accidentally ride that publication path.
+        # Artifact overrides are branch-only so they cannot mask a tag version.
         if ref.startswith('refs/tags/'):
             raise ValueError('build_version requires a branch ref, not a tag ref')
         return calver(build_version)
