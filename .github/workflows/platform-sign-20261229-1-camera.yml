@@ -1,4 +1,4 @@
-name: Verify and sign one pinned Android package 2026.12.29.1 for private testing
+name: Verify and sign one pinned Android package 2026.12.29.1 for private testing (fresh transfer)
 on:
   push:
     branches: [codex/platform-sign-20261229-1-camera]
