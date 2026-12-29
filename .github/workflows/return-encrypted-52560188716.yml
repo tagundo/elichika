@@ -1,0 +1,145 @@
+name: Return encrypted Android archive from 52560188716 in parts
+on:
+  push:
+    branches: [codex/platform-sign-20261230-1]
+    paths: [.github/workflows/return-encrypted-52560188716.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  transfer:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/platform-sign-20261230-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check encrypted archive size and hash before splitting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api repos/tagundo/elichika/actions/artifacts/18159719178/zip > transfer.zip
+          test "$(stat -c %s transfer.zip)" = 242955411
+          echo 'ddf96f1f4397005596ac119c975243f6b383cefd9838cb525bda059d3c05d130  transfer.zip' | sha256sum -c -
+          split -b 16777216 --numeric-suffixes=0 --suffix-length=3 transfer.zip signed.part
+          test "$(ls signed.part??? | wc -l)" = 15
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-000
+          path: ${{ runner.temp }}/signed.part000
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-001
+          path: ${{ runner.temp }}/signed.part001
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-002
+          path: ${{ runner.temp }}/signed.part002
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-003
+          path: ${{ runner.temp }}/signed.part003
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-004
+          path: ${{ runner.temp }}/signed.part004
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-005
+          path: ${{ runner.temp }}/signed.part005
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-006
+          path: ${{ runner.temp }}/signed.part006
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-007
+          path: ${{ runner.temp }}/signed.part007
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-008
+          path: ${{ runner.temp }}/signed.part008
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-009
+          path: ${{ runner.temp }}/signed.part009
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-010
+          path: ${{ runner.temp }}/signed.part010
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-011
+          path: ${{ runner.temp }}/signed.part011
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-012
+          path: ${{ runner.temp }}/signed.part012
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-013
+          path: ${{ runner.temp }}/signed.part013
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-52560188716-014
+          path: ${{ runner.temp }}/signed.part014
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
