@@ -1,0 +1,68 @@
+{
+  "files": [
+    {
+      "source": "9a4b99538f6045775bd9b7d158dc9cae41e9ba95",
+      "song": {
+        "file": "GL-2026.12.29.2.apk",
+        "size": 240736031,
+        "sha256": "8439b5d6ce60b5ec6baee30c8ea3fcec11c21bf0fcd0e96a99d7c8d400b6dce9"
+      }
+    },
+    {
+      "source": "c1763f86238c1fdb70486016205e44175c9c0a45",
+      "song": {
+        "file": "JP-2026.12.29.2.apk",
+        "size": 239632070,
+        "sha256": "48b9a1fcf322b37639032ccaffe49d1076e182638afdbdd384bc621e9ebcddab"
+      }
+    },
+    {
+      "source": "df3ba2713c9bc91cb93e4dbc5dc75326b49e7317",
+      "song": {
+        "file": "Unified-GL-2026.12.29.2-adhoc.ipa",
+        "size": 693207954,
+        "sha256": "9574e1a1a8fd3ddca981d2360a9b5fc90f5ed370c03c29e350206e75439636f6"
+      }
+    },
+    {
+      "source": "bb947e435498f18d638f48e1adee720987bb96fe",
+      "song": {
+        "file": "Unified-JP-2026.12.29.2-adhoc.ipa",
+        "size": 690098376,
+        "sha256": "29d0b7f5f56901c4f5fb5c23285e5ed22401960d31938dd0d446c536a43e6998"
+      }
+    },
+    {
+      "source": "163e3012f898a0082161aea1ed5f73daaad2eda6",
+      "song": {
+        "file": "Elichika-Mac-2026.12.29.2-adhoc.app.zip",
+        "size": 582829658,
+        "sha256": "06acfa4a1f84bec525c46a07cfb53df4c80f8dfa5b0c75f5900b42d40b3d613e"
+      }
+    },
+    {
+      "source": "09b04bc55922246e86837d5e6e81b61bc49b82df",
+      "song": {
+        "file": "PlayCover-GL-2026.12.29.2-adhoc.ipa",
+        "size": 133218827,
+        "sha256": "ca1807176c8974206e988c5022fd5b9910a473467e62706f240c22b1520a21a8"
+      }
+    },
+    {
+      "source": "d130ed587520a64716c5438469ef15a65a0b3010",
+      "song": {
+        "file": "PlayCover-JP-2026.12.29.2-adhoc.ipa",
+        "size": 130073108,
+        "sha256": "fee8eec57e956f7cbc747441af98f87f8f315704634e7d78e6d3cd3129a8aac9"
+      }
+    },
+    {
+      "source": "5c406bf3eecde43f1d3d1c6bb3444588988c8f7b",
+      "song": {
+        "file": "Elichika-GL-2026.12.29.2.apk",
+        "size": 574378851,
+        "sha256": "7511df62b4e0eba710cc401603950b973b295e0fd0c2c7daee2b6703ffc20bce"
+      }
+    }
+  ]
+}
