@@ -1,0 +1,108 @@
+name: Attach verified packages to draft 502152423
+on:
+  push:
+    branches: [codex/official-upload-20261229-3]
+    paths: [.github/workflows/official-upload-20261229-3.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/official-upload-20261229-3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Check receiver
+        run: echo 'bc961433775ce762436f973810ae9c047bc1d18f50f7a76795fc00d1fd406940  ci/sifac_trial_source.py' | sha256sum -c -
+      - name: Prepare single-use public key
+        id: recipient
+        run: python3 -I ci/sifac_trial_source.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-0-${{ steps.recipient.outputs.part0 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-1-${{ steps.recipient.outputs.part1 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-2-${{ steps.recipient.outputs.part2 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recipient-3-${{ steps.recipient.outputs.part3 }}
+          path: ${{ runner.temp }}/issuer.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for this run's transfer request and verify SHA-256 for each source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -u ci/sifac_trial_source.py receive
+      - name: Attach only to the specified draft and verify remote digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -u - <<'PYTHON'
+          import hashlib,http.client,json,os,pathlib,urllib.parse,time
+          P=pathlib.Path
+          assert os.environ['GITHUB_REPOSITORY']=='tagundo/elichika'
+          assets=json.loads(P('trial/batch.json').read_bytes())['files']
+          assert len(assets)==8
+          release='/repos/tagundo/elichika/releases/502152423'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'User-Agent':'Elichika-release-20261229','Accept':'application/vnd.github+json'}
+          def read():
+           c=http.client.HTTPSConnection('api.github.com',timeout=60)
+           c.request('GET',release,headers=headers)
+           r=c.getresponse()
+           assert r.status==200,r.status
+           d=json.load(r);c.close()
+           assert d['draft'] and d['tag_name']=='v2026.12.29.3' and d['id']==502152423 and not d['prerelease']
+           assert d['target_commitish']=='72026b635138e32cde2264afbb0edd26edb67336'
+           assert hashlib.sha256(d['body'].strip().encode()).hexdigest()=='a163fc62a39f9bc86eb3927fc0062e2c72387d30b95a21359c8edf195d075cfc'
+           return {a['name']:(a['size'],a['digest'],a['state']) for a in d['assets']}
+          root=P(os.environ['RUNNER_TEMP'])
+          files={}
+          for a in assets:
+           s=a['song'];f=root/s['sha256'];name=s['file']
+           assert f.stat().st_size==s['size'] and P(name).name==name
+           files[name]=(f,s['size'],'sha256:'+s['sha256'])
+          assert len(files)==8
+          sums=root/'SHA256SUMS'
+          sums.write_text(''.join(files[n][2][7:]+'  '+n+'\n' for n in sorted(files)))
+          files['SHA256SUMS']=(sums,sums.stat().st_size,'sha256:'+hashlib.sha256(sums.read_bytes()).hexdigest())
+          expected={n:(size,h,'uploaded') for n,(f,size,h) in files.items()}
+          for name,(f,size,h) in files.items():
+           for attempt in range(3):
+            current=read()
+            assert current.items()<=expected.items()
+            if name in current:break
+            c=http.client.HTTPSConnection('uploads.github.com',timeout=300)
+            try:
+             with f.open('rb') as stream:
+              c.request('POST',release+'/assets?name='+urllib.parse.quote(name),stream,{**headers,'Content-Type':'application/octet-stream','Content-Length':str(size)})
+             r=c.getresponse()
+             if r.status>=500:time.sleep(5);continue
+             assert r.status==201,(name,r.status)
+             obj=json.load(r)
+             assert obj['name']==name and obj['size']==size and obj['digest']==h
+             break
+            except (OSError,http.client.HTTPException):
+             if attempt==2:raise
+             time.sleep(5)
+            finally:c.close()
+           assert read()[name]==expected[name]
+           print('Verified draft asset',name,size,flush=True)
+          assert read()==expected
+          PYTHON
