@@ -69,7 +69,7 @@ jobs:
            assert r.status==200,r.status
            d=json.load(r);c.close()
            assert d['draft'] and d['tag_name']=='v2026.12.29.3' and d['id']==502152423 and not d['prerelease']
-           assert d['target_commitish']=='72026b635138e32cde2264afbb0edd26edb67336'
+           assert d['target_commitish']=='45b9d2c8f4dc25ba48ca9cd8f35f1090ae920013'
            assert hashlib.sha256(d['body'].strip().encode()).hexdigest()=='a163fc62a39f9bc86eb3927fc0062e2c72387d30b95a21359c8edf195d075cfc'
            return {a['name']:(a['size'],a['digest'],a['state']) for a in d['assets']}
           root=P(os.environ['RUNNER_TEMP'])
