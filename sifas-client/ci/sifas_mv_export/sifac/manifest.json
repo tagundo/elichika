@@ -42,7 +42,7 @@
     "render/d88/android_lanes8.inc": "94cd825174880d9e65515d37233e634237e650a44fe75856f5d13dab155c7957",
     "render/d88/android_monitors.inc": "c3e7206439fc56b69e49d0238fba7dd4686fc08adad1f6575db1a1abec350f4f",
     "render/d88/android_mv_brow.h": "c437a5eb6e7edce8a191d2c89da58106773b4d8dddc7145743484b53bfb3cdce",
-    "render/d88/android_mv_contact.h": "e1fdae82b32ee9f5e28b8cd0af23f9d7f5410192e9110cd4922cff25d23b9412",
+    "render/d88/android_mv_contact.h": "5168afcd0468b4937dc82762cf1365aaf5fd4a2f6c0ec3e0a03accdb781514ee",
     "render/d88/android_mv_foot.h": "687262acf9c3a4a6aff710b2cb923281672eb09b1415fec9b917e6c552f470c5",
     "render/d88/android_mv_glint.h": "5ef4f6120ed9597b31e6a8ab86986380574c3c36854b0df4ab50688717a1ba89",
     "render/d88/android_mv_member_lighting.h": "b0a492b531ea04323bd32182bf2c4dfa7f5c84427df10eb0f1e382a4929039d3",
@@ -78,7 +78,7 @@
     "render/sifac_ios_bindings.inc": "1545fb63026bc33be563c41e3609cff0c9b038e1a73edd514f560fcbd9b63eeb",
     "render/sifac_ios_bindings_jp.inc": "7fb64ababea873feeb239637cf94f08120492d0b8d54f616b9d7e48d843083a4",
     "render/sifac_panels.h": "3b0aaae3a18da75315d49437e3fccf5d25d33962476274ea424cf75c8af167b0",
-    "render/sifac_render.h": "090113f722f83289af5bf034755705620f149f9c7ef3d3bb042bd344057e737a",
+    "render/sifac_render.h": "193aa78d25f48a6009a08750d0ef6fb8dc607790295a083f1a4db872e5441e85",
     "render/sifac_render.inc": "166cc6444dd439399c9963dc40406b1f1b9db719ac91f5a46d0f6deb854eae59",
     "render/sifac_stage_choice.h": "3a056a83d37942d10799762b8c12cb27d1cef95928a4a3a62d256f4d5d170d2d",
     "render/sifac_up.h": "915af38ff987f93091e79abb0f7a42b1824dd9d2e9df8f2972cc885fdf6b48dc",
@@ -90,7 +90,9 @@
     "sifac_runtime_sync.cpp": "a742a15332a70e19e981c5a65d198ffea5d8dad094eab854c5c8e8f2c0711d29",
     "sifac_runtime_sync.h": "cd5c4eca846f8f8d681e2605092c56b49178f6d928ffa220a5d81f6b3c36ce18",
     "render/sifac_stance.h": "d70627162676a293452be382835d688cc736f0261c0b467b106f5d91a3603ece",
-    "render/mv_pack_fetch.h": "1c7c3af00de9b921fd007d99ea3053a23d8e84ac95bcefe4d21e89455e6a2f2e"
+    "render/mv_pack_fetch.h": "1c7c3af00de9b921fd007d99ea3053a23d8e84ac95bcefe4d21e89455e6a2f2e",
+    "render/d88/pose.inc": "9aab4d15a20634086a946d6ab218e8dbf1ec38c5a95c80950c88b61e3d6ce3a4",
+    "render/trial_pose.h": "d0e01ac958ed877af76fc9c25c16166ae49530740ad55db077091f65e5e34363"
   },
   "render_data": {
     "focus_data.inc": {

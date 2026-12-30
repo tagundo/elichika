@@ -53,6 +53,7 @@ static void queryStockShadow(unsigned token) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "d88/mv_contact.h"
+#include "trial_pose.h"
 #include "d88/hand_fan.h"
 #include "d88/towel.h"
 #include "d88/mv_brow.h"
