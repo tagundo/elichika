@@ -2,6 +2,7 @@ package user_new_badge
 
 import (
 	"elichika/client"
+	"elichika/subsystem/user_beginner_challenge"
 	"elichika/subsystem/user_mission"
 	"elichika/subsystem/user_present"
 	"elichika/subsystem/user_social"
@@ -15,6 +16,6 @@ func GetBootstrapNewBadgeResponse(session *userdata.Session) client.BootstrapNew
 		IsUnreceivedPresentBoxSubscription: false, // TODO(present box, subscription)
 		IsUpdateFriend:                     user_social.IsUpdateFriend(session),
 		UnreceivedMission:                  user_mission.CountUnreceivedMission(session),
-		UnreceivedChallengeBeginner:        0, // TODO(beginner guide)
+		UnreceivedChallengeBeginner:        user_beginner_challenge.CountUnreceivedReward(session),
 	}
 }

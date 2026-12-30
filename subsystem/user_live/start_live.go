@@ -41,7 +41,8 @@ func StartLive(session *userdata.Session, req request.StartLiveRequest) response
 		// is tower live, fetch this tower
 		userTower := user_tower.GetUserTower(session, req.LiveTowerStatus.Value.TowerId)
 		reqTower := &req.LiveTowerStatus.Value
-		if userTower.ReadFloor != reqTower.FloorNo {
+		// the bonus floors are open together and can be played in any order
+		if userTower.ReadFloor < reqTower.FloorNo {
 			userTower.ReadFloor = reqTower.FloorNo
 			user_tower.UpdateUserTower(session, userTower)
 		}

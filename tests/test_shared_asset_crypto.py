@@ -23,7 +23,6 @@ CONSUMERS = {
     "live_addon_installer.py": "manipulate_file",
     "card_addon_installer.py": "manipulate_file",
     "tower_addon_installer.py": "manipulate_file",
-    "camera_live_timeline_replacer.py": "manipulate_file",
     "llasdecryptor.py": "manipulate_file",
     "llas_texture_archive_editor.py": "manipulate_file",
     "elichika_costume_transparency_tool.py": "manipulate",

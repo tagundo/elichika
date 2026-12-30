@@ -356,6 +356,31 @@ class Tests(unittest.TestCase):
             self.assertEqual([path.name for path in packs.iterdir() if path.is_file()], ["english"])
             self.assertNotIn(f.rows["shared"]["url"], f.http.calls)
 
+    def test_songs_of_earlier_installers_count_as_present(self):
+        f = Fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packs, static = root / "packs", root / "static"
+            (static / "assets").mkdir(parents=True)
+            (static / "assets/song").write_bytes(b"owner content")
+            result = f.run(packs, language="en", static_packs=static, required_names={"song", "english"})
+            self.assertEqual((result["downloaded_files"], result["local_unpublished_files"]), (1, 1))
+
+    def test_a_download_removes_what_a_stopped_one_left(self):
+        f = Fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            packs = Path(directory)
+            for name, age in ((".elichika-download-old", 7200), (".elichika-download-running", 5)):
+                (packs / name).mkdir()
+                for file in ("asset-1", "selection.sqlite3"):
+                    (packs / name / file).write_bytes(b"x")
+                    os.utime(packs / name / file, (time.time() - 7200,) * 2)
+                os.utime(packs / name / "asset-1", (time.time() - age,) * 2)
+                os.utime(packs / name, (time.time() - age,) * 2)
+            f.run(packs, language="en")
+            self.assertEqual([path.name for path in packs.iterdir() if path.is_dir() and path.name.startswith(".elichika-download-")],
+                             [".elichika-download-running"])
+
     def test_unavailable_required_names_are_reported_before_pack_transfer(self):
         for missing in ("local-costume", "English"):
             f = Fixture()
@@ -612,6 +637,75 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(a.DownloadError, "english: intentional"):
                 f.run(root, language="en", workers=2)
         self.assertLess(len(iterations), 1000)
+
+
+class _Position(a.Progress):
+    """What a resumable download reports: positions and retries, without the pauses."""
+
+    def __init__(self):
+        super().__init__(None, lambda: False)
+        self.positions, self.retries = [], []
+
+    def position(self, count):
+        self.positions.append(count)
+
+    def retry(self, attempt, limit, pause, reason):
+        self.retries.append((attempt, limit, reason))
+
+    def wait(self, seconds):
+        self.check()
+
+
+class ResumeTests(unittest.TestCase):
+    URL = "https://archive.org/download/item/file.bin"
+    DATA = bytes(range(256)) * 40
+
+    def file(self, data=b""):
+        output = tempfile.TemporaryFile()
+        self.addCleanup(output.close)
+        output.write(data)
+        return output
+
+    def contents(self, output):
+        output.seek(0)
+        return output.read()
+
+    def fetch(self, http, output, progress=None):
+        return a.fetch(http, self.URL, output, len(self.DATA), progress or _Position(), size=len(self.DATA),
+                                sha256=hashlib.sha256(self.DATA).hexdigest(), label="file.bin", resume=True)
+
+    def test_a_partial_file_is_continued_and_verified_as_a_whole(self):
+        http, output, progress = HTTP({self.URL: self.DATA}), self.file(self.DATA[:3000]), _Position()
+        self.assertEqual(self.fetch(http, output, progress), len(self.DATA))
+        self.assertEqual((http.calls, http.ranges), ([], [(self.URL, 3000, len(self.DATA) - 1)]))
+        self.assertEqual((self.contents(output), progress.positions[0], progress.positions[-1]), (self.DATA, 3000, len(self.DATA)))
+        # A complete file needs no request, and one that only has the right length starts again.
+        http = HTTP({self.URL: self.DATA})
+        self.fetch(http, output)
+        self.assertEqual((http.calls, http.ranges), ([], []))
+        output = self.file(bytes(len(self.DATA)))
+        self.fetch(http, output)
+        self.assertEqual((http.calls, self.contents(output)), ([self.URL], self.DATA))
+
+    def test_a_cut_connection_is_retried_from_the_last_byte(self):
+        class Cut(HTTP):
+            def open(self, url):
+                response = super().open(url)
+                response.truncate(5000)
+                return response
+        http, output, progress = Cut({self.URL: self.DATA}), self.file(), _Position()
+        self.fetch(http, output, progress)
+        self.assertEqual((http.calls, http.ranges), ([self.URL], [(self.URL, 5000, len(self.DATA) - 1)]))
+        self.assertEqual((len(progress.retries), self.contents(output)), (1, self.DATA))
+
+    def test_a_prefix_of_something_else_is_dropped(self):
+        http, output, progress = HTTP({self.URL: self.DATA}), self.file(b"x" * 100), _Position()
+        self.fetch(http, output, progress)
+        self.assertEqual((http.ranges, http.calls, self.contents(output)), ([(self.URL, 100, len(self.DATA) - 1)], [self.URL], self.DATA))
+
+    def test_only_a_pinned_whole_file_may_be_continued(self):
+        with self.assertRaises(a.DownloadError):
+            a.fetch(HTTP({}), self.URL, io.BytesIO(), 10, _Position(), size=10, resume=True)
 
 
 class _Headers(dict):

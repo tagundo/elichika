@@ -80,6 +80,7 @@ class KotlinHcaBridgeTests(unittest.TestCase):
 class ApplicationInfo(val nativeLibraryDir:String="/data/app/trusted/lib/arm64")
 class Context {
     val applicationInfo=ApplicationInfo()
+    val cacheDir=java.io.File("/data/app/cache")
     val applicationContext:Context get()=this
 }
 ''',
@@ -123,6 +124,7 @@ fun main() {
     check(State.environment["ELICHIKA_NATIVE_DIR"]==context.applicationInfo.nativeLibraryDir)
     check(State.environment["ELICHIKA_HCA_LIBRARY"]==File(context.applicationInfo.nativeLibraryDir,"libelichika_hca.so").absolutePath)
     check(State.environment["ELICHIKA_TEXTURE65_BIN"]==File(context.applicationInfo.nativeLibraryDir,"libelichika_texture65.so").absolutePath)
+    check(State.environment["ELICHIKA_MV_PRIVATE_CACHE"]==File(context.cacheDir,"mv-studio").canonicalPath)
     println("ANDROID_HCA_PYTHON_BRIDGE_PASS")
 }
 '''}

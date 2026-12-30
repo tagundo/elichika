@@ -103,6 +103,15 @@ func (d *DatabaseSync) Do(f func(session *xorm.Session)) {
 	}
 }
 
+// ReleaseMasterSnapshot ends only the startup read transaction. The serialized
+// session remains available for later queries in SQLite autocommit mode.
+// Never use this on the writable server state or server data sessions.
+func (d *DatabaseSync) ReleaseMasterSnapshot() error {
+	var err error
+	d.Do(func(session *xorm.Session) { err = session.Rollback() })
+	return err
+}
+
 func (d *DatabaseSync) Close() error {
 	d.requestChannel <- nil
 	<-d.syncChannel

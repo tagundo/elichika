@@ -17,6 +17,14 @@ type RankingType = ranking.Ranking[int32, int32]
 
 var rankingByTowerId = map[int32]*RankingType{}
 
+func ResetRankings() {
+	rankingByTowerId = map[int32]*RankingType{}
+}
+
+func init() {
+	userdata.AddRankingReset(ResetRankings)
+}
+
 func GetRankingByTowerId(session *userdata.Session, towerId int32) *RankingType {
 	rank, exist := rankingByTowerId[towerId]
 	if exist {
@@ -24,8 +32,9 @@ func GetRankingByTowerId(session *userdata.Session, towerId int32) *RankingType 
 	}
 
 	// fetch from database and construct it
+	// user_id 0 is nobody: there is no player to show for these scores
 	records := []database.UserTowerVoltageRankingScore{}
-	err := session.Db.Table("u_tower_voltage_ranking_score").Where("tower_id = ?", towerId).Find(&records)
+	err := session.Db.Table("u_tower_voltage_ranking_score").Where("tower_id = ? AND user_id != 0", towerId).Find(&records)
 	utils.CheckErr(err)
 	totalVoltage := map[int32]int32{}
 	for _, record := range records {

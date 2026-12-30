@@ -67,6 +67,7 @@ type TrainingTreeSolver struct {
 	HasNaviVoice        map[int32]bool
 	HasStorySide        map[int32]bool
 	HasSuit             map[int32]bool
+	IsSuitFromCell      bool            // whether an owned costume must have come from the training tree
 	Node                [100]SolverNode // need at most 91
 	NodeCount           int32
 	TrainingTree        *gamedata.TrainingTree
@@ -184,11 +185,13 @@ func (node *SolverNode) Populate(solver *TrainingTreeSolver) bool {
 		}
 	case 6: // costume
 		suitId := solver.TrainingTree.SuitMIds[cell.TrainingContentNo]
-		if solver.HasSuit[suitId] {
-			return solver.MarkPicked(node)
-		} else {
+		if !solver.HasSuit[suitId] {
 			return solver.MarkBanned(node)
 		}
+		if solver.IsSuitFromCell {
+			return solver.MarkPicked(node)
+		}
+		return true // leave it open, the cell count and the stats decide
 	case 7: // skill
 		solver.BFNodes[BFDimensionActiveSkillLevel] = append(solver.BFNodes[BFDimensionActiveSkillLevel], node)
 	case 8: // insight

@@ -4,6 +4,59 @@
 
 struct CameraSnapshot { void *camera; bool stage_source; bool enabled; };
 
+static void test_split_frame_freshness() {
+    int textures[5] = {};
+    const void *targets[] = {&textures[0], &textures[1], &textures[2], &textures[3]};
+    SifasMvFrameCameras frame{};
+    frame.reset();
+    assert(!frame.ready(0, true, nullptr));
+    frame.acknowledge_stage(true);
+    assert(frame.ready(0, true, nullptr));
+
+    // The next frame switches to subcamera 1 with the main camera off.
+    // A late stage callback or a render to its old texture is insufficient.
+    frame.reset();
+    frame.acknowledge_stage(true);
+    frame.acknowledge_split(0, &textures[4]);
+    assert(!frame.ready(0x1, false, targets));
+    assert(!frame.ready(0x1, false, nullptr));
+    frame.acknowledge_split(0, targets[0]);
+    assert(frame.ready(0x1, false, targets));
+
+    // A main-camera picture and two split views can contribute together.
+    frame.reset();
+    frame.acknowledge_stage(false); // A stage callback from the cut-in.
+    frame.acknowledge_split(3, targets[3]);
+    frame.acknowledge_split(3, targets[3]);
+    assert(!frame.ready(0x9, true, targets));
+    frame.acknowledge_split(0, targets[0]);
+    assert(!frame.ready(0x9, true, targets));
+    frame.acknowledge_stage(true);
+    assert(frame.ready(0x9, true, targets));
+    assert(!frame.ready(0xf, true, targets));
+
+    // A retry of the same simulation tick must receive all callbacks again.
+    frame.reset();
+    frame.acknowledge_split(0, targets[0]);
+    assert(!frame.ready(0x9, false, targets));
+    frame.acknowledge_split(3, targets[3]);
+    assert(frame.ready(0x9, false, targets));
+    targets[3] = &textures[4];
+    assert(!frame.ready(0x9, false, targets));
+    frame.acknowledge_split(3, targets[3]);
+    assert(frame.ready(0x9, false, targets));
+    targets[3] = nullptr;
+    frame.acknowledge_split(3, nullptr);
+    assert(!frame.ready(0x9, false, targets));
+
+    // Returning to the ordinary stage path also requires a fresh callback.
+    frame.reset();
+    frame.acknowledge_split(0, targets[0]);
+    assert(!frame.ready(0, true, nullptr));
+    frame.acknowledge_stage(false);
+    assert(frame.ready(0, true, nullptr));
+}
+
 int main() {
     int identities[9] = {};
     CameraSnapshot cameras[] = {
@@ -52,5 +105,28 @@ int main() {
     assert(!sifas_mv_capture_camera_acknowledges<CameraSnapshot>(nullptr, count, cameras[4].camera));
     assert(!sifas_mv_capture_camera_acknowledges(cameras,
         sifas_mv_capture_camera_capacity + 1, cameras[4].camera));
-    puts("PASS base/cut-in and all four split callbacks acknowledge capture; overlay/unowned callbacks do not");
+
+    test_split_frame_freshness();
+
+    SifasMvWindowGeometry window{1080, 2340, false};
+    assert(window.update(1080, 2340) == SifasMvWindowChange::Stable);
+    assert(window.accepts_render(1080, 2340));
+    // If Android resizes after simulation but before rendering, the next
+    // camera callback cannot acknowledge until Unity observes that geometry.
+    assert(!window.accepts_render(2208, 1840));
+    assert(window.update(2208, 1840) == SifasMvWindowChange::Changed);
+    assert(!window.accepts_render(1080, 2340));
+    assert(window.accepts_render(2208, 1840));
+    assert(window.update(2208, 1840) == SifasMvWindowChange::Stable);
+
+    // A transient presentation-surface loss invalidates readiness even when
+    // the backing gaming window returns at exactly its prior dimensions.
+    assert(window.update(0, 1840) == SifasMvWindowChange::Unavailable);
+    assert(!window.accepts_render(2208, 1840));
+    assert(!window.accepts_render(0, 1840));
+    assert(window.update(2208, 1840) == SifasMvWindowChange::Changed);
+    assert(window.accepts_render(2208, 1840));
+    assert(window.update(1080, 2340) == SifasMvWindowChange::Changed);
+    assert(!window.accepts_render(2208, 1840));
+    puts("PASS camera acknowledgments, split target freshness, and resize boundaries");
 }

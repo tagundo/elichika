@@ -116,6 +116,46 @@ class CostumeOwnerTests(unittest.TestCase):
             self.assertEqual((directory / "3d_model" / body_name).read_bytes(), expected)
             self.assertTrue((directory / "_extract_manifest.csv").is_file())
 
+    def test_automatic_takes_the_game_that_has_the_costume_and_its_file_here(self):
+        with sqlite3.connect("assets/db/gl/asset_i_en.db") as asset:
+            asset.execute("CREATE TABLE member_model (asset_path TEXT, pack_name TEXT, "
+                          "head INTEGER, size INTEGER, key1 INTEGER, key2 INTEGER)")
+        output, pack = self.root / "sukusta/extracted", bytearray(b"UnityFS\x00iOS")
+        extractor.decrypt_section(pack, extractor.FIXED_KEY0, 13, 17)
+        (self.root / "packs/ios_pack").write_bytes(pack)
+
+        def run(platform, costume, name="job", host="linux"):
+            job = Job(name, "extract_assets")
+            job.lang = "ko"
+            with patch.object(extract.sys, "platform", host):
+                return extract.run_extract(job, {"platform": platform, "costume": costume, "cdn": False, "recolour_variant": False})
+        self.assertIn(str(output / "android"), run("auto", "suit:102"))
+        # A mod that has a file for iOS only.
+        with sqlite3.connect("assets/db/gl/asset_i_en.db") as asset:
+            asset.execute("INSERT INTO member_model VALUES ('model/mod','ios_pack',0,?,13,17)", (len(pack),))
+        with sqlite3.connect("assets/db/gl/masterdata.db") as md:
+            md.execute("INSERT INTO m_suit VALUES (555,101,'k.mod','model/mod','',9)")
+        self.assertIn(str(output / "ios"), run("auto", "suit:555"))
+        self.assertEqual(run("android", "suit:555"),
+                         "“Chika_id555_k.mod”에는 Android 게임용 파일이 없습니다. 에셋 플랫폼을 “iOS”로 고르거나, 먼저 “설치된 의상을 양쪽 게임용으로 만들기”를 실행하세요.")
+        both = run("auto", ["suit:102", "suit:555"])
+        self.assertIn("2/2", both)
+        self.assertIn(f"{output / 'android'} + {output / 'ios'}", both)
+        self.assertIn("1/2", run("ios", ["suit:102", "suit:555"]))
+        # Both games have the costume: the pack on the device counts, then the game of this device.
+        with sqlite3.connect("assets/db/gl/asset_i_en.db") as asset:
+            asset.execute("INSERT INTO member_model VALUES ('model/ch0102_co0001','ios_pack',0,?,13,17)", (len(pack),))
+        for lost, host, expected in (("costume_pack_0", "linux", "ios"), ("ios_pack", "ios", "android"), (None, "linux", "android"), (None, "ios", "ios")):
+            kept = lost and (self.root / "packs" / lost).rename(self.root / "elsewhere")
+            extractor._pack_index_cache.clear()
+            self.assertIn(str(output / expected), run("auto", "suit:102", host=host), (lost, host))
+            if kept:
+                kept.rename(self.root / "packs" / lost)
+                extractor._pack_index_cache.clear()
+        with sqlite3.connect("assets/db/gl/masterdata.db") as md:
+            md.execute("UPDATE m_suit SET model_asset_path='model/none' WHERE id=555")
+        self.assertIn("모델 파일이 없습니다", run("auto", "suit:555"))
+
     def test_explicit_ios_never_falls_back_to_an_android_catalog(self):
         with self.assertRaisesRegex(FileNotFoundError, "No iOS asset DB"):
             extract.run_extract(Job("missing-ios", "extract_assets"), {

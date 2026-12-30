@@ -2,7 +2,9 @@ package admin
 
 import (
 	"elichika/i18n"
+	"elichika/nativeaccess"
 	"elichika/router"
+	"elichika/runtimeinit"
 	"elichika/webui/webui_utils"
 
 	"net/http"
@@ -24,8 +26,11 @@ func Index(ctx *gin.Context) {
 			` + i18n.T(lang, "Event Scheduler") + `</button></div>
 	<div><button onclick="location.href='user_manager' + window.location.search" type="button">
 			` + i18n.T(lang, "User Manager") + `</button></div>
+	<div><button onclick="location.href='notice_manager' + window.location.search" type="button">
+			` + i18n.T(lang, "Notice Manager") + `</button></div>
 	`
-	if enabled, _ := ctx.Get("management_mode"); enabled != true {
+	// Inside the apps the maintenance server can't be built or started, the switch would only stop the server.
+	if enabled, _ := ctx.Get("management_mode"); enabled != true && !nativeaccess.Authorized(ctx) && !runtimeinit.InProcess {
 		starts += `<div><button onclick="location.href='maintenance_mode' + window.location.search" type="button">` + i18n.T(lang, "Maintenance Mode (for updating)") + `</button></div>`
 	}
 

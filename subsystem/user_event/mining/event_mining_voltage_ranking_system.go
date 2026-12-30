@@ -78,13 +78,13 @@ func (s *UserVoltageRankingSummary) AddRecord(liveId, liveDifficultyId, score in
 }
 
 func (s UserVoltageRankingSummary) TotalScore() int32 {
-	total := int32(0)
+	total := int64(0) // up to 15 scores, their sum can be too big for int32
 	for songPos := 0; songPos < 3; songPos++ {
 		for frameNo := int32(0); frameNo < voltageSelectionAmount; frameNo++ {
-			total += s.BestScores[songPos][frameNo].Score
+			total += int64(s.BestScores[songPos][frameNo].Score)
 		}
 	}
-	return total / (3 * voltageSelectionAmount)
+	return int32(total / int64(3*voltageSelectionAmount))
 }
 
 func (s UserVoltageRankingSummary) GetMusicBestScoreList() generic.List[client.EventMiningMusicBestScore] {
@@ -157,4 +157,8 @@ func GetVoltageRanking(userdata_db *xorm.Session, eventId int32) *VoltageRanking
 
 func ResetVoltageRanking() {
 	eventMiningVoltageRanking = nil
+}
+
+func init() {
+	userdata.AddRankingReset(ResetVoltageRanking)
 }

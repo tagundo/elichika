@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.os.SystemClock
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -76,6 +77,7 @@ class ServerService : Service() {
         startForeground(NOTIF_ID, buildNotification())
         acquireWakeLock()
         val appContext = applicationContext
+        val preparationStart = SystemClock.elapsedRealtime()
         Thread({
             try {
                 check(ManagementServer.awaitSuspended(managementLease)) { "Management WebUI did not stop. Server preparation was left unchanged." }
@@ -85,7 +87,11 @@ class ServerService : Service() {
                 if (archiveWorkers.isBusy()) Bus.log(getString(R.string.log_archive_draining))
                 archiveWorkers.awaitIdle()
                 if (destroyed || current !== this) return@Thread
+                val filesStart = SystemClock.elapsedRealtime()
                 val prepared = AssetInstaller.install(appContext, ::preparationChanged) { Bus.log(it) }
+                Bus.log(getString(R.string.log_server_prepare_time, filesStart - preparationStart,
+                    SystemClock.elapsedRealtime() - filesStart))
+                ConnectionMemory.prepared(appContext, null)
                 if (destroyed) return@Thread
                 main.post {
                     if (current !== this || destroyed) return@post
@@ -107,6 +113,7 @@ class ServerService : Service() {
                     }
                 }
             } catch (error: PayloadUpgrade.CostumeRecoveryRequired) {
+                ConnectionMemory.prepared(appContext, error)
                 main.post {
                     if (current !== this || destroyed) return@post
                     // Only the recovery tools may reserve this unprepared root.
@@ -126,6 +133,7 @@ class ServerService : Service() {
                     }
                 }
             } catch (error: Exception) {
+                ConnectionMemory.prepared(appContext, error)
                 main.post {
                     if (current !== this || destroyed) return@post
                     initializing = false
@@ -142,6 +150,7 @@ class ServerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) ConnectionMemory.stopped(this, ServerStop.USER)
         if (closing) {
             // An explicit new request can arrive after stopSelf() but before
             // onDestroy(). Run it in a fresh, fully initialized service instead.
@@ -238,8 +247,10 @@ class ServerService : Service() {
         val token = ++operation
         startForeground(NOTIF_ID, buildNotification())
         acquireWakeLock()
+        val launchStart = SystemClock.elapsedRealtime()
         val ok = server.startServer(workDir) { code -> main.post {
             if (token != operation) return@post
+            ConnectionMemory.exited(this, code)
             Bus.log(getString(R.string.log_server_exited, code))
             Bus.setRunning(false)
             cancelAutoStop()
@@ -247,15 +258,17 @@ class ServerService : Service() {
         } }
         Bus.setRunning(ok)
         if (ok) {
+            ConnectionMemory.started(this)
             Bus.log(getString(R.string.log_server_starting))
-            awaitServerReadiness(token)
+            awaitServerReadiness(token, launchStart, SystemClock.elapsedRealtime())
         } else {
+            ConnectionMemory.refused(this, server.startupError())
             finishService()
         }
         return ok
     }
 
-    private fun awaitServerReadiness(generation: Long) {
+    private fun awaitServerReadiness(generation: Long, launchStart: Long, processStarted: Long) {
         val launch = server.currentLaunch() ?: return
         Thread({
             val endpoints = runCatching {
@@ -264,11 +277,15 @@ class ServerService : Service() {
             val result = ServerReadiness.await(endpoints, launch.token, {
                 operation == generation && !destroyed && server.owns(launch)
             })
+            val probeFinished = SystemClock.elapsedRealtime()
             main.post {
                 if (generation != operation || destroyed || closing || !server.owns(launch)) return@post
                 when (result) {
                     ServerReadiness.Result.READY -> {
                         Bus.setServerReady()
+                        ConnectionMemory.ready(this)
+                        Bus.log(getString(R.string.log_server_start_time, processStarted - launchStart,
+                            probeFinished - processStarted))
                         Bus.log(getString(R.string.log_server_ready))
                         scheduleAutoStop()
                         PyServers.prepareAfterServerReady(applicationContext, workDir)
@@ -280,6 +297,7 @@ class ServerService : Service() {
                         val process = server.stop()
                         Bus.setRunning(false)
                         Bus.setServerStartupFailed()
+                        ConnectionMemory.stopped(this, ServerStop.TOO_LONG)
                         Bus.log(getString(R.string.log_server_ready_timeout))
                         Thread { ServerProcess.awaitStopped(process) }.start()
                         finishService()
@@ -353,6 +371,7 @@ class ServerService : Service() {
         if (minutes > 0) {
             val task = Runnable {
                 cancellation++
+                ConnectionMemory.stopped(this, ServerStop.TIMER)
                 Bus.log(getString(R.string.log_auto_stop))
                 stopServer(stopSelfToo = true)
             }
@@ -381,6 +400,7 @@ class ServerService : Service() {
         check(current === this && installing) { "The installation hold changed" }
         operation++
         val process = server.stop()
+        if (process != null) ConnectionMemory.stopped(this, ServerStop.TASK)
         Bus.setRunning(false)
         return process
     }
@@ -406,11 +426,25 @@ class ServerService : Service() {
         if (!Bus.serverRunning) stopServer(stopSelfToo = true) else scheduleAutoStop()
     }
 
+    /**
+     * Say how a one-shot job ended, in the log and on screen. A job the user stopped is
+     * neither "done" nor "failed"; call this before finishService() clears that flag.
+     */
+    private fun reportJobEnd(code: Int, done: Int, failed: Int) {
+        fun toast(text: Int) = android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+        when (JobEnd.of(stopAfterMaintenance, code)) {
+            JobEnd.STOPPED -> Bus.log(getString(R.string.log_action_stopped))
+            JobEnd.DONE -> { Bus.log(getString(done, code)); toast(R.string.toast_action_done) }
+            JobEnd.FAILED -> { Bus.log(getString(failed, code)); toast(R.string.toast_action_failed) }
+        }
+    }
+
     /** Run a one-shot CLI verb; optionally stop the server first to avoid DB locks. */
     private fun runAction(args: List<String>, stopFirst: Boolean) {
         if (args.isEmpty()) return
         if (args.first() == "download_archive_profile") { runArchiveDownload(args); return }
         maintenance = true
+        Bus.setRunning(Bus.serverRunning)  // redraw open windows: a job now owns the service
         stopAfterMaintenance = false
         val token = ++operation
         cancelAutoStop()
@@ -420,6 +454,7 @@ class ServerService : Service() {
         if (stopFirst && server.isAlive()) {
             Bus.log(getString(R.string.log_action_stop_first))
             previous = server.stop()
+            ConnectionMemory.stopped(this, ServerStop.TASK)
             Bus.setRunning(false)
         }
         Thread {
@@ -430,7 +465,7 @@ class ServerService : Service() {
                 Bus.log(getString(R.string.log_action_run, args.joinToString(" ")))
                 val started = server.runOnce(args, workDir) { code -> main.post {
                     if (token != operation) return@post
-                    Bus.log(getString(R.string.log_action_done, code))
+                    reportJobEnd(code, R.string.log_action_done, R.string.log_action_failed)
                     finishService()
                 } }
                 if (!started) finishService()
@@ -478,6 +513,7 @@ class ServerService : Service() {
             Bus.setArchiveDownloadProgress(ArchiveDownloadProgress.preparing())
             startForeground(NOTIF_ID, buildNotification())
             val previous = server.stop()
+            if (previous != null) ConnectionMemory.stopped(this, ServerStop.TASK)
             Bus.setRunning(false)
             Thread({
                 try {
@@ -543,6 +579,7 @@ class ServerService : Service() {
      */
     private fun resetServer() {
         maintenance = true
+        Bus.setRunning(Bus.serverRunning)  // redraw open windows: a job now owns the service
         stopAfterMaintenance = false
         val token = ++operation
         cancelAutoStop()
@@ -552,6 +589,7 @@ class ServerService : Service() {
         if (server.isAlive()) {
             Bus.log(getString(R.string.log_action_stop_first))
             previous = server.stop()
+            ConnectionMemory.stopped(this, ServerStop.TASK)
             Bus.setRunning(false)
         }
         Thread {
@@ -565,7 +603,7 @@ class ServerService : Service() {
                     if (stopAfterMaintenance) { finishService(); return@post }
                     val started = server.runOnce(listOf("reset_accounts"), workDir) { code -> main.post {
                         if (token != operation) return@post
-                        Bus.log(getString(R.string.log_reset_done, code))
+                        reportJobEnd(code, R.string.log_reset_done, R.string.log_reset_failed_code)
                         finishService()
                     } }
                     if (!started) finishService()
@@ -637,6 +675,7 @@ class ServerService : Service() {
             initializing || preparing -> getString(R.string.notif_preparing_text)
             Bus.serverRunning && !Bus.serverReady -> getString(R.string.status_server_loading)
             installing -> getString(R.string.notif_installing_text)
+            maintenance -> getString(R.string.notif_working_text)
             minutes > 0 -> getString(R.string.notif_auto_stop, minutes)
             else -> getString(R.string.notif_text)
         }
@@ -645,11 +684,13 @@ class ServerService : Service() {
         val title = when {
             initializing || preparing || (Bus.serverRunning && !Bus.serverReady) -> R.string.notif_preparing
             installing -> R.string.notif_installing
+            maintenance -> R.string.notif_working
             else -> R.string.notif_running
         }
         if (archive != null) b.setProgress(100, archive.percent, archive.cancelling || archive.totalFiles == 0)
         else if (dataProgress != null) b.setProgress(100, dataProgress.percent, false)
         else if (initializing || preparing || (Bus.serverRunning && !Bus.serverReady)) b.setProgress(0, 0, true)
+        else if (maintenance) b.setProgress(0, 0, true)
         return b.setContentTitle(getString(title))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
@@ -709,6 +750,13 @@ class ServerService : Service() {
             if (!Bus.serverRunning || !Bus.serverReady || owner.destroyed || owner.closing || owner.stopping) return null
             return owner.server.localWebuiToken()
         }
+        /** Main thread only: an install, download or reset currently owns the service. */
+        internal fun isBusy(): Boolean = current?.let { it.installing || it.maintenance } == true
+
+        /** Whether this app's own server process answers there, proven by its private launch token. */
+        internal fun answersAt(endpoint: java.net.URL): Boolean =
+            current?.server?.currentLaunch()?.let { ServerReadiness.responds(endpoint, it.token) } == true
+
         internal var cancellation = 0L
             private set
         const val ACTION_START = "com.tagundo.elichika.START"

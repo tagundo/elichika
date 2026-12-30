@@ -1,0 +1,152 @@
+{
+ "what": "Results of tests/metal_compare.py and tests/test_sifac_metal_shaders.py for the private inputs named here.",
+ "method": {
+  "routes": "ours: sifac_metal_shaders MSL through clang and tests/metal_shim.h; other: the GLSL original through glslangValidator and spirv-cross, or the stock iOS MSL",
+  "half": "computed as float in both routes; types_fit counts the programs that also compile with a strict 16-bit half",
+  "clip_space": "the GLSL original gets the same three changes for the Metal clip space first; test_depth_direction and test_clip_space check those",
+  "trials_without_result": "a last-bit change of an input moves the output as far as the difference, or an integer division by zero",
+  "tolerance": 0.0001,
+  "worst": "largest difference relative to max(1, value) of any output"
+ },
+ "stock_pairs": {
+  "input": {
+   "files": 108,
+   "sha256_of_listing": "25145cff89f005fcbfec0b532325112dbb1ebbe41e17cbc18000bd34bdf51798"
+  },
+  "shaders": 47,
+  "programs": 2892,
+  "blob_round_trip": 47,
+  "names_equal": 47,
+  "tables_equal": 2892,
+  "sampler_slots_equal": 2577,
+  "text": {
+   "different": 800,
+   "exact": 150,
+   "notation": 628,
+   "other": 22,
+   "classes": {
+    "float3 uniforms are swizzled through a padded float4": 451,
+    "sampler slots in another order": 607,
+    "integers in hexadecimal": 339,
+    "discard on one line": 338,
+    "dot() is stored in a half without a cast": 438,
+    "float2(x) is written float2(x, x)": 13
+   }
+  },
+  "values": {
+   "programs": 1986,
+   "bit_exact": 1986,
+   "trials": 256
+  }
+ },
+ "sf59_bank": {
+  "input": {
+   "file": "android_sifac_screen.inc.772.unity",
+   "size": 132715,
+   "sha256": "9bdcf8c7200ed965eeed107034beb13a1d9617cc213ffe2716622ec6b76d95f4"
+  },
+  "values": {
+   "programs": 69,
+   "not_run": 0,
+   "bit_exact": 46,
+   "wrong": 0,
+   "worst": 1.4539311e-06,
+   "trials_without_result": 0,
+   "trials": 1024,
+   "types_fit": 69
+  },
+  "output": {
+   "file": "sf59_ios.unity",
+   "size": 177975,
+   "sha256": "7a5f0885e7d7acf72c768b112ddb01e29f395b7fcb8fab0a49f331282832beb9"
+  }
+ },
+ "st003_original": {
+  "input": {
+   "file": "st003_a.unity",
+   "size": 39433779,
+   "sha256": "7bbd07d01a794a445d456fc80c7fcef726c836f4a0c231c02c0125ff48a16059"
+  },
+  "values": {
+   "programs": 1016,
+   "not_run": 0,
+   "bit_exact": 1016,
+   "wrong": 0,
+   "worst": 0.0,
+   "trials_without_result": 0,
+   "trials": 256,
+   "types_fit": 1016
+  },
+  "output": {
+   "file": "st003_original_ios.unity",
+   "size": 38889848,
+   "sha256": "bd1c153d924a486b6683a1e3a69c7a1159bb304e92a8e72b38c0c9b40ab8b6de"
+  }
+ },
+ "st003_17_39": {
+  "input": {
+   "file": "st003_final.unity",
+   "size": 46873040,
+   "sha256": "6f12867d4d259ab00b601d9bc51deb14acbc6d52440e40f5a9259772b5dfdef4"
+  },
+  "values": {
+   "programs": 1071,
+   "not_run": 0,
+   "bit_exact": 1070,
+   "wrong": 0,
+   "worst": 2.3771133e-06,
+   "trials_without_result": 0,
+   "trials": 256,
+   "types_fit": 1071
+  },
+  "output": {
+   "file": "st003_ios.unity",
+   "size": 44511992,
+   "sha256": "1bcd4df184d16a046ed6d4fd15716f300b3efb0251aa8e1557e25590663faae4"
+  }
+ },
+ "stages_17_39": {
+  "input": {
+   "stages": 30,
+   "shader_objects": 740,
+   "different_programs": 1983,
+   "sha256_of_program_sha256": "ed85fb4ee222df928ee8aac11a4054a78c4d4a661fa41f5318ae27f4dfb9dc93"
+  },
+  "values": {
+   "programs": 3966,
+   "not_run": 0,
+   "bit_exact": 3787,
+   "wrong": 0,
+   "worst": 2.3771133e-06,
+   "trials_without_result": 0,
+   "trials": 256,
+   "types_fit": 3966
+  },
+  "hand_written_again": {
+   "programs": 568,
+   "bit_exact": 558,
+   "wrong": 0,
+   "worst": 0.000845307232,
+   "trials_without_result": 1,
+   "trials": 4096
+  }
+ },
+ "branches_run_of_all": {
+  "StageJet, StageMist, StageLaser": [
+   758,
+   796
+  ],
+  "StageEmission": [
+   1883,
+   1907
+  ],
+  "SF59": [
+   573,
+   577
+  ],
+  "the others": [
+   1065,
+   1143
+  ]
+ }
+}

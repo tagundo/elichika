@@ -36,12 +36,13 @@ import (
 type EventActive struct {
 	Event    *serverstate.EventActive
 	Gamedata *Gamedata `xorm:"-"`
+	isLoaded bool      // Event is what is stored, nil means that there is no active event
 }
 
 // reload the event if necessary
 // return nil if the event doesn't exist
 func (ae *EventActive) GetEventValue() *serverstate.EventActive {
-	if ae.Event == nil {
+	if !ae.isLoaded {
 		event := serverstate.EventActive{}
 		var exist bool
 		var err error
@@ -53,10 +54,14 @@ func (ae *EventActive) GetEventValue() *serverstate.EventActive {
 		if exist {
 			// do some check
 			if (event.StartAt >= event.ExpiredAt) || (event.ExpiredAt > event.ResultAt) || (event.ResultAt >= event.EndAt) {
-				log.Panic("active event have bad time constraint")
+				// this is called by almost every request and at startup, so the server has to work without the event,
+				// the scheduler replaces it with the next one
+				log.Println("Warning: active event ignored because of bad time constraint: ", event)
+			} else {
+				ae.Event = &event
 			}
-			ae.Event = &event
 		}
+		ae.isLoaded = true
 	}
 	return ae.Event
 }
@@ -91,9 +96,11 @@ func (ae *EventActive) GetActiveEventUnix(timeStamp int64) *serverstate.EventAct
 	return event
 }
 
+// this has to be called by everything that changes "s_event_active"
 func InvalidateActiveEvent() {
 	for _, gamedata := range GamedataByLocale {
 		gamedata.EventActive.Event = nil
+		gamedata.EventActive.isLoaded = false
 	}
 }
 

@@ -10,7 +10,8 @@ import (
 
 func missionClearConditionTypeClearedEpisodeInitializer(session *userdata.Session, userMission client.UserMission) client.UserMission {
 	mission := session.Gamedata.Mission[userMission.MissionMId]
-	count, err := session.Db.Table("u_story_member").Where("user_id = ?", session.UserId).Count()
+	// an episode is new until it is read
+	count, err := session.Db.Table("u_story_member").Where("user_id = ? AND is_new = 0", session.UserId).Count()
 	utils.CheckErr(err)
 	userMission.MissionCount = int32(count)
 	userMission.IsCleared = userMission.MissionCount >= mission.MissionClearConditionCount

@@ -14,6 +14,16 @@ let loginCount = 0
 let managed = false
 let nativeAuthorized = true
 let nativeLanguageMode = 'normal'
+// what the server is set to (the Android app writes its own language there and opens the pages without ?l=)
+const serverLanguage = 'ko'
+
+// logged_in_user.html the way the server renders it: its language is ?l=, else the one of the server
+function userPage(url, panel) {
+    const requested = url.searchParams.get('l')
+    const lang = ['en', 'ko', 'ja'].includes(requested) ? requested : serverLanguage
+    return fs.readFileSync(path.join(root, 'user/logged_in_user.html'), 'utf8').replace('{{ .body | noescape }}', panel)
+        .replace('{{ $lang := "" }}{{ with .lang }}{{ $lang = . }}{{ end }}', '').replaceAll('{{ $lang }}', lang).replace(/\{\{ T \$lang "([^"]*)" \}\}/g, '$1')
+}
 
 async function main() {
     const browser = await chromium.launch({executablePath: process.env.CHROMIUM_EXECUTABLE || undefined, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage']})
@@ -24,14 +34,14 @@ async function main() {
         await page.addInitScript(() => {
             Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.fixtureCopiedText = text }}})
         })
-        await page.route(origin + '/**', async route => {
+        const fixture = async route => {
             const request = route.request()
             const url = new URL(request.url())
             let body
             let contentType = 'application/json'
             if (url.pathname === '/webui/user/native_accounts') {
                 if (!nativeAuthorized) { await route.fulfill({status: 403, body: ''}); return }
-                body = JSON.stringify({accounts: [{user_id: 123456789, rank: 42}, {user_id: 222222222, rank: 9}]})
+                body = JSON.stringify({accounts: [{user_id: 123456789, rank: 42}, {user_id: 222222222, rank: 9}], language: serverLanguage})
             }
             else if (url.pathname === '/webui/user/login' && request.method() === 'POST') {
                 loginCount++
@@ -58,14 +68,16 @@ async function main() {
             } else if (url.pathname === '/webui/user' || url.pathname === '/webui/user/client_connection') {
                 contentType = 'text/html'
                 const panel = url.pathname.endsWith('client_connection') ? fs.readFileSync(path.join(root, 'user/native_connection.html'), 'utf8') : '<p id="fixture-account-hub">Account hub</p>'
-                body = fs.readFileSync(path.join(root, 'user/logged_in_user.html'), 'utf8').replace('{{ .body | noescape }}', panel)
+                body = userPage(url, panel)
             } else if (url.pathname === '/webui/admin/native_access') body = JSON.stringify({native_local: true})
             else if (url.pathname === '/webui/admin/config_editor') {
                 contentType = 'text/html'
-                body = fs.readFileSync(path.join(root, 'admin/logged_in_admin.html'), 'utf8').replace('{{ .body | noescape }}', '<input id="fixture-config" value="existing">')
-            } else { body = ''; contentType = 'text/css' }
+                body = fs.readFileSync(path.join(root, 'admin/logged_in_admin.html'), 'utf8').replace('{{ .body | noescape }}', '<input id="fixture-config" value="existing">').replace(/\{\{ T \.lang "([^"]*)" \}\}/g, '$1')
+            } else if (request.method() === 'POST') body = JSON.stringify({response: 'fixture answer', error: null})
+            else { body = ''; contentType = 'text/css' }
             await route.fulfill({status: 200, contentType, body})
-        })
+        }
+        await page.route(origin + '/**', fixture)
         await page.goto(origin + '/webui/user/login?l=en')
         await page.locator('body[data-elichika-local-access="true"]').waitFor()
         assert.equal(await page.locator('#login_form').isVisible(), false)
@@ -108,13 +120,43 @@ async function main() {
         assert(!copied.includes('0.0.0.0') && !copied.includes('PUBLIC KEY'))
         assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('SifasQa123456789')) || Object.values(sessionStorage).some(value => value.includes('SifasQa123456789'))), false)
         await page.goto(origin + '/webui/user/client_connection?l=ko')
-        await page.getByRole('heading', {name: '클라이언트 로그인 / 이전'}).waitFor()
+        await page.getByRole('heading', {name: '다른 기기·앱에서 이어하기'}).waitFor()
+        // on a phone every field and button is high enough for a finger, and nothing needs sideways scrolling
+        await page.setViewportSize({width: 390, height: 844})
+        const small = await page.evaluate(() => {
+            document.querySelectorAll('details').forEach(details => { details.open = true })
+            const found = []
+            document.querySelectorAll('input:not([type=checkbox]), select, button, textarea, summary').forEach(node => {
+                const box = node.getBoundingClientRect()
+                if (box.width > 0 && box.height > 0 && box.height < 44) found.push(node.outerHTML.slice(0, 80) + ' ' + box.height)
+            })
+            document.querySelectorAll('input[type=checkbox]').forEach(node => {
+                const box = node.getBoundingClientRect()
+                if (box.width > 0 && box.height < 24) found.push(node.outerHTML.slice(0, 80) + ' ' + box.height)
+            })
+            if (document.documentElement.scrollWidth > innerWidth) found.push('the page scrolls sideways')
+            document.querySelectorAll('details').forEach(details => { details.open = false })
+            return found
+        })
+        assert.deepEqual(small, [])
+        await page.setViewportSize({width: 1280, height: 720})
         assert.equal(new URL(page.url()).searchParams.get('l'), 'ko')
         assert.equal(revealCount, 2)
         assert.equal(await page.locator('#native-client-password').inputValue(), '')
         await page.goto(origin + '/webui/admin/config_editor?l=en')
         await page.locator('body[data-elichika-local-access="true"]').waitFor()
         assert.equal(await page.locator('#fixture-config').isVisible(), true)
+        // the answer to a form is in the language of the page: every request carries its ?l=, once
+        for (const [address, action, expected] of [
+            ['/webui/admin/config_editor?l=ko', './edit_config', '/webui/admin/edit_config?l=ko'],
+            ['/webui/admin/config_editor?l=ja', './add_notice?l=ja', '/webui/admin/add_notice?l=ja'],
+            ['/webui/user/client_connection?l=ja', 'transfer', '/webui/user/transfer?l=ja'],
+        ]) {
+            await page.goto(origin + address)
+            const [request] = await Promise.all([page.waitForRequest(request => request.method() === 'POST' && !request.url().includes('native_')),
+                page.evaluate(action => { alert = () => {}; submit_form(null, action) }, action)])
+            assert.equal(request.url(), origin + expected)
+        }
         for (const mode of ['missing', 'throwing']) {
             nativeLanguageMode = mode
             await page.goto(origin + '/webui/user/login?l=en')
@@ -129,6 +171,45 @@ async function main() {
         await page.locator('#login_form:visible').waitFor()
         assert.equal(await page.locator('#native-account-picker').isVisible(), false)
         assert.equal(await page.locator('#user_password').isVisible(), true)
+        // An app that opens the pages without ?l= (Android) gets the language of the server, also when the
+        // page had stored "en" by itself before. A language the user picks in the page is kept.
+        nativeAuthorized = true
+        const context = await browser.newContext()
+        const fresh = await context.newPage()
+        fresh.on('pageerror', error => errors.push(error.message))
+        await fresh.route(origin + '/**', fixture)
+        await fresh.goto(origin + '/webui/user/login')
+        await fresh.getByRole('heading', {name: '이 기기의 계정 선택'}).waitFor()
+        // a page that needs a login first passes its ?l= on to it
+        await fresh.goto(origin + '/webui/user?l=ja')
+        await fresh.waitForURL(url => url.pathname === '/webui/user/login')
+        await fresh.getByRole('heading', {name: 'この端末のアカウントを選択'}).waitFor({timeout: 5000})
+        await fresh.goto(origin + '/webui/user/login')
+        await fresh.evaluate(() => {
+            localStorage.setItem('user_locale', 'en')
+            sessionStorage.setItem('user_session_key', 'fixture-session-key')
+            sessionStorage.setItem('user_id', '123456789')
+        })
+        await fresh.reload()
+        await fresh.getByRole('heading', {name: '이 기기의 계정 선택'}).waitFor()
+        await fresh.goto(origin + '/webui/user')
+        await fresh.waitForURL(url => url.searchParams.get('l') === 'ko')
+        await fresh.locator('#fixture-account-hub').waitFor()
+        assert.equal(await fresh.locator('#user_locale').inputValue(), 'ko')
+        assert.equal(await fresh.evaluate(() => document.documentElement.lang), 'ko')
+        assert(!(await fresh.content()).includes('{{'))
+        await fresh.locator('#user_locale').selectOption('ja')
+        await fresh.waitForURL(url => url.searchParams.get('l') === 'ja')
+        await fresh.goto(origin + '/webui/user')
+        await fresh.waitForURL(url => url.searchParams.get('l') === 'ja')
+        await fresh.goto(origin + '/webui/user/login')
+        await fresh.getByRole('heading', {name: 'この端末のアカウントを選択'}).waitFor()
+        // a language picked in a version that did not mark it as picked is kept as well
+        await fresh.evaluate(() => { localStorage.clear(); localStorage.setItem('user_locale', 'ja') })
+        await fresh.goto(origin + '/webui/user')
+        await fresh.waitForURL(url => url.searchParams.has('l'))
+        assert.equal(new URL(fresh.url()).searchParams.get('l'), 'ja')
+        await context.close()
         assert.equal(errors.length, 0, errors.join('\n'))
         console.log(JSON.stringify({ok: true, accountClickLogin: loginCount === 1, explicitPasswordChange: setCount === 1, lazyPasswordReads: revealCount === 2, plaintextBrowserStorage: false, nativeAdminWithoutPassword: true}))
     } finally { await browser.close() }

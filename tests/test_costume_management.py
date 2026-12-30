@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -155,6 +156,19 @@ class CostumeManagementTests(unittest.TestCase):
             self.delete(receipt, plan)
         self.assertTrue((self.root / "static/privatepack").exists())
 
+    def test_a_costume_that_lost_its_file_can_still_be_removed(self):
+        receipt = self.install()
+        pack = self.root / "static/privatepack"
+        content = pack.read_bytes()
+        pack.write_bytes(content + b"changed")
+        self.assertFalse(self.preview(receipt)["deletable"])
+        pack.unlink()
+        plan = self.preview(receipt)
+        self.assertTrue(plan["deletable"], plan["blocked_reasons"])
+        self.assertEqual([item for item in plan["delete_files"] if item["role"] == "pack"], [])
+        self.delete(receipt, plan)
+        self.assertEqual(cm.inventory(self.root)["entries"], [])
+
     def test_mv_nullable_blob_and_regular_live_suit_refs_block(self):
         receipt = self.install()
         self.execute("userdata.db", "INSERT INTO u_live_mv_deck_custom VALUES(123,10001,?,NULL)", (b"900",))
@@ -183,6 +197,16 @@ class CostumeManagementTests(unittest.TestCase):
         plan=self.preview(receipt)
         self.assertFalse(plan["deletable"])
         self.assertIn(dict(table="u_custom_state",column="formation",count=1),plan["active_references"])
+
+    def test_a_login_key_that_starts_like_json(self):
+        """The key is random, so for one of a hundred no costume could be removed until the next login."""
+        receipt=self.install()
+        self.db("userdata.db", "CREATE TABLE u_authentication(authorization_key BLOB,saved BLOB);")
+        self.execute("userdata.db", "INSERT INTO u_authentication VALUES(?,?)", (b"[\xb3S-l\xd2\x83", b"{}"))
+        self.assertTrue(self.preview(receipt)["deletable"])
+        self.execute("userdata.db", "UPDATE u_authentication SET saved=?", (b'{"suit":',))
+        with self.assertRaisesRegex(cm.ManagementError, "Unrecognized serialized"):
+            self.preview(receipt)
 
     def test_close_failure_does_not_skip_other_closes_or_mask_original_failure(self):
         events=[]
@@ -231,6 +255,28 @@ class CostumeManagementTests(unittest.TestCase):
         self.assertTrue((self.root / "static/privatepack").exists())
         self.assertEqual(self.execute(cm.REQUIRED_CATALOGS[0], "SELECT COUNT(*) FROM member_model WHERE asset_path='private'"),[(1,)])
         self.assertEqual(self.execute(cm.MASTERS[0], "SELECT id FROM m_suit ORDER BY id"),[(100,),(901,)])
+
+    def test_a_picture_that_another_costume_shows_preserves_only_itself(self):
+        """A clone shows the picture of its source. After a repair had added that to the clone's record, all models stayed."""
+        extra = []
+        for relative in cm.REQUIRED_CATALOGS:
+            self.db(relative, "CREATE TABLE IF NOT EXISTS texture(asset_path TEXT PRIMARY KEY,pack_name TEXT,head INTEGER,size INTEGER,key1 INTEGER,key2 INTEGER);")
+            extra += [dict(db=relative, table="texture", row=dict(asset_path="picture", pack_name="picturepack", head=0, size=len(self.payload), key1=0, key2=0)),
+                      dict(db=relative, table="m_asset_pack", row=dict(pack_name="picturepack", auto_delete="0")),
+                      dict(db=relative, table="m_asset_package_mapping", row=dict(package_key="main", pack_name="picturepack", file_size=len(self.payload)))]
+        picture = {**self.file, "path": self.file["path"].replace("privatepack", "picturepack")}
+        receipt = self.install(extra_rows=extra, extra_files=[picture])
+        self.execute(cm.MASTERS[0], "INSERT INTO m_suit(id,member_m_id,name,model_asset_path,thumbnail_image_asset_path) VALUES(901,1,'k.source','othermodel','picture')")
+        plan = self.preview(receipt)
+        self.assertTrue(plan["deletable"], plan["blocked_reasons"])
+        self.delete(receipt, plan)
+        for relative in cm.REQUIRED_CATALOGS:
+            self.assertFalse(self.execute(relative, "SELECT * FROM member_model WHERE asset_path='private'"))
+            self.assertEqual(self.execute(relative, "SELECT pack_name FROM texture WHERE asset_path='picture'"), [("picturepack",)])
+            self.assertEqual(self.execute(relative, "SELECT package_key FROM m_asset_package_mapping WHERE pack_name IN ('picturepack','privatepack')"), [("main",)])
+            self.assertEqual(self.execute(relative, "SELECT pack_name FROM m_asset_pack WHERE pack_name IN ('picturepack','privatepack')"), [("picturepack",)])
+        self.assertTrue((self.root / picture["path"]).is_file())
+        self.assertFalse((self.root / self.file["path"]).exists())
 
     def test_other_catalog_package_reference_preserves_shared_pack(self):
         receipt = self.install()
@@ -299,6 +345,23 @@ class CostumeManagementTests(unittest.TestCase):
         for relative in cm.REQUIRED_CATALOGS:
             self.assertEqual(self.execute(relative,"SELECT pack_num FROM m_asset_package WHERE package_key='main'"),[(1,)])
             self.assertEqual(self.execute(relative,"SELECT pack_name FROM m_asset_package_mapping WHERE package_key='main'"),[("sourcepack",)])
+
+    def test_only_the_newest_removals_keep_their_copies(self):
+        """Each one copies every database it changes, and nothing ever freed the files of removed costumes."""
+        state, quarantine = self.root / cm.STATE_DIR, self.root / "static/.elichika-quarantine"
+        operations = []
+        for number in range(5):
+            receipt = self.install()
+            operations.append(self.delete(receipt)["operation"])
+            os.utime(state / "deletions" / operations[-1] / "operation.json", (number, number))
+        kept = sorted(operations[-3:])
+        self.assertEqual(sorted(path.name for path in (state / "deletions").iterdir()), kept)
+        self.assertEqual(sorted(path.name for path in quarantine.iterdir()), kept)
+        self.assertEqual(sorted(path.name for path in state.iterdir()), ["deletions", "receipts"])
+        self.assertEqual(json.loads(cm.startup_check_json(self.root)), {"status": "CLEAN"})
+        # A clean-up that fails changes nothing about the removal
+        with patch.object(cm, "prune_removals", side_effect=KeyError("odd journal")):
+            self.assertEqual(self.delete(self.install())["status"], "deleted")
 
     def test_failure_after_database_commits_restores_all_rows_and_files(self):
         receipt = self.install()

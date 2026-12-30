@@ -4,12 +4,18 @@ import (
 	"elichika/serverdata"
 	"elichika/utils"
 
+	"strings"
+
 	"xorm.io/xorm"
 )
 
 type Gacha = serverdata.ServerGacha
 
 func populateGacha(gacha *Gacha, gamedata *Gamedata) {
+	// the title can be a key of the client dictionary, the client only shows it as text
+	if strings.HasPrefix(gacha.ClientGacha.Title.DotUnderText, "k.") {
+		gacha.ClientGacha.Title.DotUnderText = gamedata.Dictionary.Resolve(gacha.ClientGacha.Title.DotUnderText)
+	}
 }
 
 func loadGacha(gamedata *Gamedata) {

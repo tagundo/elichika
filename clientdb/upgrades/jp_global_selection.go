@@ -82,6 +82,11 @@ func matchesGlobalCatalog(path, raw, content string) (bool, error) {
 // Managed updates use SQLite backups. Hash the schema and typed rows when
 // the database page layout or the SQLite version in its header has changed.
 func globalCatalogContentFingerprint(path string) (string, error) {
+	return catalogContentFingerprint(path, nil)
+}
+
+// catalogContentFingerprint reads a table from what tableSource gives instead, a query and its arguments.
+func catalogContentFingerprint(path string, tableSource func(name string, columns []jpGlobalColumn) (string, []any)) (string, error) {
 	db, err := openJPGlobalReadOnly(path)
 	if err != nil {
 		return "", err
@@ -110,14 +115,14 @@ func globalCatalogContentFingerprint(path string) (string, error) {
 	}
 	rows.Close()
 	for _, table := range tables {
-		if err = hashGlobalCatalogTable(db, hash, table); err != nil {
+		if err = hashGlobalCatalogTable(db, hash, table, tableSource); err != nil {
 			return "", err
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func hashGlobalCatalogTable(db *sql.DB, hash io.Writer, table string) error {
+func hashGlobalCatalogTable(db *sql.DB, hash io.Writer, table string, tableSource func(string, []jpGlobalColumn) (string, []any)) error {
 	columns, err := jpGlobalColumns(db, "main", table)
 	if err != nil {
 		return err
@@ -138,9 +143,15 @@ func hashGlobalCatalogTable(db *sql.DB, hash io.Writer, table string) error {
 	if len(keys) > 0 {
 		order = keys
 	}
-	query := "SELECT " + strings.Join(encoded, " || ") + " FROM main." + quoteJPGlobalIdentifier(table) +
+	source, args := "main."+quoteJPGlobalIdentifier(table), []any(nil)
+	if tableSource != nil {
+		if other, more := tableSource(table, columns); other != "" {
+			source, args = "("+other+")", more
+		}
+	}
+	query := "SELECT " + strings.Join(encoded, " || ") + " FROM " + source +
 		" ORDER BY " + strings.Join(order, ", ") + ", 1"
-	rows, err := db.Query(query)
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return err
 	}

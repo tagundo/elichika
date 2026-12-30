@@ -50,6 +50,7 @@ class Job:
         self.cancel_event = threading.Event()
         self.logs = []
     def log(self, line): self.logs.append(line)
+    def should_stop(self): return self.cancel_event.is_set()
 
 
 class Controller:

@@ -206,7 +206,10 @@ class PanelBridgeTests(unittest.TestCase):
         spec.loader.exec_module(management)
         original = (root / 'webui/user/login.html').read_text()
         html = management._simulator_account_response_page(management.Management._rewrite_webui(original))
-        account_page = re.search(r'<script>\s*(async function try_login\(\).*?)</script>', html, re.DOTALL).group(1)
+        pages = [script for script in re.findall(r'<script>(.*?)</script>', html, re.DOTALL)
+                 if 'async function try_login()' in script]
+        self.assertEqual(len(pages), 1, 'expected the published native login script')
+        account_page = pages[0]
         scripts = {'bridge': _published_scripts(source)['bridge'], 'accountPage': account_page}
         code = r'''
 const assert=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
@@ -241,10 +244,31 @@ function page(origin){
   const receipt=active.context.__elichikaAccountResponse;
   assert.equal(receipt.schema,1);assert.equal(receipt.observed,true);
   assert.equal(receipt.valid,true);assert.equal(receipt.http_status,200);assert.equal(receipt.count,1);
-  assert.equal(active.fields.get('native-account-list').children.length,1);
+  const buttons=active.fields.get('native-account-list').children;
+  assert.equal(buttons.length,1);
+  assert.equal(buttons[0].dataset.userId,'7');
+  assert.equal(buttons[0].textContent,'ID 7 · Rank 4');
   assert.equal(active.fields.get('native-account-picker').hidden,false);
   assert.equal(receipt.document,active.context.__elichikaNativeDocument);
   assert.equal(hits,1);
+  // Drive the actual button, including the localized login request.
+  const posted=[];
+  const ctx=active.context;
+  ctx.localStorage=ctx.sessionStorage={removeItem(){}};
+  ctx.FormData=class { constructor(form){assert.equal(form,active.fields.get('login_form'))} };
+  ctx.XMLHttpRequest=class {
+    open(method,path){posted.push([method,path])}
+    send(data){assert(data instanceof ctx.FormData)}
+  };
+  active.fields.set('keep_login',{checked:false});
+  active.fields.set('user_id',{value:null});
+  for (const language of ['ko','en','ja','invalid']){
+    ctx.native_language=()=>language;
+    buttons[0].onclick();
+    assert.equal(active.fields.get('user_id').value,7);
+    const query=language==='invalid'?'':'?l='+language;
+    assert.deepEqual(posted.pop(),['POST','/ios/server/webui/user/login'+query]);
+  }
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());
 '''
         result = subprocess.run([node, '-e', code, json.dumps(scripts)], capture_output=True, text=True, timeout=15)

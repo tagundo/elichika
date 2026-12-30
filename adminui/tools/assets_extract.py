@@ -12,7 +12,9 @@ is exactly the Asset-editing tools' input root.
 import os
 import re
 import sqlite3
+import sys
 
+from adminui import i18n
 from adminui.tools.common import capture_stdout, ensure_repo_on_path
 
 
@@ -433,17 +435,115 @@ def _rina_unmask_model(x, base, model_path):
     return None
 
 
+GAMES = {"android": "Android", "ios": "iOS"}
+NO_FILE = ("“{name}” has no file for the {game} game. Choose “{other}” as the asset platform, or use “Make Installed Costumes "
+           "Work in Both Games” first.")
+NO_MODEL = "“{name}”: the game data names no model file for it."
+
+
+class _Game:
+    """The catalog of one game, and what is extracted from it."""
+
+    def __init__(self, x, asset_db, platform, out_dir, pack_roots, cdn_base):
+        self.x, self.name, self.platform, self.out_dir = x, os.path.basename(asset_db), platform, out_dir
+        self.asset = sqlite3.connect(asset_db)
+        self.resolver = x.PackResolver(pack_roots, x.COPIED_PACKS_DIR, cdn_base, self.asset)
+        # Suit IDs are distinct even when repeated clones have identical labels.
+        # Preserve every selected suit and its companion files within this job.
+        self.used, self.manifest = set(), []
+
+    def row(self, model):
+        return self.asset.execute(
+            "SELECT pack_name, head, size, key1, key2 FROM member_model "
+            "WHERE asset_path = ?", (model,)).fetchone()
+
+    def here(self, model):
+        """Whether the pack is on this device already."""
+        pack = self.row(model)[0]
+        return bool(self.resolver._in_packs(pack) or self.resolver._in_other_roots(pack))
+
+
+def _games(x, base, platform):
+    """{platform: catalog} to look into, the preferred one first. None is an older caller's choice: the first catalog."""
+    if platform is None:
+        path = _pick_asset_db(x, base)
+        return {None: path} if path else {}
+    # The iPhone app and a Mac play the iOS game.
+    order = ("ios", "android") if sys.platform in ("ios", "darwin") else ("android", "ios")
+    found = {name: _pick_asset_db(x, base, platform=name) for name in (order if platform == "auto" else (platform,))}
+    return {name: path for name, path in found.items() if path}
+
+
+def _extract(game, model, label, recolour):
+    """Extract one costume with its colour variants, and Rina's model without the board."""
+    x, asset, resolver, out_dir = game.x, game.asset, game.resolver, game.out_dir
+    pack_name, head, size, key1, key2 = game.row(model)
+    manifest = []
+    ok = x.extract_one(resolver, out_dir, "member_model", model,
+                       pack_name, head, size, key1, key2, game.used, manifest,
+                       file_label=label)
+    game.manifest.extend(manifest)
+    if not ok:
+        return False
+    print(f"✓ {label}")
+    # Keep companion names associated with the actual base
+    # output after extract_one has disambiguated a collision.
+    output_label = os.path.splitext(os.path.basename(manifest[-1][7]))[0]
+    # If this costume has an irochi (colour-variant) recolour bundle,
+    # decrypt it too and composite it onto the base model we just
+    # wrote, so the picker's variant comes out ready-to-use.
+    if recolour and manifest and manifest[-1][8] == "OK" and manifest[-1][7]:
+        base_bundle = os.path.join(out_dir, manifest[-1][7])
+        try:
+            _extract_recolours(x, asset, resolver, out_dir, model,
+                               base_bundle, output_label, game.manifest, game.used)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! colour variant skipped: {exc}")
+    # Rina (209): also extract the no-mask model (m_suit_view
+    # view_status=2), which lives at a different asset path, so both the
+    # masked and unmasked versions come out.
+    unmask = _rina_unmask_model(x, ".", model)
+    if unmask:
+        umm = game.row(unmask)
+        if umm:
+            man_u = []
+            oku = x.extract_one(resolver, out_dir, "member_model", unmask,
+                                umm[0], umm[1], umm[2], umm[3], umm[4],
+                                game.used, man_u, file_label=output_label + "_nomask")
+            game.manifest.extend(man_u)
+            if oku:
+                print(f"✓ {label}_nomask")
+        else:
+            print(f"  ! Rina no-mask model {unmask} not in member_model — skipped")
+    return True
+
+
+# What the tool says at its end, in the language of the page.
+NO_MATCH = "No costumes matched. Pick a character or type a search first."
+PICK_FIRST = "Pick a costume to extract first, or turn on “Extract all matches”."
+EXTRACTED = "Extracted to {folder}. Open it in the asset editing tools."
+EXTRACTED_SOME = "Extracted {done}/{total} costumes to {folder}. Open them in the asset editing tools."
+EXTRACTED_NONE = "Extracted {done}/{total} costumes."
+NOTHING_CDN_ON = "Nothing was extracted: the game files of this costume are missing and could not be downloaded. See the log above."
+NOTHING_CDN_OFF = ("Nothing was extracted: the game files of this costume are not on this device. "
+                   "Turn on the option that downloads missing files and try again.")
+
+
+def _say(job, words, **values):
+    from adminui import i18n
+    return i18n.tr(words, getattr(job, "lang", None) or os.environ.get("SIFAS_LANG")).format(**values)
+
+
 def run_extract(job, params):
     x = _mod()
     base = "."
     platform = params.get("platform")
-    if "platform" in params and platform not in ("android", "ios"):
+    if "platform" in params and platform not in ("auto", "android", "ios"):
         raise ValueError("Choose Android or iOS game assets.")
-    asset_db = _pick_asset_db(x, base, platform=platform)
-    if not asset_db:
-        if platform:
-            label = "iOS" if platform == "ios" else "Android"
-            raise FileNotFoundError(f"No {label} asset DB under assets/db.")
+    paths = _games(x, base, platform)
+    if not paths:
+        if platform in GAMES:
+            raise FileNotFoundError(f"No {GAMES[platform]} asset DB under assets/db.")
         raise FileNotFoundError(
             "No asset DB under assets/db — download or rebuild the game data first.")
 
@@ -452,7 +552,7 @@ def run_extract(job, params):
     if params.get("batch"):
         selections = [it["value"] for it in costume_options(params)]
         if not selections:
-            raise ValueError("No costumes matched — pick a character or type a search first.")
+            raise ValueError(_say(job, NO_MATCH))
     else:
         chosen = params.get("costume")
         if isinstance(chosen, (list, tuple)):
@@ -462,7 +562,7 @@ def run_extract(job, params):
         else:
             selections = []
         if not selections:
-            raise ValueError("Pick a costume to extract (or turn on 'Extract all matches').")
+            raise ValueError(_say(job, PICK_FIRST))
 
     cid0 = (params.get("character") or "").strip()
     # Resolve the complete batch before writing files. Stale selections fail
@@ -470,87 +570,63 @@ def run_extract(job, params):
     work = [_resolve_pick(x, base, pick, cid0, lang=params.get("lang"))
             for pick in selections]
     out_dir = _extracted_dir()
-    if platform:
-        # Model paths may be shared by Android and iOS, while bytes and
-        # decryption keys differ. Separate their outputs and manifests.
-        out_dir = os.path.join(out_dir, platform)
-    os.makedirs(out_dir, exist_ok=True)
     use_cdn = params.get("cdn", True)
     game_found = [p for p, s in x.detect_game_candidates() if s == "found"]
     pack_roots = x.build_pack_roots(base, None, game_found)
     cdn_base = x.DEFAULT_CDN_BASE if use_cdn else None
 
     total = len(work)
-    done_ok = 0
-    all_manifest = []
-    # Suit IDs are distinct even when repeated clones have identical labels.
-    # Preserve every selected suit and its companion files within this job.
-    used = set()
+    done_ok, folders, refused = 0, [], []
     job.progress(0, total)
     with capture_stdout(job):
-        asset = sqlite3.connect(asset_db)
-        resolver = x.PackResolver(pack_roots, x.COPIED_PACKS_DIR, cdn_base, asset)
+        # Model paths may be shared by Android and iOS, while bytes and
+        # decryption keys differ. Separate their outputs and manifests.
+        games = [_Game(x, path, name, os.path.join(out_dir, name) if name else out_dir, pack_roots, cdn_base)
+                 for name, path in paths.items()]
         try:
             for i, (model, _cid, label) in enumerate(work):
                 job.progress(i, total)
-                mm = asset.execute(
-                    "SELECT pack_name, head, size, key1, key2 FROM member_model "
-                    "WHERE asset_path = ?", (model,)).fetchone()
-                if mm is None:
-                    print(f"skip: {model} not in member_model in {os.path.basename(asset_db)}")
+                having = [game for game in games if game.row(model)]
+                if not having:
+                    refused.append(_missing(x, base, model, label, platform, job))
+                    print(refused[-1])
                     continue
-                pack_name, head, size, key1, key2 = mm
-                manifest = []
-                ok = x.extract_one(resolver, out_dir, "member_model", model,
-                                   pack_name, head, size, key1, key2, used, manifest,
-                                   file_label=label)
-                if manifest:
-                    all_manifest.extend(manifest)
-                if ok:
+                game = next((game for game in having if game.here(model)), having[0]) if len(having) > 1 else having[0]
+                os.makedirs(game.out_dir, exist_ok=True)
+                if _extract(game, model, label, params.get("recolour_variant", True)):
                     done_ok += 1
-                    print(f"✓ {label}")
-                    # Keep companion names associated with the actual base
-                    # output after extract_one has disambiguated a collision.
-                    output_label = os.path.splitext(os.path.basename(manifest[-1][7]))[0]
-                    # If this costume has an irochi (colour-variant) recolour bundle,
-                    # decrypt it too and composite it onto the base model we just
-                    # wrote, so the picker's variant comes out ready-to-use.
-                    if params.get("recolour_variant", True) and manifest \
-                            and manifest[-1][8] == "OK" and manifest[-1][7]:
-                        base_bundle = os.path.join(out_dir, manifest[-1][7])
-                        try:
-                            _extract_recolours(x, asset, resolver, out_dir, model,
-                                               base_bundle, output_label, all_manifest, used)
-                        except Exception as exc:  # noqa: BLE001
-                            print(f"  ! colour variant skipped: {exc}")
-                    # Rina (209): also extract the no-mask model (m_suit_view
-                    # view_status=2), which lives at a different asset path, so both the
-                    # masked and unmasked versions come out.
-                    unmask = _rina_unmask_model(x, base, model)
-                    if unmask:
-                        umm = asset.execute(
-                            "SELECT pack_name, head, size, key1, key2 FROM member_model "
-                            "WHERE asset_path = ?", (unmask,)).fetchone()
-                        if umm:
-                            man_u = []
-                            oku = x.extract_one(resolver, out_dir, "member_model", unmask,
-                                                umm[0], umm[1], umm[2], umm[3], umm[4],
-                                                used, man_u, file_label=output_label + "_nomask")
-                            if man_u:
-                                all_manifest.extend(man_u)
-                            if oku:
-                                print(f"✓ {label}_nomask")
-                        else:
-                            print(f"  ! Rina no-mask model {unmask} not in member_model — skipped")
-            if all_manifest:
-                x.write_manifest(out_dir, all_manifest)
-            x.print_resolver_stats(resolver)
+                    if game.out_dir not in folders:
+                        folders.append(game.out_dir)
+            for game in games:
+                if game.manifest:
+                    x.write_manifest(game.out_dir, game.manifest)
+                    x.print_resolver_stats(game.resolver)
         finally:
-            resolver.cleanup()
-            asset.close()
+            for game in games:
+                game.resolver.cleanup()
+                game.asset.close()
     job.progress(total, total)
+    where = " + ".join(folders)
     if total > 1:
-        return f"extracted {done_ok}/{total} costumes to {out_dir} — open in the Asset editing tools"
+        return "\n".join([_say(job, EXTRACTED_SOME if where else EXTRACTED_NONE, done=done_ok, total=total, folder=where),
+                          *dict.fromkeys(refused)])
+    if refused:
+        return refused[0]
     if not done_ok:
-        return f"nothing extracted (pack missing and CDN {'on' if use_cdn else 'off'}) — see log"
-    return f"extracted to {out_dir} — open it in the Asset editing tools"
+        return _say(job, NOTHING_CDN_ON if use_cdn else NOTHING_CDN_OFF)
+    return _say(job, EXTRACTED, folder=where)
+
+
+def _missing(x, base, model, label, platform, job):
+    """Why a costume cannot be extracted: a mod can have a file for one game only."""
+    lang = getattr(job, "lang", None)
+    other = {"android": "ios", "ios": "android"}.get(platform)
+    path = other and _pick_asset_db(x, base, platform=other)
+    if path:
+        asset = sqlite3.connect(path)
+        try:
+            if asset.execute("SELECT 1 FROM member_model WHERE asset_path = ?", (model,)).fetchone():
+                return i18n.tr(NO_FILE, lang).format(name=label, game=GAMES[platform], other=GAMES[other])
+        finally:
+            asset.close()
+    return i18n.tr(NO_MODEL, lang).format(name=label)

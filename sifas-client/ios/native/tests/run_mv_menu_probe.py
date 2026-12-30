@@ -65,6 +65,9 @@ def main() -> int:
         sources=[native/name for name in ('SIFASMVStandaloneMenu.mm','SIFASMVExportSession.mm',
                  'ElichikaMVEncoder.mm','tests/MVMenuProbe.mm')]
         closure=sources+[adapter,codec,native/'SIFASMVExportSession.h',native/'SIFASMVExportBindings.h',native/'SIFASMVExportFOV.hpp',
+                 native/'SIFASMVExportCapabilities.h',native/'SIFASMVExportPolicy.hpp',native/'SIFASMVExportExtras.hpp',native/'SIFASMVExportChinese.hpp',
+                 native/'SIFASMVExportLanguage.hpp',native/'SIFASMVClientMenu.hpp',native/'SIFASMVInlineAlert.hpp',native/'SIFASMVClientTexts.hpp',
+                 native/'SIFASMVExportLog.h',native/'SIFASMVLogKeeper.hpp',native/'SIFASMVDeviceCheck.h',
                  native/'SIFASMVStandaloneAdapter.h',native/'SIFASMVCornerHold.h',native/'ElichikaMVEncoder.h',native/'MVExportClock.hpp',
                  android/'android_mv_audio_provider.cpp',android/'android_mv_audio_provider.h',
                  android/'mv_audio_codec/clhca.h',android/'mv_audio_codec/clhca_data.h']

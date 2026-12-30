@@ -1,0 +1,171 @@
+{
+  "schema": 1,
+  "origin": "tagundo/SIFAS-Client 908ff02d (backup/sifac-gl-b46r-20261217-d88), independent/351b4fa6\u2026.sifasmv, sifas_mv_export/android",
+  "lanes8_source_sha256": "5891bfb828523502207401d8586bd4b09805a6c23677a82329001aa5faa7e3df",
+  "sources": [
+    "d88/sifac_session.cpp",
+    "d88/sifac_cue_clock.cpp",
+    "sifac_cue_player.cpp",
+    "sifac_runtime_sync.cpp"
+  ],
+  "files": {
+    "d88/fx5_table.inc": "221b92ac74e458eb7c6fda0c53c51dd60c6334e6da6c5a0ef143dcf68fb1a29e",
+    "d88/fx6_table.inc": "f3786f43650f4a28a4c63df1328fa773edd9f2f7455ecc4d01ab36c7a67a1c41",
+    "d88/lanes8.inc": "26f113313bf84d97aaaad8046a567c236dc702ec0a06f7a7179f485c51c6bb4e",
+    "d88/panels.inc": "28ba1f7fd9d6c9d1d8e4a05ec3081fd40f27c0bf2a20b4b4e9ab08b62f5f3df6",
+    "d88/sifac_axes.h": "2bdc8580e83b65187ffcb9426ab53de1fda67a729027ba980c72451d292d4eb6",
+    "d88/sifac_beam_clock.h": "c001b4f9419ac59079f4f4fc4db91d941497af2f009762e8185487525697c8c1",
+    "d88/sifac_cue_clock.cpp": "75e53764570c466e46069a4c965dcf55b1d3c3b3282b92415d76bba40d0b624a",
+    "d88/sifac_cue_clock.h": "e7418359d3939c01452408003ecd720135d4baa8d7998f6a7131f8ea88ddf682",
+    "d88/sifac_cue_targets.h": "df694c3a17ad2eaf80a2e6d9aa568d8369281c895c473242c82af77a72e9c7a5",
+    "d88/sifac_cue_transforms.h": "33a1953ee9974eae6f2d508b6876e2e2bf8131dc0152229c1f122dae0380c39e",
+    "d88/sifac_fx5.h": "584b712af1b0e4afa1a788ca5bfa6e5652c55938486ac1281e414bbb266428db",
+    "d88/sifac_fx6.h": "bcf0841e274350b0115d20cb29e784d7193054f2278759bd29520702329967eb",
+    "d88/sifac_group_rays.h": "09bee6550788ea28ca5077168b6e686f29c01192ed37749ea8092abdccc6615e",
+    "d88/sifac_group_rays.inc": "c6502f9da61661b930113b168de6d32926e37292ae3ab337d76d0649b231f144",
+    "d88/sifac_lanes8.h": "1f1d70432dfc0a35bb5d427e6dcc6ca7e74e1f75b0b5825419d34c6f0a43163e",
+    "d88/sifac_lens.h": "76c831cbae8e011966104fbaaa3851c94072561a25ae0ecfc59fbe400b9bf3b1",
+    "d88/sifac_material.h": "1b89d68eea022bce8838d7f411557db41687e8f8c6eebd05b1496b2cd11b3072",
+    "d88/sifac_mobile.h": "e013a63408a7fe3aff9664a3989ad09b1c8794d5c150408b9e9bb927a9d8e85b",
+    "d88/sifac_near.h": "ee2ba8d8b5bc20c9d9a79182c4f227514ccc4b1d2c7a5ec8137b16e24ac0c769",
+    "d88/sifac_page.h": "4dfad942f41cdbca3c6e7f00e1a4a19435c1d891e957e70ac7fbf04fe1d1afc8",
+    "d88/sifac_pages_ahead.h": "ab2edda04d69fb64359f4b00c06b78909c07cda5bedf6c7057c9686615a4d2ce",
+    "d88/sifac_panels.h": "8581d0b8b69da6bd4a275b4a21cb2e8308175af9650c9cb09c7afe25b7d94e01",
+    "d88/sifac_routes.h": "198c8b64898b98980a7f1c94f8c0d19071f4fc13bb0abb580b5db4b65dce05d7",
+    "d88/sifac_session.cpp": "03ab4be0a86d5ec7d3480c585b75c028e052cdbf62034de44ed899098fe3a6b2",
+    "d88/sifac_session.h": "c3ad116abab81d33bcb4c99095607a63cc7cb19ad589cf345887ca565b158e5a",
+    "d88/sifac_spots.inc": "af39aaecc940d98230c037325756125947de80bb84aa6ca6ae1837de3091dd47",
+    "render/d88/android_cones8.inc": "bcd4f48b245b9ffadcd3464b71509fe7b554e955c6b2d96a29e31d0595b6790e",
+    "render/d88/android_fx5.inc": "ccd59778a372f737f532d7e57d74ef1bd934cfcaaf749d2291d66f0b33a9f011",
+    "render/d88/android_fx6.inc": "5a52127c070c2f0c0d4011c86047e7a99470b44b5ec47ad9ee98de94d86c8226",
+    "render/d88/android_hand_fan.h": "a5245ba84920b4ea3be64e7550f684351b6658b1cc65adddea229f993e76e60b",
+    "render/d88/android_lanes8.inc": "94cd825174880d9e65515d37233e634237e650a44fe75856f5d13dab155c7957",
+    "render/d88/android_monitors.inc": "c3e7206439fc56b69e49d0238fba7dd4686fc08adad1f6575db1a1abec350f4f",
+    "render/d88/android_mv_brow.h": "c437a5eb6e7edce8a191d2c89da58106773b4d8dddc7145743484b53bfb3cdce",
+    "render/d88/android_mv_contact.h": "e1fdae82b32ee9f5e28b8cd0af23f9d7f5410192e9110cd4922cff25d23b9412",
+    "render/d88/android_mv_foot.h": "687262acf9c3a4a6aff710b2cb923281672eb09b1415fec9b917e6c552f470c5",
+    "render/d88/android_mv_glint.h": "5ef4f6120ed9597b31e6a8ab86986380574c3c36854b0df4ab50688717a1ba89",
+    "render/d88/android_mv_member_lighting.h": "b0a492b531ea04323bd32182bf2c4dfa7f5c84427df10eb0f1e382a4929039d3",
+    "render/d88/android_mv_near_clip.h": "ebb79dacd6794988e6364058a3f0fc0c9f9694366e5bc245a3b4bcac88e858e0",
+    "render/d88/android_mv_performer_shadow.h": "b534bc865cc1f457dc867750437b14b4e1a3e86bf8f0915f23e8dfa4cf52f372",
+    "render/d88/android_mv_source_diffusion.h": "976c4331b1536608d48d2edf3e040447e0078fc46c70af3cb36b73d73d824d40",
+    "render/d88/android_mv_source_dof.h": "d45ce51ac18e454d8be24b6d1397c2e659b5ef982cf167630933f0c3e68fc6f3",
+    "render/d88/android_panels7.inc": "410e00941cc67d4b3d819596e0470b6569b2e03796d95afde3b4d3bc59d59789",
+    "render/d88/android_sifac_beams.inc": "6dcd4c184b5495293dba6100af08a7aa6230f1322a6b4f188d5e7a917987eacc",
+    "render/d88/android_sifac_clock.inc": "7ca5495b5bfcea1046b008507c91d7b476f0723d70c8e6e93d361523a463c626",
+    "render/d88/android_sifac_screen.inc": "3763de5b3d2336b4eacd0cbe9d70429b6a4f4523c07366e596825aea437f6780",
+    "render/d88/android_stage_preview.inc": "0a11217a03ecaaa11ef1fc9bc79eea9f5b9625abc4e175ef7ae664fa46c8f521",
+    "render/d88/cones8.inc": "bc8187f78f9530360d223810abf1e00d3e316ff2d4ad785e8ac7247062c92cae",
+    "render/d88/hand_fan.h": "a32a99793840c0136bfb16676f2c7085034ddb719981a36421a7c5c9d8284652",
+    "render/d88/monitor.h": "bcd8297b933ac26b1cb4cf3a5ab7826c60aed4ca76416b797f9d2b6103d43296",
+    "render/d88/monitor_ahead.h": "a3bf107202623685da4e621983cf178d76849d4faef79e4d8d4e254c8e2d414c",
+    "render/d88/monitor_plan.h": "2f8306eb20f64184e21472670b887f7f50c244e2464bf17ef4ef979372dc8fc7",
+    "render/d88/monitor_table.h": "834ba3bb4dfe0d47b95c2200c2ba9abd3920c7a8e64a2c9ac5edbc5c42e3b793",
+    "render/d88/mounts7.inc": "ec8ff1aa72283ed3648f86d826bec6bda2c24890bcd575a2424ffded150aca26",
+    "render/d88/mv_brow.h": "5f9a0e668698be32d12dc19e01688973cb6fc104e4a8bfffc11244047f5a60f3",
+    "render/d88/mv_contact.h": "f803dc0e3cb632a968d4f3690b356077a7181e058be0248582be7ffb1583ca96",
+    "render/d88/mv_glint.h": "9723e145af148ecb2e2abf52b5f11e2c428efb0ebebd87ac6bbee559422466bd",
+    "render/d88/mv_near_clip.inc": "b01c0ec6d9c08ff7f1a3fbbdb7148729b69bc246e4309297881bae02346ec928",
+    "render/d88/mv_rows.h": "da45db2226ce17b8c67867c07e8ef7f0948f1b9aaeafe152f5a1796048bc0c2b",
+    "render/d88/pl_mpeg.h": "a29704acf9dcf871d4ed9d5e89f6a44ab2a0c5e7a0ec6b1ed2ab5ba873c176ea",
+    "render/d88/sifac_focus.h": "2856ea759950048b19c6292ccf7471262a72372e09c6c360fd42e6ac044cfdc0",
+    "render/d88/towel.h": "7a34bc05a4c2d1aa2e7b6c4953172bf80e0e7b3eabf48b54418ff1e964e5cd0c",
+    "render/sifac_bank_file.h": "a089cd88ee5e79874b221b78b7aab233b00e0c2b32c4759faea75609aaceee77",
+    "render/sifac_costume.h": "0a83e1ce4729b5375d6cbdf9ab23b3d9628f6e47a4606fe7969eb1c4ef6a11c9",
+    "render/sifac_engine.inc": "706cbea2e463c2fe3057da9cc4c805273397f5c6159cdb6dd7d5f2010f6bbebe",
+    "render/sifac_eyes.h": "2a6a1558986d2c1f59e750cb7a797db01adb2a81d32b34746cd36afb2cb86f26",
+    "render/sifac_fabric.h": "2c86b4122891e4972f1e25a9865f263af3ed4b3fdb128dcfc29384ed89ca22d0",
+    "render/sifac_ios_bindings.inc": "1545fb63026bc33be563c41e3609cff0c9b038e1a73edd514f560fcbd9b63eeb",
+    "render/sifac_ios_bindings_jp.inc": "7fb64ababea873feeb239637cf94f08120492d0b8d54f616b9d7e48d843083a4",
+    "render/sifac_panels.h": "3b0aaae3a18da75315d49437e3fccf5d25d33962476274ea424cf75c8af167b0",
+    "render/sifac_render.h": "ed9aa648cedc78d860c5249e869326804bfa1039d08f42d4f691064df7dab38a",
+    "render/sifac_render.inc": "166cc6444dd439399c9963dc40406b1f1b9db719ac91f5a46d0f6deb854eae59",
+    "render/sifac_stage_choice.h": "1c18bab536eeb4f64bbf72a4b508890ab526009bd3e884f466d4883d577301bf",
+    "render/sifac_up.h": "915af38ff987f93091e79abb0f7a42b1824dd9d2e9df8f2972cc885fdf6b48dc",
+    "sifac_cue_player.cpp": "d9bac5acb52f67bd9689df61ad5b37a7340c10c57569aea572632beb945449a0",
+    "sifac_cue_player.h": "e32119446915054904ab475cdec71cfe4e81cca738ebfbefa8640747c94669dc",
+    "sifac_http.h": "c7c5a2ef603610fab7efce3393426d7c19c13a4b44be27d0493060066bab8759",
+    "sifac_ios_cues.inc": "09d8986bb82fba6dc85bab2022b864a6c6a142e294c02a38b31846a213c3e7d2",
+    "sifac_runtime_set.h": "493392116d1de47d94164ccdc0097e57cd9b9e642d82867f9e95a6cf51a44457",
+    "sifac_runtime_sync.cpp": "a742a15332a70e19e981c5a65d198ffea5d8dad094eab854c5c8e8f2c0711d29",
+    "sifac_runtime_sync.h": "cd5c4eca846f8f8d681e2605092c56b49178f6d928ffa220a5d81f6b3c36ce18",
+    "render/sifac_stance.h": "d70627162676a293452be382835d688cc736f0261c0b467b106f5d91a3603ece"
+  },
+  "render_data": {
+    "focus_data.inc": {
+      "bytes": 5376188,
+      "sha256": "8925726ae4dddaadeb75c22a1065fdde72c2cd1c54b93a1eafb23e4afe1e408e"
+    },
+    "hand_fan_contacts.inc": {
+      "bytes": 726721,
+      "sha256": "e5387c3fa529c070ed7e5cd7ff17010e2317721718d3385fed43d9b8cd3372cb"
+    },
+    "hand_fan_data.inc": {
+      "bytes": 2217067,
+      "sha256": "2d4ffcf1db2f16a016d6ab4118b4d5355f61936baaedbd0b2bc1c79dc7cc4352"
+    },
+    "hand_fan_halves.inc": {
+      "bytes": 22466,
+      "sha256": "c300413f8282945e5af92ae770dd23a18447da106bfed6feb6c2c1ed2350e6b7"
+    },
+    "hand_fan_rgba.inc": {
+      "bytes": 384709,
+      "sha256": "a2b337cb9d61d38d9a9008459589583f6b0a32d78e17c2284bb6ec4ca5b833f6"
+    },
+    "hand_fan_tracks.inc": {
+      "bytes": 424,
+      "sha256": "c07b01547807fbf17a04df2cdf53e81bca71922581dfde641bbab87a0eb035bf"
+    },
+    "lanes8.inc": {
+      "bytes": 5521376,
+      "sha256": "5891bfb828523502207401d8586bd4b09805a6c23677a82329001aa5faa7e3df"
+    },
+    "mv_brow_data.inc": {
+      "bytes": 157406,
+      "sha256": "6933fb021b215c6f6feb0cd504a7fcffcd266dcbb61b1ba0ec9b0e37a5704dac"
+    },
+    "mv_contact.bin": {
+      "bytes": 51345411,
+      "sha256": "6cbfb65a358be0805d8f868ce296a5c41178655ebe1b55534a75e191fd8bbdec"
+    },
+    "mv_contact_index.inc": {
+      "bytes": 15892,
+      "sha256": "30724cfeff3b6b845911462eb6f3a86600990cd8cf9c7bbe32daaa7e3e8deb93"
+    },
+    "mv_glint_data.inc": {
+      "bytes": 21691,
+      "sha256": "784b30a70b3809161431396966c6e36be221631bf38b0cff9617b0688d2a1bdb"
+    },
+    "mv_lid_data.inc": {
+      "bytes": 83108,
+      "sha256": "7124d57ad432caed613d58ccae28a458c48ecdd76c65800dd91c0b9094e50d15"
+    },
+    "mv_primary_data.inc": {
+      "bytes": 17165,
+      "sha256": "b74caab48b8db8ba71f92e5d0b554ef7bf0c4b9527f74c0ae129ffd6c6e9f262"
+    },
+    "mv_roll_data.inc": {
+      "bytes": 8896,
+      "sha256": "500b4fbbab1bb3edd49dc18371955cba4a2229ece8e44fc49e6cf4648d4a7ef4"
+    },
+    "sf59_routes.inc": {
+      "bytes": 32874,
+      "sha256": "215a7614d6a1a86c3d055d386e3bae1337e21f596ff1e29c0c0a3eb12f5964d4"
+    },
+    "towel_data.inc": {
+      "bytes": 2872407,
+      "sha256": "57a32433e298e16a03532d336c850e5e8aed2b32903e34475371fc5adc37fe7d"
+    }
+  },
+  "client_contact": {
+    "mv_contact.bin": {
+      "bytes": 51351287,
+      "sha256": "637afc754fc6df1b8fa890022276a4a0522b8d8e34129a2508fb22f2ac8a380f"
+    },
+    "mv_contact_index.inc": {
+      "bytes": 15892,
+      "sha256": "fd1615b1a09d13205af31e12bfaa941b07b4ba2eaea48b8f9b6049be30252553"
+    }
+  },
+  "client_source": "GL combined 87 (D91 B), portable transform and effect sampling, page prefetch, optional matching contact pair"
+}

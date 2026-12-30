@@ -27,6 +27,9 @@ func initialize() {
 	runtimeinit.TrackCloser(engine.Close)
 	rebuildAsset = runtimeinit.InProcess && runtimeinit.RebuildAssets || !runtimeinit.InProcess && (len(os.Args) >= 2) && (os.Args[1] == "rebuild_assets")
 	InitTables()
+	if err := addMissingTicketGacha(config.ServerInitJsons + "gacha.json"); err != nil {
+		log.Println("Warning: the scouting ticket gacha was not added:", err)
+	}
 	engine.Close()
 	Database, err = db.NewDatabase(config.ServerdataPath)
 	utils.CheckErr(err)

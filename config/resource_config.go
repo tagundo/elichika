@@ -34,10 +34,10 @@ type ResourceConfig struct {
 	ConsumeDailyLiveLimit bool
 
 	ConsumeSkipTicket       bool
-	ConsumePracticeItems    bool // practice items, grade up items, accessory improvement items
+	ConsumePracticeItems    bool // practice items, grade up items, accessory improvement items, training support items
 	ConsumeExchangeCurrency bool // whether currency are consumed WHILE EXCHANGE at the exchange shop
 	ConsumeMemberCheerItem  bool // whether to consume the cheer item when cherring. the free cheer is always consumed.
-	ConsumeMiscItems        bool // whether to consume random items like memory key or water bottle.
+	ConsumeMiscItems        bool // whether to consume random items like memory key, water bottle, event booster, or the gems for accessory slots.
 }
 
 // Load is called from config.go's init. Populate the presets during variable

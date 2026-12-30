@@ -42,6 +42,11 @@ def bundle_versions(value=None, *, now=None):
             'Seoul_build_date': actual_day}
 
 
+# iOS shows this only when the player turns on saving finished MP4s to Photos.
+PHOTOS = {'GL': 'When you turn on saving to Photos, finished MV videos are added to your library.',
+          'JP': '「写真」への保存をオンにすると、完成したMVの動画がライブラリに追加されます。'}
+
+
 def intended_app_info(original, versions):
     """Keep game metadata and add only reviewed host/version/document access."""
     info = copy.deepcopy(original)
@@ -49,7 +54,8 @@ def intended_app_info(original, versions):
                 ElichikaUnifiedBuildVersion=versions['canonical'], ElichikaUnifiedHostEnabled=True,
                 ElichikaUnifiedCandidateStatus='UNTESTED_PHYSICAL_IPHONE_IPAD_REQUIRES_USER_SIGNING',
                 UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
-                NSLocalNetworkUsageDescription='When you enable LAN access, Elichika lets your other devices connect to the local game server and installed game assets.')
+                NSLocalNetworkUsageDescription='When you enable LAN access, Elichika lets your other devices connect to the local game server and installed game assets.',
+                NSPhotoLibraryAddUsageDescription=PHOTOS['GL'])
     info.setdefault('NSAppTransportSecurity', {})['NSAllowsLocalNetworking'] = True
     require(float(info['MinimumOSVersion']) <= 13.0, 'Original minimum iOS version changed unexpectedly')
     info['MinimumOSVersion'] = '13.0'

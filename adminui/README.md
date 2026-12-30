@@ -30,6 +30,12 @@ scripts use paths relative to it.
 
 Options: `--host 0.0.0.0` (LAN), `--port 8772`, `--no-browser`.
 
+Open the panel by IP address or as `localhost`, also from another device
+(`http://192.168.0.10:8772/`). Requests under any other name, such as
+`http://my-pc.local:8772/`, get a 403 answer, because a web site can point its own
+name at this panel. A tool runs only when the request comes from the panel's own
+page, or from a program such as `curl`, which names no page.
+
 ## Notes
 
 - **Backup / Restore** call the scripts' real functions directly
@@ -75,13 +81,40 @@ Options: `--host 0.0.0.0` (LAN), `--port 8772`, `--no-browser`.
   donor costume also stays protected until that scene is removed, so later
   re-editing does not lose its source. Legacy custom costumes
   require the stock index packaged from the clean initialized build; never
-  generate that index from an installed, modded database.
+  generate that index from an installed, modded database. Costumes from ordinary
+  ZIPs have no record of their installation. Their models, picture, downloads and
+  names are found through the rows of the costume: rows without encryption keys are
+  an installer's. What another costume, mod or record uses is kept.
+- **Recover a copied song’s installation record** can match an older Live Addon
+  copy to its automatic pre-copy backup and the ZIP used to make it. Supply the
+  same base live ID if it was entered separately. Keep enough free space for an
+  uncompressed copy of that region’s databases and the ZIP. Recovery compares
+  the replayed rows and files with the installed copy and saves only a receipt.
+  A missing chart, changed row, ambiguous pack or incomplete backup prevents recovery.
+- To recover an ordinary song or JP card, use the matching ZIP recovery tool
+  with the original archive and the standard DB backup taken immediately before
+  installation. Keep space for the ZIP and uncompressed databases. A private
+  replay checks the installer’s rows, generated IDs and files against the
+  current data. Recovery stores only a removal record. It never restores the DB.
+  These records say **Keep files** because old backups had no file inventory.
+  Removing the entry keeps the ZIP, packs and charts on disk. An incomplete
+  backup, changed files or ambiguous matches can prevent recovery.
+- **Remove a card or live add-on** lists installations with receipts, including
+  recovered song copies. It checks references and current contents again before
+  removal. Keep the original ZIP and the `addon-receipts` folder. A database
+  backup alone does not preserve an add-on's files or its removal record.
+- Add-on installers lock every database they write from its first use, so a running
+  server is noticed while nothing has changed. The statements wait in
+  `unfinished_addon.json` while they are committed. If the process ends there, the next
+  installation, repair or removal finishes them first; do not delete that file.
 - Rina's corrected HOME scaling uses a shared board model for HOME and board-MV,
   paired with the unmasked-MV model. Reopen an old modified ZIP in the updated
   viewer, save a new Mod ZIP, add it to the game and select the added costume.
   Existing installed costumes are not silently rewritten. The ZIP preserves
   canonical originals and edit recipes so repeat saves and Node/Mesh changes
-  do not accumulate scaling; native platforms are retained without conversion.
+  do not accumulate scaling. It keeps the game it was made for. Installing it adds
+  the models for the other one; the preserved archive stays the author's, so a
+  later edit reaches both games, too.
 - Managed apps refuse game-data preparation and Go startup while a costume
   operation is incomplete. HTTP backup/editing tools remain available. Do not
   delete recovery journals to force a start: keep their snapshots and files for
@@ -123,3 +156,52 @@ never listed.
 - If moving or deleting a file fails after the removal, the MV is still removed; the clean-up is
   finished the next time Remove MV or Install MV runs.
 - Without the panel: Developer Menu → *Remove an installed MV* (`python3 mv_song_remove.py`).
+
+## SIFAC songs and stages
+
+**Install SIFAC songs and stages**, **SIFAC stages** and **Remove SIFAC songs and stages** (Server
+content tab) work on one game region at a time, Global or Japan; each region has its own
+installation.
+
+- Both regions use the same numbers and the same files. Installing the songs in the second region
+  downloads and converts nothing again, and removing them from one region leaves the packs, charts
+  and player data the other one uses.
+- The rows for the Japanese game are made from the same catalog (`sifac_region.py`): it has other
+  names for the packs of the game itself. If its databases lack something a chosen song uses, nothing
+  is changed and the message names what is missing.
+- A song the Japanese game has too (the same jacket) gets the title, reading and credits it has
+  there, with "(SIFAC nnnn)" after the title. The others keep the title of the catalog.
+- While a song has the same stage in all three slots, the slots share one 3D asset (live × 100 + 1).
+  As soon as one differs, each has its own: + 1 outdoor, + 2 hall, + 3 special.
+- Players' accounts are the same in both regions. A login leaves out what a region does not have: an
+  unfinished live of such a song is offered again where the song still is, and is given up when the
+  song is removed from both.
+- Start the server once before installing songs for the Japanese game. The server prepares its
+  databases at the first start and leaves databases alone that something else has changed.
+- The songs stay in their region: the copy of Japanese content into the Global databases at the
+  server start leaves them out, and Global clients download nothing because of them.
+- A client that downloads its SIFAC cue data reads `/sifac/runtime/...` (Global) or
+  `/sifac/runtime/jp/...` (Japan); see `sifac_runtime_data.py`.
+- **Update or repair SIFAC songs and stages** runs the first two rows of the install list as a tool
+  of its own: what is installed (the default), or all songs and stages. An installation keeps its
+  choice about the files for Android clients.
+
+### Converted arcade charts
+
+**Install converted SIFAC charts** and **Remove converted SIFAC charts** give installed SIFAC songs
+the charts of the arcade game for Beginner, Intermediate and Advanced and take them out again
+(`sifac_charts.py`; `docs/sifac_charts.ko.md`).
+
+- The chart package is the ZIP file that `sifac_chart_convert.py` writes on a computer that has the
+  original song archives. Put it in `sukusta/sifac` or the add-ons folder; the form lists the ZIP
+  files there that are chart packages once songs are chosen.
+- These two tools have no region: the regions share the chart files, so one run serves every region
+  that has the song. The first row of the song list says how many songs of each region have
+  converted charts.
+- Everything is checked and tried before the server is stopped. A package that cannot be installed,
+  or that changes nothing, leaves the server running.
+- **Remove SIFAC songs and stages** takes the converted charts of the chosen songs out first, in its
+  region; the other region keeps its own.
+- While one region has a song's converted charts, the other region cannot add that song. Remove the
+  converted charts, install the song there, then install the charts again.
+- Without the panel: `python3 sifac_charts.py install --charts PATH`, `remove`, `status`.

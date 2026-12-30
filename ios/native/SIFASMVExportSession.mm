@@ -1,3 +1,4 @@
+#include "SIFASMVExportCapabilities.h"
 #import "SIFASMVExportSession.h"
 #import "SIFASMVExportBindings.h"
 #import "ElichikaMVEncoder.h"
@@ -17,17 +18,135 @@
 #import "ElichikaHost.h"
 #endif
 #include "MVExportClock.hpp"
+#include "MVRenderPlan.hpp"
+#import <QuartzCore/CAMetalLayer.h>
+#import <Metal/MTLDevice.h>
 #include "MVWorkerHandoff.hpp"
 #include <atomic>
+#include <dlfcn.h>
 #include <cmath>
 #include <memory>
+#include "SIFASMVExportExtras.hpp"
+#import "SIFASMVExportLog.h"
 
-static NSUInteger ELMVLanguageIndex(void) {
-    NSString *language=ElichikaHostConfiguration()[@"language"] ?: NSLocale.preferredLanguages.firstObject;
-    return [language hasPrefix:@"ko"] ? 1 : ([language hasPrefix:@"ja"] ? 2 : 0);
+static NSString *const ELMVBestQualityKey=@"SIFASMVExport2x";
+static UISegmentedControl *ELMVQualityControl(id owner) {
+    UISegmentedControl *control=[[UISegmentedControl alloc] initWithItems:@[
+        ELMVText(@"Standard",@"기본",@"標準"),ELMVText(@"Best (auto)",@"최고 (자동)",@"最高（自動）")]];
+    control.selectedSegmentIndex=[NSUserDefaults.standardUserDefaults boolForKey:ELMVBestQualityKey]?1:0;
+    [control addTarget:owner action:@selector(selectRenderQuality:) forControlEvents:UIControlEventValueChanged];
+    return control;
 }
-static NSString *ELMVText(NSString *english, NSString *korean, NSString *japanese) {
-    return @[english,korean,japanese][ELMVLanguageIndex()];
+
+// Ask the device backing this game window. A system default may belong to
+// another GPU, especially on a Mac. Unknown or ambiguous means no override.
+static uint32_t ELMVSupportedSamples(UIWindow *window) {
+    CALayer *root=window.rootViewController.viewIfLoaded.layer;
+    Class metal=NSClassFromString(@"CAMetalLayer");
+    if (!root || !metal) return 0;
+    NSMutableArray<CALayer *> *layers=[NSMutableArray arrayWithObject:root];
+    id<MTLDevice> gpu=nil;
+    while (layers.count) {
+        CALayer *layer=layers.lastObject;
+        [layers removeLastObject];
+        if ([layer isKindOfClass:metal]) {
+            id<MTLDevice> device=((CAMetalLayer *)layer).device;
+            if (!device || (gpu && gpu!=device)) return 0;
+            gpu=device;
+        }
+        if (layer.sublayers.count) [layers addObjectsFromArray:layer.sublayers];
+    }
+    if (![gpu respondsToSelector:@selector(supportsTextureSampleCount:)]) return 0;
+    uint32_t mask=0;
+    for (uint32_t n=2;n<=8;n*=2) if ([gpu supportsTextureSampleCount:n]) mask|=n;
+    return mask;
+}
+
+static uint64_t ELMVAvailableMemory(void) {
+    static size_t (*available)(void);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+#if defined(SIFAS_MV_PLAYCOVER)
+        if (SIFASMVStandaloneRunOnMac()) return;
+#endif
+        available=reinterpret_cast<size_t (*)(void)>(dlsym(RTLD_DEFAULT,"os_proc_available_memory"));
+    });
+    return available ? available() : UINT64_MAX;
+}
+
+static BOOL ELMVInteger(id value,int64_t minimum,int64_t maximum,int64_t *result);
+static elichika::MVRenderAttempt ELMVReadAttempt(id record) {
+    if (![record isKindOfClass:NSDictionary.class]) return {};
+    int64_t w,h,x,y;
+    if (!ELMVInteger(record[@"width"],16,8192,&w) || !ELMVInteger(record[@"height"],16,8192,&h) ||
+        !ELMVInteger(record[@"renderWidth"],16,8192,&x) || !ELMVInteger(record[@"renderHeight"],16,8192,&y)) return {};
+    int64_t samples=0;
+    if (!ELMVInteger(record[@"msaa"],2,8,&samples) || !elichika::mvSampleCount(uint32_t(samples))) samples=0;
+    return {{uint32_t(w),uint32_t(h)},{uint32_t(x),uint32_t(y)},uint32_t(samples)};
+}
+
+// The coordinator owns a single clip. Keep its dimensions and sampling in Caches,
+// independent of account data, quality preferences and the saved queue.
+static NSURL *ELMVRenderMarker() {
+    NSURL *dir=[NSFileManager.defaultManager URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask
+        appropriateForURL:nil create:YES error:NULL];
+    return [dir URLByAppendingPathComponent:@"Elichika-MV-Scaled-Render-v1.plist"];
+}
+static elichika::MVRenderRecovery &ELMVRecovery() {
+    NSCAssert(NSThread.isMainThread,@"MV render recovery belongs to main");
+    static elichika::MVRenderRecovery state;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURL *url=ELMVRenderMarker();
+        if (!url) return;
+        auto prior=ELMVReadAttempt([NSDictionary dictionaryWithContentsOfURL:url error:NULL]);
+        // Merely opening the form does not consume a pending retry.
+        if (prior.monitored()) state.previous=prior;
+        else [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    });
+    return state;
+}
+static void ELMVBeginScaledRender(NSDictionary *record) {
+    auto &recovery=ELMVRecovery();
+    auto clip=ELMVReadAttempt(record);
+    recovery.begin(clip);
+    NSURL *url=ELMVRenderMarker();
+    if (!url) return;
+    if (recovery.active.monitored()) [record writeToURL:url atomically:YES];
+    else if (recovery.previous.avoidSamples(clip.file.width,clip.file.height))
+        [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+static void ELMVEndScaledRender() {
+    auto &recovery=ELMVRecovery();
+    if (!recovery.active.monitored()) return;
+    recovery.finish();
+    NSURL *url=ELMVRenderMarker();
+    if (url) [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+static NSString *ELMVRenderLabel(elichika::MVRenderAttempt clip,BOOL adjusted,BOOL retried=NO) {
+    NSString *size=[NSString stringWithFormat:@"%u × %u → %u × %u",clip.scene.width,clip.scene.height,clip.file.width,clip.file.height];
+    if (elichika::mvSampleCount(clip.samples))
+        size=[size stringByAppendingFormat:ELMVText(@" · MSAA request %u×",@" · MSAA 요청 %u배",@" · MSAA 要求 %u倍"),clip.samples];
+    if (retried) return [NSString stringWithFormat:ELMVText(@"Lower render scale after GPU retry · %@",
+        @"GPU 재시도 후 배율 조정 · %@",@"GPU 再試行後の描画倍率 · %@"),size];
+    if (!adjusted) return size;
+    return [NSString stringWithFormat:ELMVText(@"Reduced after interruption · %@",@"중단 후 배율 조정 · %@",@"中断後に倍率を調整 · %@"),size];
+}
+static NSString *ELMVRenderSize(int w,int h) {
+    if (w<16 || h<16) return @"";
+    const auto limit=ELMVRecovery().previous.ceiling(w,h);
+    const uint64_t memory=NSProcessInfo.processInfo.physicalMemory, available=ELMVAvailableMemory();
+    const auto plan=elichika::mvExportPlan(w,h,true,memory,available,limit);
+    if (!plan.valid()) return @"";
+    return ELMVRenderLabel({{uint32_t(w),uint32_t(h)},plan},plan.width<elichika::mvExportPlan(w,h,true,memory,available).width);
+}
+
+static BOOL ELMVRunsOnMac(void) {
+#if defined(SIFAS_MV_PLAYCOVER)
+    return SIFASMVStandaloneRunOnMac();
+#else
+    return NO;
+#endif
 }
 static NSString *ELMVPhase(NSString *phase) {
     static NSDictionary *labels; static dispatch_once_t once;
@@ -49,8 +168,30 @@ static NSString *ELMVPhase(NSString *phase) {
                  @"failed":@[@"Export failed",@"내보내기 실패",@"書き出しに失敗"]};
     });
     NSArray *values=labels[phase];
-    return values ? values[ELMVLanguageIndex()] : phase;
+    if (!values) return phase;
+    const NSUInteger index=ELMVLanguageIndex();
+    return index<values.count ? values[index] : ELMVChinese(values[0]);
 }
+
+static NSArray<NSString *> *ELMVResolutionLabels(void) {
+    NSMutableArray<NSString *> *labels = [NSMutableArray array];
+    for (auto side : elichika::mvShortEdges)
+        [labels addObject:[NSString stringWithFormat:@"%up", side]];
+    return labels;
+}
+
+// A short export that the device check asked for, nil in every other run.
+@interface ELMVCheckExport : NSObject {
+@public
+    NSUInteger seconds;
+    NSString *folder;
+    NSDictionary *statusBefore;
+    BOOL closedAway;
+    void (^finished)(NSDictionary *status, NSURL *output);
+}
+@end
+@implementation ELMVCheckExport
+@end
 
 // The coordinator and all Unity calls belong to main. Each run's encoder,
 // pending BGRA frame and pending PCM chunk belong exclusively to worker.
@@ -61,6 +202,8 @@ static NSString *ELMVPhase(NSString *phase) {
     std::atomic<int64_t> videoCount, audioCount;
     std::atomic<double> lastProgress;
     std::unique_ptr<elichika::MVExportClock> clock;
+    elichika::MVStallWatch stall;
+    elichika::MVRenderRetries renderRetries;
     uint64_t generation;
     ELMVEncoderConfiguration *configuration;
     NSURL *directory, *output, *combinedClipDirectory;
@@ -68,7 +211,11 @@ static NSString *ELMVPhase(NSString *phase) {
     NSString *queueEntryID;
     NSDictionary *queueFOVSnapshot;
     BOOL bindingsActive, ready, preparePending, closeStarted, audioClosed;
-    BOOL cleaning, workerClean, completed, cleanupFailed;
+    BOOL cleaning, workerClean, completed, cleanupFailed, leftApp;
+    NSDictionary *facts; // For the file name and the render report.
+    NSDictionary *renderSize; // Actual dimensions, independent of later memory estimates.
+    NSString *report;
+    ELMVCheckExport *check;
 #if defined(SIFAS_MV_PLAYCOVER)
     NSTimeInterval macNoRenderProgressSince;
     double macLastProgress;
@@ -93,6 +240,10 @@ static NSString *ELMVPhase(NSString *phase) {
 }
 @end
 
+static NSString *ELMVExportHint(void) {
+    return ELMVText(@"Exporting MP4 · Hold the upper-right corner for progress or cancel.",@"MP4 내보내는 중 · 오른쪽 위를 길게 누르면 진행 상황 확인 또는 취소가 가능합니다.",@"MP4を書き出し中 · 右上を長押しすると進行状況の確認やキャンセルができます。");
+}
+
 @interface ELMVExportCoordinator : NSObject {
     dispatch_queue_t _worker;
     ELMVExportRun *_run;
@@ -102,9 +253,22 @@ static NSString *ELMVPhase(NSString *phase) {
     NSURL *_completedURL;
     __weak UIWindow *_gameWindow;
     UIView *_inputBlocker;
+    __weak UILabel *_inputHint;
     NSDictionary *_pendingNotice;
     NSTimer *_noticeTimer;
+    dispatch_queue_t _saver;
+    NSMutableSet<NSString *> *_saving; // Paths of MP4s that are being copied.
+    NSDictionary *_lastSave; // Saving result of the last export outside the queue.
+    NSMutableArray<NSDictionary *> *_photoSaves;
+    elichika::MVScreenAwake _screen;
+    UIBackgroundTaskIdentifier _backgroundTask;
+    NSTimer *_backgroundTimer;
 #if defined(SIFAS_MV_PLAYCOVER)
+    // iOS closed the MP4 of a queue entry in the background: it starts again.
+    BOOL _restartEntry, _combinationInterrupted, _continueWhenActive;
+    NSString *_restartNote;
+    NSDictionary *_removedEntry;
+    NSUInteger _removedIndex;
     NSArray<NSDictionary *> *_queue;
     NSURL *_queueFile;
     NSString *_queueError, *_queueMessage, *_queueEntryID;
@@ -134,6 +298,7 @@ static NSString *ELMVPhase(NSString *phase) {
     NSMutableArray<NSString *> *_groupNotes;
     NSString *_groupSingleID, *_groupHaltReason, *_groupCancelReason;
     uint64_t _groupEpoch;
+    BOOL _reserved; // A device check runs.
 #endif
 }
 + (instancetype)shared;
@@ -142,6 +307,7 @@ static NSString *ELMVPhase(NSString *phase) {
 - (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec;
 - (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate;
 - (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate queueEntry:(NSDictionary *)entry;
+- (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate queueEntry:(NSDictionary *)entry check:(ELMVCheckExport *)check;
 - (void)cancelWithReason:(NSString *)reason;
 - (BOOL)grant:(ELMVExportRun *)run tick:(uint64_t *)tick capture:(int64_t *)capture;
 - (void)frame:(ELMVPixelFrame *)pixels rowBytes:(NSUInteger)rowBytes index:(int64_t)index run:(ELMVExportRun *)run;
@@ -154,12 +320,34 @@ static NSString *ELMVPhase(NSString *phase) {
 - (BOOL)installInputBlocker;
 - (void)removeInputBlocker;
 - (void)showPendingNotice;
+- (void)holdScreen;
+- (void)releaseScreen;
+- (BOOL)writesMP4;
+- (void)beginBackgroundTime;
+- (void)checkBackgroundTime;
+- (void)endBackgroundTime;
+- (void)stopInBackground;
+- (void)saveOutput:(NSURL *)output name:(NSString *)name record:(NSDictionary *)record entry:(NSString *)identifier;
+- (void)recordSave:(NSDictionary *)values path:(NSString *)path entry:(NSString *)identifier;
+- (void)savePhoto:(NSURL *)output entry:(NSString *)identifier;
+- (void)saveNextPhoto;
+- (void)saveCompleted;
 #if defined(SIFAS_MV_PLAYCOVER)
 - (NSArray<NSDictionary *> *)queueEntries;
 - (NSArray<NSURL *> *)queuedOutputs;
 - (NSString *)addToQueueWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate;
 - (void)removeQueueEntry:(NSString *)identifier;
-- (void)moveQueueEntryUp:(NSString *)identifier;
+- (void)removeQueueEntry:(NSString *)identifier deletingOutput:(BOOL)deleting;
+- (void)undoRemoval;
+- (void)moveQueueEntry:(NSString *)identifier by:(NSInteger)distance;
+- (void)returnToQueue:(NSString *)identifier;
+- (NSArray<NSDictionary *> *)repeatCandidates:(NSSet<NSString *> *)selected;
+- (void)repeatCompleted:(NSSet<NSString *> *)selected;
+- (void)saveEntry:(NSString *)identifier;
+- (NSUInteger)indexOfEntry:(NSString *)identifier;
+- (NSSet<NSString *> *)savingEntries;
+- (BOOL)canUndoRemoval;
+- (BOOL)waitsForApp;
 - (void)startQueue;
 - (void)startCombinedQueue:(NSArray<NSString *> *)identifiers;
 - (void)startCombinedGroups:(NSArray<NSArray<NSString *> *> *)groups;
@@ -184,6 +372,10 @@ static NSString *ELMVPhase(NSString *phase) {
 - (void)endMacBackgroundRender;
 - (void)endMacExport;
 - (void)showQueueNotice;
+- (NSString *)checkObstacle;
+- (BOOL)reserved;
+- (void)reserve:(BOOL)reserved;
+- (void)startCheck:(ELMVCheckExport *)check;
 #endif
 @end
 
@@ -259,10 +451,22 @@ static NSURL *ELMVQueueExports(void) {
     return [[[NSURL fileURLWithPath:path isDirectory:YES] URLByResolvingSymlinksInPath]
         URLByAppendingPathComponent:@"exports" isDirectory:YES];
 }
-static BOOL ELMVOutputExists(NSURL *output) {
-    if (!output) return NO;
-    NSDictionary *attributes=[NSFileManager.defaultManager attributesOfItemAtPath:output.path error:NULL];
-    return [attributes[NSFileType] isEqual:NSFileTypeRegular] && [attributes[NSFileSize] unsignedLongLongValue]>0;
+static BOOL ELMVOutputExists(NSURL *output) { return ELMVRegularFile(output); }
+// The finished MP4 of a queue entry: the private file or its copy in Files.
+static NSURL *ELMVEntryFile(NSDictionary *entry) {
+    NSURL *output=ELMVQueueOutput(ELMVQueueExports(),entry);
+    return ELMVOutputExists(output) ? output : ELMVSavedCopy(entry);
+}
+static NSString *ELMVQueueSaveError(void) {
+    return ELMVText(@"The MP4 queue could not be saved.",@"내보낼 목록을 저장하지 못했습니다.",@"書き出しリストを保存できませんでした。");
+}
+static NSString *ELMVExportFolderError(void) {
+    return ELMVText(@"The export folder is unavailable.",@"내보내기 폴더를 사용할 수 없습니다.",@"書き出しフォルダーを使用できません。");
+}
+static NSString *ELMVFOVRestoreError(void) {
+    return ELMVText(@"The game FOV could not be restored. The rest of the queue is on hold.",
+                    @"게임 FOV를 복원하지 못했습니다. 목록의 나머지는 보류되었습니다.",
+                    @"ゲームの画角を復元できませんでした。リストの残りは保留されています。");
 }
 // One distinct message per failed "Add to export queue" check. The stable
 // check identifier is appended so a screenshot names the exact check too.
@@ -270,9 +474,9 @@ static NSString *ELMVQueueCheckMessage(NSString *check, NSString *detail) {
     NSString *text=nil;
     detail=detail.length ? detail : @"";
     if ([check isEqual:@"bindings.installed"]) {
-        text=ELMVText(@"This installation has no verified offline MV renderer. Install the matching GL 3.12.0 PlayCover export build.",
-                      @"이 설치에는 검증된 오프라인 MV 렌더러가 없습니다. GL 3.12.0용 PlayCover 내보내기 빌드를 설치하세요.",
-                      @"検証済みのオフラインMVレンダラーがありません。対応するGL 3.12.0のPlayCover書き出しビルドをインストールしてください。");
+        text=ELMVText(@"This installation has no verified offline MV renderer. Install the matching " @SIFASMV_REGION @" 3.12.0 PlayCover export build.",
+                      @"이 설치에는 검증된 오프라인 MV 렌더러가 없습니다. " @SIFASMV_REGION @" 3.12.0용 PlayCover 내보내기 빌드를 설치하세요.",
+                      @"検証済みのオフラインMVレンダラーがありません。対応する" @SIFASMV_REGION @" 3.12.0のPlayCover書き出しビルドをインストールしてください。");
     } else if ([check isEqual:@"thread.unity-unknown"]) {
         text=ELMVText(@"The game's MV export interfaces are still loading. Play the MV until the stage is visible, then try again.",
                       @"게임의 MV 내보내기 기능이 아직 준비 중입니다. 무대가 보일 때까지 MV를 재생한 뒤 다시 시도하세요.",
@@ -365,6 +569,15 @@ static NSString *ELMVQueueCheckMessage(NSString *check, NSString *detail) {
     return [NSString stringWithFormat:@"%@ [%@]",text,check.length ? check : @"unknown"];
 }
 #endif
+static NSDictionary *ELMVExportFacts(NSDictionary *entry) {
+    NSDictionary *selection=entry[@"selection"], *fov=entry[@"fov"];
+    NSMutableDictionary *facts=[@{@"title":entry[@"title"] ?: @"",@"id":entry[@"id"] ?: @"",
+        @"live":selection[@"live_master_id"] ?: @0,@"stage":selection[@"stage_id"] ?: @0,@"deck":selection[@"deck_type"] ?: @0,
+        @"min":fov[@"min"] ?: @0,@"max":fov[@"max"] ?: @0} mutableCopy];
+    for (NSString *key in @[@"width",@"height",@"fps",@"codec",@"bitrate"]) facts[key]=entry[key];
+    if (entry[@"combined_sources"]) facts[@"clips"]=@([entry[@"combined_sources"] count]);
+    return facts;
+}
 static NSDictionary *ELMVValidatedSong(NSDictionary *snapshot, int64_t *milliseconds) {
     if (![snapshot isKindOfClass:NSDictionary.class]) return nil;
     NSString *sheet=snapshot[@"sheet"], *cue=snapshot[@"cue"];
@@ -387,7 +600,7 @@ static NSDictionary *ELMVValidatedSong(NSDictionary *snapshot, int64_t *millisec
 }
 static NSString *ELMVReadiness(void) {
     NSDictionary *native=SIFASMVBindingsStatus();
-    if (![native[@"installed"] boolValue]) return ELMVText(@"This installation has no verified offline MV renderer. Install the matching GL 3.12.0 export build.",@"이 설치에는 검증된 오프라인 MV 렌더러가 없습니다. GL 3.12.0용 내보내기 빌드를 설치하세요.",@"検証済みのオフラインMVレンダラーがありません。対応するGL 3.12.0の書き出しビルドをインストールしてください。");
+    if (![native[@"installed"] boolValue]) return ELMVText(@"This installation has no verified offline MV renderer. Install the matching " @SIFASMV_REGION @" 3.12.0 export build.",@"이 설치에는 검증된 오프라인 MV 렌더러가 없습니다. " @SIFASMV_REGION @" 3.12.0용 내보내기 빌드를 설치하세요.",@"検証済みのオフラインMVレンダラーがありません。対応する" @SIFASMV_REGION @" 3.12.0の書き出しビルドをインストールしてください。");
     if (![native[@"liveDirectorObserved"] boolValue])
         return ELMVText(@"Load and play a 3D MV until the complete stage is visible, then open MP4 export.",@"3D MV를 재생하여 무대 전체가 표시된 후 MP4 내보내기를 여세요.",@"3D MVを再生し、ステージ全体が表示されてからMP4書き出しを開いてください。");
     return @"";
@@ -401,8 +614,14 @@ static NSString *ELMVReadiness(void) {
 - (instancetype)init {
     if ((self=[super init])) {
         _worker=dispatch_queue_create("app.elichika.mv-export",DISPATCH_QUEUE_SERIAL);
+        _saver=dispatch_queue_create("app.elichika.mv-export-save",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
+        _saving=[NSMutableSet new]; _photoSaves=[NSMutableArray new];
+        _backgroundTask=UIBackgroundTaskInvalid;
+        dispatch_async(_saver, ^{ ELMVRemovePartialCopies(); });
         _lastStatus=@{@"phase":@"idle",@"busy":@NO,@"videoFrames":@0,@"audioSamples":@0};
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(resigning:) name:UIApplicationWillResignActiveNotification object:nil];
         [center addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [center addObserver:self selector:@selector(memoryWarning:) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
         [center addObserver:self selector:@selector(sceneClosed:) name:UISceneDidDisconnectNotification object:nil];
@@ -417,19 +636,138 @@ static NSString *ELMVReadiness(void) {
     }
     return self;
 }
-- (void)background:(NSNotification *)note {
-#if defined(SIFAS_MV_PLAYCOVER)
-    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self background:note]; }); return; }
-    if (_macBackgroundRender || (_combination && SIFASMVStandaloneRunOnMac())) return;
-#endif
-    [self cancelWithReason:ELMVText(@"Export cancelled because the app entered the background.",@"앱이 백그라운드로 전환되어 내보내기가 취소되었습니다.",@"アプリがバックグラウンドに移ったため、書き出しをキャンセルしました。")];
+// AVFoundation closes an MP4 when the app enters the background unless extra
+// time was requested before that.
+- (void)resigning:(NSNotification *)note {
+    (void)note;
+    if (!ELMVRunsOnMac() && [self writesMP4]) [self beginBackgroundTime];
 }
-- (void)memoryWarning:(NSNotification *)note { [self cancelWithReason:ELMVText(@"Export cancelled because iOS reported low memory. Try a lower resolution.",@"iOS의 메모리 부족 경고로 내보내기가 취소되었습니다. 해상도를 낮춰 보세요.",@"iOSのメモリ不足警告により、書き出しをキャンセルしました。解像度を下げてお試しください。")]; }
+- (void)background:(NSNotification *)note {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self background:note]; }); return; }
+#if defined(SIFAS_MV_PLAYCOVER)
+    if (_macBackgroundRender || _continueWhenActive || (_combination && SIFASMVStandaloneRunOnMac())) return;
+    const BOOL keeps=_run || _combination;
+#else
+    const BOOL keeps=_run!=nil;
+#endif
+    if (keeps && !ELMVRunsOnMac()) {
+        // Rendering waits for the return; writing goes on while iOS allows it.
+        [self releaseScreen];
+        if (_run) _run->leftApp=YES;
+        [self beginBackgroundTime];
+        return;
+    }
+    [self cancelWithReason:ELMVText(@"The export ended because the app left the screen. Start it again.",@"앱이 화면에서 벗어나 내보내기가 종료되었습니다. 다시 시작하세요.",@"アプリが画面から離れたため、書き出しを終了しました。もう一度開始してください。")];
+}
+- (void)memoryWarning:(NSNotification *)note {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self memoryWarning:note]; }); return; }
+    if (_run && !_run->cleaning && _run->renderSize && ELMVRecovery().active.monitored()) {
+        if (!ELMVRecovery().active.scaled()) {
+            ELMVRecovery().interrupt();
+            [self cancelWithReason:ELMVText(@"Low memory stopped the export. Retrying will skip extra MSAA.",
+                @"메모리가 부족해 저장을 중단했습니다. 다음 시도에서는 MSAA를 추가로 요청하지 않습니다.",
+                @"メモリ不足で書き出しを中断しました。再試行時は追加の MSAA を要求しません。")];
+            return;
+        }
+        ELMVRecovery().interrupt();
+        [self cancelWithReason:ELMVText(@"Low memory stopped the export. Best will use a lower render scale on retry. The MP4 dimensions stay the same.",
+            @"메모리가 부족해 저장을 중단했습니다. 다시 시도하면 최고 화질의 렌더링 배율을 낮춥니다. MP4 해상도는 유지됩니다.",
+            @"メモリ不足で書き出しを中断しました。再試行では最高画質の描画倍率を下げます。MP4の解像度は変わりません。")];
+        return;
+    }
+    [self cancelWithReason:ELMVText(@"Export cancelled because iOS reported low memory. Try a lower resolution.",@"iOS의 메모리 부족 경고로 내보내기가 취소되었습니다. 해상도를 낮춰 보세요.",@"iOSのメモリ不足警告により、書き出しをキャンセルしました。解像度を下げてお試しください。")]; }
 - (void)sceneClosed:(NSNotification *)note {
     if (!_gameWindow || note.object==_gameWindow.windowScene)
         [self cancelWithReason:ELMVText(@"Export cancelled because the app scene closed.",@"앱 화면이 닫혀 내보내기가 취소되었습니다.",@"アプリの画面が閉じられたため、書き出しをキャンセルしました。")];
 }
-- (void)becameActive:(NSNotification *)note { [self showPendingNotice]; }
+- (void)becameActive:(NSNotification *)note {
+    (void)note;
+    if (UIApplication.sharedApplication.applicationState==UIApplicationStateActive) {
+        [self endBackgroundTime];
+#if defined(SIFAS_MV_PLAYCOVER)
+        if (_run || _combination) [self holdScreen];
+        if (_continueWhenActive) {
+            _continueWhenActive=NO;
+            [self openNextQueueEntry];
+        }
+#else
+        if (_run) [self holdScreen];
+#endif
+    }
+    [self showPendingNotice];
+}
+- (void)holdScreen {
+    // A Mac may switch its display off during an export.
+    if (ELMVRunsOnMac()) return;
+    UIApplication *app=UIApplication.sharedApplication;
+    _screen.hold(app.idleTimerDisabled);
+    if (!app.idleTimerDisabled) app.idleTimerDisabled=YES;
+}
+- (void)releaseScreen {
+    if (!_screen.held) return;
+    UIApplication *app=UIApplication.sharedApplication;
+    app.idleTimerDisabled=_screen.restore(app.idleTimerDisabled);
+}
+// An MP4 is open that is lost when iOS stops the app.
+- (BOOL)writesMP4 {
+#if defined(SIFAS_MV_PLAYCOVER)
+    if (_combination) return YES;
+#endif
+    return _run && !_run->cleaning &&
+        [@[@"starting-encoder",@"rendering",@"finishing-audio",@"finalizing"] containsObject:_run->phase];
+}
+- (void)beginBackgroundTime {
+    if (_backgroundTimer) return;
+    __weak ELMVExportCoordinator *weakSelf=self;
+    _backgroundTask=[UIApplication.sharedApplication beginBackgroundTaskWithName:@"MP4 export" expirationHandler:^{
+        [weakSelf stopInBackground];
+        [weakSelf endBackgroundTime];
+    }];
+    _backgroundTimer=[NSTimer scheduledTimerWithTimeInterval:.5 repeats:YES block:^(__unused NSTimer *timer) { [weakSelf checkBackgroundTime]; }];
+}
+- (void)checkBackgroundTime {
+    if (_run && _run->cleaning) return;
+    BOOL busy=_run!=nil;
+#if defined(SIFAS_MV_PLAYCOVER)
+    if (_combination && _combinationInterrupted) return;
+    busy=busy || _combination!=nil;
+#endif
+    switch (elichika::mvBackgroundStep(busy,[self writesMP4],UIApplication.sharedApplication.backgroundTimeRemaining)) {
+        case elichika::MVBackgroundStep::Finished: [self endBackgroundTime]; break;
+        case elichika::MVBackgroundStep::Stop: [self stopInBackground]; break;
+        case elichika::MVBackgroundStep::Wait: break;
+    }
+}
+- (void)endBackgroundTime {
+    [_backgroundTimer invalidate]; _backgroundTimer=nil;
+    if (_backgroundTask==UIBackgroundTaskInvalid) return;
+    const UIBackgroundTaskIdentifier task=_backgroundTask;
+    _backgroundTask=UIBackgroundTaskInvalid;
+    [UIApplication.sharedApplication endBackgroundTask:task];
+}
+- (void)stopInBackground {
+    if (![self writesMP4]) return;
+    NSString *reason=ELMVText(@"iOS lets an app work for only a short time after it leaves the screen, so the unfinished MP4 was closed. Keep the game on the screen during an export.",
+                              @"iOS에서는 앱이 화면을 벗어나면 잠시 동안만 작업할 수 있어 미완성 MP4를 닫았습니다. 내보내는 동안 게임을 화면에 유지하세요.",
+                              @"iOSではアプリが画面を離れると短い時間しか処理できないため、未完成のMP4を閉じました。書き出し中はゲームを画面に表示したままにしてください。");
+#if defined(SIFAS_MV_PLAYCOVER)
+    if (_combination) {
+        if (_combinationInterrupted) return;
+        NSLog(@"SIFAS-MV queue: joining the clips stopped in the background and starts again later");
+        _combinationInterrupted=YES;
+        [_combination cancel];
+        return;
+    }
+    if (_run->queueEntryID) {
+        NSLog(@"SIFAS-MV queue: the MV stopped in the background and starts again later");
+        _restartEntry=YES;
+        [self cleanup:_run terminal:@"cancelled" message:reason];
+        return;
+    }
+#endif
+    if (_run->check) _run->check->closedAway=YES;
+    [self cleanup:_run terminal:@"failed" message:reason];
+}
 - (BOOL)installInputBlocker {
     BOOL canReuse=NO;
 #if defined(SIFAS_MV_PLAYCOVER)
@@ -452,11 +790,12 @@ static NSString *ELMVReadiness(void) {
     _inputBlocker.backgroundColor=UIColor.clearColor; _inputBlocker.userInteractionEnabled=YES;
     _inputBlocker.accessibilityIdentifier=@"Elichika.MVExport.InputBlocker";
     UILabel *hint=[UILabel new]; hint.translatesAutoresizingMaskIntoConstraints=NO;
-    hint.text=ELMVText(@"Exporting MP4 · Hold the upper-right corner for progress or cancel.",@"MP4 내보내는 중 · 오른쪽 위를 길게 누르면 진행 상황 확인 또는 취소가 가능합니다.",@"MP4を書き出し中 · 右上を長押しすると進行状況の確認やキャンセルができます。");
+    hint.text=ELMVExportHint();
     hint.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     hint.textColor=UIColor.whiteColor; hint.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.65];
     hint.textAlignment=NSTextAlignmentCenter; hint.numberOfLines=0;
     hint.layer.cornerRadius=6; hint.clipsToBounds=YES;
+    _inputHint=hint;
     [_inputBlocker addSubview:hint]; [gameView addSubview:_inputBlocker];
     [NSLayoutConstraint activateConstraints:@[
         [hint.centerXAnchor constraintEqualToAnchor:_inputBlocker.centerXAnchor],
@@ -479,7 +818,7 @@ static NSString *ELMVReadiness(void) {
     // Keep the editor and system sheets visible when an export finishes.
     if (_queueActive || !window.isKeyWindow || window.windowLevel>=UIWindowLevelAlert) return;
 #else
-    if (SIFASMVStandaloneRunOnMac() && (_queueActive || !ElichikaHostShowGame())) return;
+    if (_queueActive || !ElichikaHostShowGame()) return;
 #endif
     _pendingNotice=nil; [_noticeTimer invalidate]; _noticeTimer=nil;
     ElichikaPresentMVExportMenu(ElichikaHostPresenter()); return;
@@ -501,7 +840,7 @@ static NSString *ELMVReadiness(void) {
     }
     NSDictionary *notice=_pendingNotice; _pendingNotice=nil; [_noticeTimer invalidate]; _noticeTimer=nil;
     NSString *message=[NSString stringWithFormat:@"%@\n\n%@",notice[@"message"] ?: @"",
-        ELMVText(@"Hold the upper-right corner for 2 seconds to reopen MP4 export.",@"MP4 내보내기를 다시 열려면 오른쪽 위를 2초간 길게 누르세요.",@"MP4書き出しを再度開くには、右上を2秒間長押ししてください。")];
+        ELMVText(@"Press and hold the upper-right corner to reopen MP4 export.",@"MP4 내보내기를 다시 열려면 오른쪽 위를 길게 누르세요.",@"MP4書き出しを再度開くには、右上を長押ししてください。")];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:ELMVPhase(notice[@"phase"]) message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:ELMVText(@"OK",@"확인",@"OK") style:UIAlertActionStyleDefault handler:nil]];
     [presenter presentViewController:alert animated:YES completion:nil];
@@ -514,7 +853,11 @@ static NSString *ELMVReadiness(void) {
     if (!run) {
         NSMutableDictionary *status=[_lastStatus mutableCopy];
         status[@"readiness"]=ELMVReadiness();
-        if (_completedURL) status[@"completedPath"]=_completedURL.path;
+        if (_completedURL) {
+            status[@"completedPath"]=_completedURL.path;
+            status[@"saving"]=@([_saving containsObject:_completedURL.path]);
+            if ([_lastSave[@"path"] isEqual:_completedURL.path]) status[@"save"]=_lastSave;
+        }
 #if defined(SIFAS_MV_PLAYCOVER)
         if (_queueActive) {
             status[@"busy"]=@YES;
@@ -522,6 +865,7 @@ static NSString *ELMVReadiness(void) {
             [status removeObjectsForKeys:@[@"videoFrames",@"frameCount",@"audioSamples",@"sampleCount",@"message"]];
         }
         if (_queueRegistration) status[@"registering"]=@YES;
+        if (_reserved) status[@"busy"]=@YES;
         NSString *queueMessage=_queueMessage ?: _queueError;
         if (_groupPlan) queueMessage=[NSString stringWithFormat:ELMVText(@"MP4 %lu of %lu",@"MP4 %lu / %lu",@"MP4 %lu / %lu"),
             (unsigned long)MAX(_groupIndex,(NSUInteger)1),(unsigned long)_groupTotal];
@@ -536,6 +880,15 @@ static NSString *ELMVReadiness(void) {
              @"frameCount":@(c.frameCount),@"sampleCount":@(c.audioSampleCount),
              @"codec":c.codec ?: @"",@"width":@(c.width),@"height":@(c.height),@"fps":@(c.fpsNumerator)} mutableCopy];
 #if defined(SIFAS_MV_PLAYCOVER)
+    if (run->renderSize) status[@"renderSize"]=run->renderSize;
+    else if (run->renderRetries.sampleRejected && !run->renderRetries.count && !run->cleaning)
+        status[@"message"]=ELMVText(@"Retrying without extra MSAA. MP4 dimensions stay the same.",
+            @"MSAA 추가 요청 없이 다시 시도합니다. MP4 해상도는 유지됩니다.",
+            @"追加の MSAA を要求せず再試行します。MP4 の解像度は変わりません。");
+    else if (run->renderRetries.count && !run->cleaning)
+        status[@"message"]=ELMVText(@"Retrying at a lower render scale. MP4 dimensions stay the same.",
+            @"렌더링 배율을 낮춰 다시 시도합니다. MP4 해상도는 유지됩니다.",
+            @"描画倍率を下げて再試行します。MP4 の解像度は変わりません。");
     if (_combinedEntry) status[@"message"]=[NSString stringWithFormat:ELMVText(@"Clip %lu of %lu",@"영상 %lu / %lu",@"クリップ %lu / %lu"),
         (unsigned long)_combinedClips.count+1,(unsigned long)_combinedSources.count];
     if (_groupPlan) {
@@ -548,6 +901,26 @@ static NSString *ELMVReadiness(void) {
     return status;
 }
 #if defined(SIFAS_MV_PLAYCOVER)
+- (NSString *)checkObstacle {
+    if (_queueError) return _queueError;
+    if (_run || _queueActive || _queueRegistration) return ELMVText(@"Wait until the current export has finished.",@"현재 내보내기가 끝날 때까지 기다리세요.",@"現在の書き出しが終わるまでお待ちください。");
+    if ([SIFASMVBindingsStatus()[@"quarantined"] boolValue]) return ELMVQueueCheckMessage(@"export.quarantined",nil);
+    if (_queue.count) return ELMVText(@"The export queue still has entries. Export or remove them, then start the device check.",
+                                      @"내보낼 목록에 항목이 남아 있습니다. 내보내거나 삭제한 뒤 기기 점검을 시작하세요.",
+                                      @"書き出しリストに項目が残っています。書き出すか削除してから端末チェックを始めてください。");
+    return nil;
+}
+- (BOOL)reserved { return _reserved; }
+- (void)reserve:(BOOL)reserved { _reserved=reserved; }
+- (void)startCheck:(ELMVCheckExport *)check {
+    check->statusBefore=_lastStatus;
+    NSString *obstacle=[self checkObstacle];
+    if (!obstacle) [self startWidth:1280 height:720 fps:30 codec:@"hevc" bitrate:8000000 queueEntry:nil check:check];
+    if (_run && _run->check==check) return;
+    NSDictionary *status=obstacle ? @{@"phase":@"failed",@"message":obstacle} : _lastStatus;
+    _lastStatus=check->statusBefore;
+    check->finished(status,nil);
+}
 - (void)beginMacExport {
     if (!SIFASMVStandaloneRunOnMac()) return;
     if (!_macExportActivity) {
@@ -571,13 +944,6 @@ static NSString *ELMVReadiness(void) {
     }
 }
 - (void)showQueueNotice {
-#if !defined(ELICHIKA_UNIFIED_MV_EXPORT)
-    if (!SIFASMVStandaloneRunOnMac()) {
-        if (UIApplication.sharedApplication.applicationState==UIApplicationStateActive)
-            ElichikaPresentMVExportMenu(ElichikaHostPresenter());
-        return;
-    }
-#endif
     _pendingNotice=@{};
     [self showPendingNotice];
 }
@@ -604,39 +970,50 @@ static NSString *ELMVReadiness(void) {
     id document=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
     if (![document isKindOfClass:NSDictionary.class] || ![document[@"schema"] isEqual:@1] ||
         ![document[@"entries"] isKindOfClass:NSArray.class]) {
-        _queueError=error.localizedDescription ?: @"The saved MP4 queue could not be read.";
+        _queueError=error.localizedDescription ?: ELMVText(@"The saved MP4 queue could not be read.",@"저장된 MP4 목록을 읽을 수 없습니다.",@"保存済みのMP4リストを読み込めませんでした。");
         return;
     }
     NSMutableArray<NSDictionary *> *entries=[NSMutableArray new];
     NSMutableSet<NSString *> *identifiers=[NSMutableSet new];
     for (id entry in document[@"entries"]) {
-        if (![entry isKindOfClass:NSDictionary.class]) { _queueError=@"The saved MP4 queue contains an invalid entry."; return; }
+        if (![entry isKindOfClass:NSDictionary.class]) { _queueError=ELMVText(@"The saved MP4 queue contains an invalid entry.",@"저장된 MP4 목록에 올바르지 않은 항목이 있습니다.",@"保存済みのMP4リストに無効な項目があります。"); return; }
         NSString *identifier=ELMVQueueIdentifier(entry[@"id"]), *phase=entry[@"phase"];
         int64_t width=0,height=0,fps=0,bitrate=0;
         if (!identifier || ![identifier isEqual:entry[@"id"]] || [identifiers containsObject:identifier] ||
             ![entry[@"selection"] isKindOfClass:NSDictionary.class] || ![entry[@"title"] isKindOfClass:NSString.class] ||
+            (entry[@"supersample"] && ![entry[@"supersample"] isKindOfClass:NSNumber.class]) ||
             (entry[@"combined_sources"] && !ELMVValidCombinedSources(entry[@"combined_sources"],identifier)) ||
             !SIFASMVExportValidFOV(entry[@"fov"]) || ![@[@"waiting",@"completed",@"failed"] containsObject:phase ?: @""] ||
             !ELMVInteger(entry[@"width"],16,INT32_MAX,&width) || !ELMVInteger(entry[@"height"],16,INT32_MAX,&height) ||
             !ELMVInteger(entry[@"fps"],30,120,&fps) || !ELMVInteger(entry[@"bitrate"],1,INT64_MAX,&bitrate) ||
             !ELMVStandaloneVideoValid(NSUInteger(width),NSUInteger(height),int32_t(fps),entry[@"codec"],NSUInteger(bitrate))) {
-            _queueError=@"The saved MP4 queue contains invalid settings.";
+            _queueError=ELMVText(@"The saved MP4 queue contains invalid settings.",@"저장된 MP4 목록에 올바르지 않은 설정이 있습니다.",@"保存済みのMP4リストに無効な設定があります。");
             return;
         }
         [identifiers addObject:identifier];
         NSMutableDictionary *restored=[entry mutableCopy];
         if (ELMVOutputExists(ELMVQueueOutput(exports,entry))) restored[@"phase"]=@"completed";
-        else if ([phase isEqual:@"completed"]) restored[@"phase"]=@"waiting";
+        else if ([phase isEqual:@"completed"] && !ELMVSavedCopy(entry)) restored[@"phase"]=@"waiting";
+        // Receipts are optional. Never let malformed display data prevent queue recovery.
+        const auto receipt=ELMVReadAttempt(restored[@"renderSize"]);
+        if (![restored[@"phase"] isEqual:@"completed"] || ![restored[@"supersample"] boolValue] ||
+            restored[@"combined_sources"] || receipt.file.width!=width || receipt.file.height!=height ||
+            !(receipt.scaled() || (receipt.scene.width==width && receipt.scene.height==height)) ||
+            ![restored[@"renderSize"][@"adjusted"] isKindOfClass:NSNumber.class])
+            [restored removeObjectForKey:@"renderSize"];
         [entries addObject:[restored copy]];
     }
     _queue=[entries copy];
+    // A copy that failed or was interrupted is tried once more at each start.
+    for (NSDictionary *entry in _queue)
+        if ([entry[@"phase"] isEqual:@"completed"] && [entry[@"auto_save"] isEqual:@YES] && !entry[@"saved_file"]) [self saveEntry:entry[@"id"]];
 }
 - (BOOL)writeQueue:(NSArray<NSDictionary *> *)entries {
     if (!_queueFile || _queueError) return NO;
     NSError *error=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"entries":entries} options:0 error:&error];
     if (!data || ![data writeToURL:_queueFile options:NSDataWritingAtomic error:&error]) {
-        _queueMessage=error.localizedDescription ?: @"The MP4 queue could not be saved.";
+        _queueMessage=error.localizedDescription ?: ELMVQueueSaveError();
         return NO;
     }
     _queue=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL][@"entries"];
@@ -650,18 +1027,24 @@ static NSString *ELMVReadiness(void) {
     }];
     if (index!=NSNotFound) {
         NSMutableDictionary *current=[_queue[index] mutableCopy];
+        if (_run && !_combinedEntry) current[@"renderSize"]=_run->renderSize;
         current[@"phase"]=_run ? (_run->cleaning ? @"draining" : _run->phase) : (_combination ? @"combining" : @"opening-mv");
         visible[index]=[current copy];
     }
     return visible;
 }
+- (NSSet<NSString *> *)savingEntries {
+    NSMutableSet<NSString *> *identifiers=[NSMutableSet new];
+    if (_saving.count) for (NSDictionary *entry in _queue)
+        if ([entry[@"phase"] isEqual:@"completed"] && [_saving containsObject:ELMVEntryFile(entry).path ?: @""]) [identifiers addObject:entry[@"id"]];
+    return identifiers;
+}
 - (NSArray<NSURL *> *)queuedOutputs {
-    NSURL *exports=ELMVQueueExports();
     NSMutableArray<NSURL *> *outputs=[NSMutableArray new];
     for (NSDictionary *entry in _queue) {
         if (![entry[@"phase"] isEqual:@"completed"]) continue;
-        NSURL *output=ELMVQueueOutput(exports,entry);
-        if (ELMVOutputExists(output)) [outputs addObject:output];
+        NSURL *output=ELMVEntryFile(entry);
+        if (output) [outputs addObject:output];
     }
     return outputs;
 }
@@ -675,7 +1058,7 @@ static NSString *ELMVReadiness(void) {
     if (_run || _queueActive) return ELMVText(@"Wait until the current export has finished.",@"현재 내보내기가 끝날 때까지 기다리세요.",@"現在の書き出しが終わるまでお待ちください。");
     if (_queueRegistration) return ELMVText(@"The loaded MV is still being checked.",@"불러온 MV를 아직 확인하는 중입니다.",@"読み込んだMVをまだ確認しています。");
     if (!ELMVStandaloneVideoValid(width,height,fps,codec,bitrate)) return ELMVText(@"The export settings are invalid.",@"내보내기 설정이 올바르지 않습니다.",@"書き出し設定が無効です。");
-    _queueRegistration=@{@"width":@(width),@"height":@(height),@"fps":@(fps),@"codec":codec,@"bitrate":@(bitrate)};
+    _queueRegistration=@{@"supersample":@([NSUserDefaults.standardUserDefaults boolForKey:ELMVBestQualityKey]),@"width":@(width),@"height":@(height),@"fps":@(fps),@"codec":codec,@"bitrate":@(bitrate)};
     _queueRegistrationStarted=CFAbsoluteTimeGetCurrent(); _queueRegistrationWaiting=nil;
     _queueMessage=ELMVText(@"Checking the loaded MV…",@"불러온 MV를 확인하는 중…",@"読み込んだMVを確認中…");
     NSString *failure=[self pollQueueRegistration:++_queueRegistrationEpoch];
@@ -700,12 +1083,12 @@ static NSString *ELMVReadiness(void) {
         NSString *cue=SIFASMVBindingsSongSnapshot()[@"cue"];
         NSDictionary *entry=@{@"id":NSUUID.UUID.UUIDString,@"selection":selection,@"fov":fov,@"title":cue ?: @"",
                                @"width":settings[@"width"],@"height":settings[@"height"],@"fps":settings[@"fps"],
-                               @"codec":settings[@"codec"],@"bitrate":settings[@"bitrate"],@"phase":@"waiting"};
+                               @"codec":settings[@"codec"],@"bitrate":settings[@"bitrate"],@"supersample":settings[@"supersample"],@"phase":@"waiting"};
         const CFAbsoluteTime waited=CFAbsoluteTimeGetCurrent()-_queueRegistrationStarted;
         [self endQueueRegistration];
         _queueMessage=nil; // writeQueue reports its own failure here.
         if (![self writeQueue:[_queue arrayByAddingObject:entry]]) {
-            NSString *message=_queueMessage ?: @"The MP4 queue could not be saved.";
+            NSString *message=_queueMessage ?: ELMVQueueSaveError();
             NSLog(@"SIFAS-MV queue: Add to export queue rejected at check queue.save after %.1f s (%@)",waited,message);
             _queueMessage=message;
             return message;
@@ -750,25 +1133,121 @@ static NSString *ELMVReadiness(void) {
 - (void)endQueueRegistration {
     _queueRegistration=nil; _queueRegistrationWaiting=nil; ++_queueRegistrationEpoch;
 }
-- (void)removeQueueEntry:(NSString *)identifier {
-    if (_run || _queueActive || _queueRegistration) return;
-    NSMutableArray *entries=[_queue mutableCopy];
-    for (NSUInteger i=0;i<entries.count;i++) {
-        if (![entries[i][@"id"] isEqual:identifier]) continue;
-        [entries removeObjectAtIndex:i];
-        if ([self writeQueue:entries]) _queueMessage=nil;
-        break;
-    }
+- (NSUInteger)indexOfEntry:(NSString *)identifier {
+    return [_queue indexOfObjectPassingTest:^BOOL(NSDictionary *entry, __unused NSUInteger index, __unused BOOL *stop) {
+        return [entry[@"id"] isEqual:identifier];
+    }];
 }
-- (void)moveQueueEntryUp:(NSString *)identifier {
+- (void)removeQueueEntry:(NSString *)identifier { [self removeQueueEntry:identifier deletingOutput:NO]; }
+- (void)removeQueueEntry:(NSString *)identifier deletingOutput:(BOOL)deleting {
     if (_run || _queueActive || _queueRegistration) return;
-    NSMutableArray *entries=[_queue mutableCopy];
-    for (NSUInteger i=1;i<entries.count;i++) {
-        if (![entries[i][@"id"] isEqual:identifier]) continue;
-        [entries exchangeObjectAtIndex:i withObjectAtIndex:i-1];
-        if ([self writeQueue:entries]) _queueMessage=nil;
-        break;
+    const NSUInteger index=[self indexOfEntry:identifier];
+    if (index==NSNotFound) return;
+    NSDictionary *entry=_queue[index];
+    NSURL *output=ELMVQueueOutput(ELMVQueueExports(),entry);
+    if ([_saving containsObject:output.path]) {
+        _queueMessage=ELMVText(@"Saving a copy…",@"복사본 저장 중…",@"コピーを保存中…");
+        return;
     }
+    NSMutableArray *entries=[_queue mutableCopy];
+    [entries removeObjectAtIndex:index];
+    if (![self writeQueue:entries]) return;
+    _queueMessage=nil; _removedEntry=nil;
+    if (!deleting) { _removedEntry=entry; _removedIndex=index; return; }
+    if ([_completedURL isEqual:output]) _completedURL=nil;
+    dispatch_async(_worker, ^{
+        NSFileManager *files=NSFileManager.defaultManager;
+        [files removeItemAtURL:output error:NULL];
+        [files removeItemAtURL:ELMVReportFile(output) error:NULL];
+        NSURL *folder=output.URLByDeletingLastPathComponent;
+        if ([files contentsOfDirectoryAtPath:folder.path error:NULL].count==0) [files removeItemAtURL:folder error:NULL];
+    });
+}
+- (BOOL)canUndoRemoval { return _removedEntry && !_run && !_queueActive && !_queueRegistration; }
+- (void)undoRemoval {
+    if (![self canUndoRemoval]) return;
+    NSMutableArray *entries=[_queue mutableCopy];
+    if ([self indexOfEntry:_removedEntry[@"id"]]==NSNotFound)
+        [entries insertObject:_removedEntry atIndex:MIN(_removedIndex,entries.count)];
+    if ([self writeQueue:entries]) { _queueMessage=nil; _removedEntry=nil; }
+}
+- (void)moveQueueEntry:(NSString *)identifier by:(NSInteger)distance {
+    if (_run || _queueActive || _queueRegistration) return;
+    const NSUInteger index=[self indexOfEntry:identifier];
+    const NSInteger destination=(NSInteger)index+distance;
+    if (index==NSNotFound || destination<0 || destination>=(NSInteger)_queue.count) return;
+    NSMutableArray *entries=[_queue mutableCopy];
+    [entries exchangeObjectAtIndex:index withObjectAtIndex:(NSUInteger)destination];
+    if ([self writeQueue:entries]) _queueMessage=nil;
+}
+- (NSArray<NSDictionary *> *)repeatCandidates:(NSSet<NSString *> *)selected {
+    if (_run || _queueActive || _queueRegistration || _queueError) return @[];
+    NSMutableArray<NSDictionary *> *sources=[NSMutableArray new];
+    std::vector<elichika::MVRepeatJob> jobs;
+    for (NSDictionary *source in _queue) {
+        const BOOL waiting=[source[@"phase"] isEqual:@"waiting"];
+        if (source[@"combined_sources"] || (!waiting && ![source[@"phase"] isEqual:@"completed"])) continue;
+        if (SIFASMVBindingsQueueSelectionDefect(source[@"selection"])) continue;
+        // Exclude the title, file names and previous save receipts from identity.
+        NSArray *settings=@[source[@"selection"],source[@"fov"],source[@"width"],source[@"height"],
+                            source[@"fps"],source[@"codec"],source[@"bitrate"],@([source[@"supersample"] boolValue])];
+        NSData *key=[NSJSONSerialization dataWithJSONObject:settings options:NSJSONWritingSortedKeys error:NULL];
+        if (!key) continue;
+        jobs.push_back({[source[@"id"] UTF8String],std::string((const char *)key.bytes,key.length),bool(waiting)});
+        [sources addObject:source];
+    }
+    std::set<std::string> ids;
+    for (NSString *identifier in selected) ids.insert(identifier.UTF8String);
+    NSMutableArray *result=[NSMutableArray new];
+    for (size_t index:elichika::mvRepeatIndices(jobs,selected ? &ids : nullptr))
+        [result addObject:sources[index]];
+    return result;
+}
+- (void)repeatCompleted:(NSSet<NSString *> *)selected {
+    NSAssert(NSThread.isMainThread,@"The MP4 queue belongs to main");
+    if (_run || _queueActive || _queueRegistration || _queueError || !selected.count) return;
+    NSArray *sources=[self repeatCandidates:selected];
+    if (sources.count!=selected.count) {
+        _queueMessage=ELMVText(@"The queue changed. Select the MVs again.",@"목록이 변경되었습니다. MV를 다시 선택하세요.",@"リストが変更されました。MVを選び直してください。");
+        return;
+    }
+    NSMutableArray *entries=[_queue mutableCopy];
+    for (NSDictionary *source in sources) {
+        // The Apple picker resolves the saved stage ID against installed stages.
+        // The original MP4, its copies and any in-flight save stay on the old ID.
+        NSDictionary *entry=@{@"id":NSUUID.UUID.UUIDString,@"phase":@"waiting",
+            @"selection":source[@"selection"],@"fov":source[@"fov"],@"title":source[@"title"],
+            @"width":source[@"width"],@"height":source[@"height"],@"fps":source[@"fps"],
+            @"codec":source[@"codec"],@"bitrate":source[@"bitrate"],@"supersample":source[@"supersample"] ?: @NO};
+        [entries addObject:entry];
+    }
+    if ([self writeQueue:entries])
+        _queueMessage=[NSString stringWithFormat:ELMVText(@"Added %lu MVs to the export queue.",@"내보낼 목록에 MV %lu개를 추가했습니다.",@"書き出しリストにMVを%lu件追加しました。"),(unsigned long)sources.count];
+}
+- (void)returnToQueue:(NSString *)identifier {
+    if (_run || _queueActive || _queueRegistration) return;
+    const NSUInteger index=[self indexOfEntry:identifier];
+    if (index==NSNotFound || ![_queue[index][@"phase"] isEqual:@"failed"]) return;
+    NSMutableDictionary *entry=[_queue[index] mutableCopy];
+    entry[@"phase"]=@"waiting"; [entry removeObjectForKey:@"detail"];
+    NSMutableArray *entries=[_queue mutableCopy];
+    entries[index]=[entry copy];
+    if ([self writeQueue:entries]) _queueMessage=nil;
+}
+// Copies the finished MP4 of an entry to the places that are switched on and
+// still miss it. Also the retry after a failed copy.
+- (void)saveEntry:(NSString *)identifier {
+    const NSUInteger index=[self indexOfEntry:identifier];
+    if (index==NSNotFound) return;
+    NSDictionary *entry=_queue[index];
+    if (![entry[@"phase"] isEqual:@"completed"]) return;
+    [self saveOutput:ELMVEntryFile(entry) name:ELMVFileName(ELMVExportFacts(entry)) record:entry entry:identifier];
+}
+// Opening an MV needs the game on the screen.
+- (BOOL)waitsForApp {
+    if (_macBackgroundRender || UIApplication.sharedApplication.applicationState==UIApplicationStateActive) return NO;
+    _continueWhenActive=YES;
+    return YES;
 }
 - (void)startQueue {
     if (_run || _queueActive || _queueRegistration) return;
@@ -802,14 +1281,17 @@ static NSString *ELMVReadiness(void) {
     NSArray<NSDictionary *> *sources=[self combinedSources:identifiers];
     if (!sources)
         return ELMVText(@"Choose at least two different saved MVs.",@"서로 다른 저장 항목을 두 개 이상 고르세요.",@"異なる保存済みMVを2つ以上選んでください。");
-    NSMutableDictionary *entry=[sources.firstObject mutableCopy];
+    NSDictionary *first=sources.firstObject;
+    NSMutableDictionary *entry=[[first dictionaryWithValuesForKeys:
+        @[@"selection",@"fov",@"width",@"height",@"fps",@"codec",@"bitrate"]] mutableCopy];
+    entry[@"supersample"]=first[@"supersample"] ?: @NO;
     entry[@"id"]=NSUUID.UUID.UUIDString;
     entry[@"combined_sources"]=[identifiers copy];
     entry[@"phase"]=@"waiting";
     entry[@"title"]=[NSString stringWithFormat:ELMVText(@"Combined MV · %lu clips",@"합본 MV · %lu개",@"結合MV・%lu本"),(unsigned long)sources.count];
-    if (!ELMVQueueExports()) return @"The export folder is unavailable.";
-    if (![self writeQueue:[_queue arrayByAddingObject:entry]]) return _queueMessage ?: @"The MP4 queue could not be saved.";
-    if (![self beginCombinedEntry:entry sources:sources]) return _queueMessage ?: @"The export folder is unavailable.";
+    if (!ELMVQueueExports()) return ELMVExportFolderError();
+    if (![self writeQueue:[_queue arrayByAddingObject:entry]]) return _queueMessage ?: ELMVQueueSaveError();
+    if (![self beginCombinedEntry:entry sources:sources]) return _queueMessage ?: ELMVExportFolderError();
     return nil;
 }
 // "Combine into MP4s": groups is the builder's ordered list of MP4s, each an
@@ -894,7 +1376,7 @@ static NSString *ELMVReadiness(void) {
             continue;
         }
         // A finished single MP4 is never rendered or overwritten again.
-        if ([entry[@"phase"] isEqual:@"completed"] && ELMVOutputExists(ELMVQueueOutput(ELMVQueueExports(),entry))) {
+        if ([entry[@"phase"] isEqual:@"completed"] && ELMVEntryFile(entry)) {
             _groupSkipped++;
             [_groupSkippedNumbers addObject:@(_groupIndex)];
             NSLog(@"SIFAS-MV queue: MP4 #%lu of %lu skipped; its single MV is already exported",(unsigned long)_groupIndex,(unsigned long)_groupTotal);
@@ -969,7 +1451,7 @@ static NSString *ELMVReadiness(void) {
 }
 - (BOOL)beginCombinedEntry:(NSDictionary *)entry sources:(NSArray<NSDictionary *> *)sources {
     NSURL *exports=ELMVQueueExports();
-    if (!exports) { _queueMessage=@"The export folder is unavailable."; return NO; }
+    if (!exports) { _queueMessage=ELMVExportFolderError(); return NO; }
     _combinedEntry=entry;
     _combinedSources=[sources copy];
     _combinedClips=[NSMutableArray new];
@@ -982,10 +1464,13 @@ static NSString *ELMVReadiness(void) {
 - (void)openNextQueueEntry {
     if (!_queueActive || _queueCancelled || _run || _queueEntryID) return;
     NSDictionary *next=nil;
+    const BOOL joins=_combinedEntry && _combinedClips.count==_combinedSources.count;
+    if (!(joins && SIFASMVStandaloneRunOnMac()) && [self waitsForApp]) return;
     if (_combinedEntry) {
-        if (_combinedClips.count==_combinedSources.count) { [self assembleCombinedQueue]; return; }
+        if (joins) { [self assembleCombinedQueue]; return; }
         NSMutableDictionary *source=[_combinedSources[_combinedClips.count] mutableCopy];
         source[@"id"]=_combinedEntry[@"id"];
+        source[@"supersample"]=_combinedEntry[@"supersample"] ?: @NO;
         for (NSString *key in @[@"width",@"height",@"fps",@"codec",@"bitrate"]) source[key]=_combinedEntry[key];
         next=source;
     } else if (_groupSingleID) {
@@ -1026,14 +1511,14 @@ static NSString *ELMVReadiness(void) {
         return;
     }
     if (![self installInputBlocker]) {
-        [self finishQueueEntry:@"failed" message:@"The game window is unavailable." output:nil safe:NO];
+        [self finishQueueEntry:@"failed" message:ELMVText(@"The game window is unavailable.",@"게임 화면을 사용할 수 없습니다.",@"ゲーム画面を使用できません。") output:nil safe:NO];
         return;
     }
     [self beginMacExport];
     NSString *error=nil;
     _queueFOV=SIFASMVExportApplyFOV(next[@"fov"],&error);
     if (!_queueFOV) {
-        [self finishQueueEntry:@"failed" message:error ?: @"The queued FOV could not be applied." output:nil safe:NO];
+        [self finishQueueEntry:@"failed" message:error ?: ELMVText(@"The queued FOV could not be applied.",@"저장된 FOV를 적용하지 못했습니다.",@"保存済みの画角を適用できませんでした。") output:nil safe:NO];
         return;
     }
     void (^ready)(NSString *)=^(NSString *reason) {
@@ -1052,7 +1537,7 @@ static NSString *ELMVReadiness(void) {
                 NSLog(@"SIFAS-MV queue: queued live %@ stage %@ did not open: %@",selection[@"live_master_id"],selection[@"stage_id"],
                       reason.length ? reason : (loaded ? @"the loaded MV differs from the queued selection" :
                       [NSString stringWithFormat:@"check %@ (%@)",check,detail ?: @""]));
-                [self finishQueueEntry:@"failed" message:reason.length ? reason : @"The loaded MV differs from the queued selection." output:nil safe:NO];
+                [self finishQueueEntry:@"failed" message:reason.length ? reason : ELMVText(@"The loaded MV differs from the queued selection.",@"불러온 MV가 목록에 저장된 선택과 다릅니다.",@"読み込まれたMVがリストに保存した選択と異なります。") output:nil safe:NO];
                 return;
             }
             [self startWidth:[next[@"width"] unsignedIntegerValue] height:[next[@"height"] unsignedIntegerValue]
@@ -1063,8 +1548,15 @@ static NSString *ELMVReadiness(void) {
     // entry; a selection read from live game state always reopens it.
     if ([SIFASMVBindingsQueueSelection() isEqualToDictionary:selection]) ready(nil);
     else if (!SIFASMVBindingsQueueOpen(selection,ready)) {
-        [self finishQueueEntry:@"failed" message:@"The game could not open the queued MV." output:nil safe:NO];
+        [self finishQueueEntry:@"failed" message:ELMVText(@"The game could not open the queued MV.",@"게임에서 목록의 MV를 열지 못했습니다.",@"ゲームでリストのMVを開けませんでした。") output:nil safe:NO];
     }
+}
+- (void)setPhase:(NSString *)phase detail:(NSString *)message entry:(NSMutableDictionary *)entry {
+    entry[@"phase"]=phase;
+    entry[@"detail"]=[phase isEqual:@"failed"] ? message : nil;
+    if (![phase isEqual:@"completed"]) return;
+    [entry removeObjectsForKeys:@[@"saved_file",@"saved_folder",@"saved_photos",@"save_error"]];
+    entry[@"auto_save"]=ELMVSavesFiles() ? @YES : nil;
 }
 - (void)finishQueueEntry:(NSString *)phase message:(NSString *)message output:(NSURL *)output safe:(BOOL)safe {
     if (!_queueActive || !_queueEntryID) return;
@@ -1073,12 +1565,21 @@ static NSString *ELMVReadiness(void) {
     NSString *identifier=_queueEntryID;
     _queueEntryID=nil; ++_queueEpoch;
     const BOOL completed=[phase isEqual:@"completed"] && ELMVOutputExists(output);
+    const BOOL restart=_restartEntry && !completed && safe && restoreOK && !_queueCancelled;
+    _restartEntry=NO;
+    if (restart) {
+        _restartNote=ELMVText(@"This MV started again because the app left the screen for too long.",
+                              @"앱이 오래 화면을 벗어나 이 MV를 처음부터 다시 내보냅니다.",
+                              @"アプリが長く画面を離れたため、このMVを最初から書き出し直しています。");
+        [self openNextQueueEntry];
+        return;
+    }
     if (_combinedEntry) {
         if (completed && safe && restoreOK && !_queueCancelled) {
             [_combinedClips addObject:output];
             dispatch_async(dispatch_get_main_queue(), ^{ [self openNextQueueEntry]; });
         } else {
-            if (!restoreOK) message=@"The game FOV could not be restored. The rest of the queue is on hold.";
+            if (!restoreOK) message=ELMVFOVRestoreError();
             if (_groupPlan && !restoreOK) _groupHaltReason=message;
             [self finishCombinedQueueWithOutput:nil message:message];
         }
@@ -1086,23 +1587,23 @@ static NSString *ELMVReadiness(void) {
     }
     NSString *storedPhase=completed ? @"completed" : (_queueCancelled ? @"waiting" : @"failed");
     NSMutableArray *entries=[_queue mutableCopy];
-    NSUInteger index=[_queue indexOfObjectPassingTest:^BOOL(NSDictionary *entry, __unused NSUInteger index, __unused BOOL *stop) {
-        return [entry[@"id"] isEqual:identifier];
-    }];
+    NSUInteger index=[self indexOfEntry:identifier];
     BOOL saved=NO;
     if (index!=NSNotFound) {
         NSMutableDictionary *entry=[_queue[index] mutableCopy];
-        entry[@"phase"]=storedPhase;
+        entry[@"renderSize"]=completed && [entry[@"supersample"] boolValue] ? _lastStatus[@"renderSize"] : nil;
+        [self setPhase:storedPhase detail:message entry:entry];
         entries[index]=[entry copy];
         saved=[self writeQueue:entries];
+        if (saved && completed) [self saveEntry:identifier];
     }
     if (_groupSingleID) {
         // One MP4 of a grouped run ended; the run continues with the next one
         // unless this ended the way that stops the ordinary queue.
         _groupSingleID=nil;
-        if (!restoreOK) message=@"The game FOV could not be restored. The rest of the queue is on hold.";
+        if (!restoreOK) message=ELMVFOVRestoreError();
         if (!restoreOK) _groupHaltReason=message;
-        else if (!saved) _groupHaltReason=_queueMessage ?: @"The MP4 queue could not be saved.";
+        else if (!saved) _groupHaltReason=_queueMessage ?: ELMVQueueSaveError();
         [self recordGroupResult:completed message:message];
         [self scheduleNextGroup];
         return;
@@ -1112,7 +1613,7 @@ static NSString *ELMVReadiness(void) {
         return;
     }
     _queueActive=NO;
-    if (!restoreOK) _queueMessage=@"The game FOV could not be restored. The rest of the queue is on hold.";
+    if (!restoreOK) _queueMessage=ELMVFOVRestoreError();
     else if (saved) _queueMessage=message;
     [self removeInputBlocker];
     [self endMacExport];
@@ -1127,7 +1628,7 @@ static NSString *ELMVReadiness(void) {
     [folder getResourceValue:&symlink forKey:NSURLIsSymbolicLinkKey error:NULL];
     NSError *error=nil;
     if (!output || symlink.boolValue || ![fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error]) {
-        [self finishCombinedQueueWithOutput:nil message:error.localizedDescription ?: @"The combined MP4 destination is unavailable."];
+        [self finishCombinedQueueWithOutput:nil message:error.localizedDescription ?: ELMVText(@"The combined MP4 destination is unavailable.",@"합본 MP4를 저장할 위치를 사용할 수 없습니다.",@"結合MP4の保存先を使用できません。")];
         return;
     }
     _queueEntryID=_combinedEntry[@"id"];
@@ -1142,11 +1643,20 @@ static NSString *ELMVReadiness(void) {
     _combination=[ELMVMP4Combination combineSources:[_combinedClips copy] outputURL:output workerQueue:_worker
         callbackQueue:dispatch_get_main_queue() completion:^(NSURL *result, NSError *failure) {
             if (!_combinedEntry || _queueEpoch!=epoch) return;
+            const BOOL again=_combinationInterrupted && !result && !_combinedCancelReason;
+            _combinationInterrupted=NO;
+            if (again) {
+                // All clips are still there: join them once the app is back.
+                _combination=nil; _queueEntryID=nil; ++_queueEpoch;
+                [self openNextQueueEntry];
+                return;
+            }
             NSString *reason=_combinedCancelReason ?: failure.localizedDescription;
             [self finishCombinedQueueWithOutput:result message:reason];
         }];
     if (!moreGroups) [self endMacBackgroundRender];
-    if (!_combination) [self finishCombinedQueueWithOutput:nil message:@"The combined MP4 could not be started."];
+    if (_combination) [self holdScreen];
+    else [self finishCombinedQueueWithOutput:nil message:ELMVText(@"The combined MP4 could not be started.",@"합본 MP4 작업을 시작하지 못했습니다.",@"MP4の結合を開始できませんでした。")];
 }
 - (void)finishCombinedQueueWithOutput:(NSURL *)output message:(NSString *)message {
     if (!_combinedEntry) return;
@@ -1157,7 +1667,7 @@ static NSString *ELMVReadiness(void) {
     NSString *identifier=_combinedEntry[@"id"];
     for (NSUInteger i=0;i<entries.count;i++) if ([entries[i][@"id"] isEqual:identifier]) {
         NSMutableDictionary *entry=[entries[i] mutableCopy];
-        entry[@"phase"]=phase;
+        [self setPhase:phase detail:message entry:entry];
         entries[i]=[entry copy];
         break;
     }
@@ -1167,12 +1677,22 @@ static NSString *ELMVReadiness(void) {
     const BOOL saved=[self writeQueue:entries];
     if (saved) _queueMessage=notice;
     else if (complete) _queue=[entries copy]; // The finalized file also lets loadQueue recover this result.
+    if (complete) {
+        NSArray<NSURL *> *clips=[_combinedClips copy];
+        if (clips.count) dispatch_async(_worker, ^{
+            NSMutableString *report=[NSMutableString new];
+            for (NSURL *clip in clips) [report appendString:[NSString stringWithContentsOfURL:ELMVReportFile(clip) encoding:NSUTF8StringEncoding error:NULL] ?: @""];
+            if (report.length) [report writeToURL:ELMVReportFile(expected) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        });
+        [self saveEntry:identifier];
+    }
+    [self releaseScreen];
     NSURL *scratch=_combinedDirectory;
     if (scratch) dispatch_async(_worker, ^{ [NSFileManager.defaultManager removeItemAtURL:scratch error:NULL]; });
     _combinedEntry=nil; _combinedSources=nil; _combinedClips=nil; _combinedDirectory=nil;
-    _combination=nil; _combinedCancelReason=nil; _queueEntryID=nil; ++_queueEpoch;
+    _combination=nil; _combinedCancelReason=nil; _combinationInterrupted=NO; _queueEntryID=nil; ++_queueEpoch;
     if (_groupPlan) {
-        if (!saved && !_groupHaltReason) _groupHaltReason=_queueMessage ?: @"The MP4 queue could not be saved.";
+        if (!saved && !_groupHaltReason) _groupHaltReason=_queueMessage ?: ELMVQueueSaveError();
         [self recordGroupResult:complete message:notice];
         [self scheduleNextGroup];
         return;
@@ -1185,22 +1705,22 @@ static NSString *ELMVReadiness(void) {
 }
 #endif
 - (void)watch:(NSTimer *)timer {
-#if defined(SIFAS_MV_PLAYCOVER)
     (void)timer;
     ELMVExportRun *run=_run;
     if (!run || run->cleaning) return;
+    if (_screen.check(UIApplication.sharedApplication.idleTimerDisabled)) UIApplication.sharedApplication.idleTimerDisabled=YES;
+    const int64_t total=run->configuration.frameCount, done=run->videoCount.load();
+    if (total>0 && done>0) _inputHint.text=[NSString stringWithFormat:@"%.0f%% · %@",100.0*done/total,ELMVExportHint()];
+#if defined(SIFAS_MV_PLAYCOVER)
     if (run->queueFOVSnapshot &&
         ![SIFASMVExportCaptureFOV() isEqualToDictionary:run->queueFOVSnapshot]) {
-        [self fail:@"The game FOV changed during the queued export." run:run];
+        [self fail:ELMVText(@"The game FOV changed during the queued export.",@"목록을 내보내는 동안 게임 FOV가 변경되었습니다.",@"リストの書き出し中にゲームの画角が変更されました。") run:run];
         return;
     }
     if (!_macExportActivity || !_macBackgroundRender || ![run->phase isEqual:@"rendering"] ||
         (UIApplication.sharedApplication.applicationState==UIApplicationStateActive &&
          !SIFASMVBindingsMacBackgroundRenderFallbackActive())) {
         run->macNoRenderProgressSince=0;
-#if !defined(ELICHIKA_UNIFIED_MV_EXPORT)
-        return;
-#endif
     } else {
         const NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
         const double progress=run->lastProgress.load();
@@ -1214,15 +1734,105 @@ static NSString *ELMVReadiness(void) {
         }
         return;
     }
-#else
-    ELMVExportRun *run=_run;
-    if (!run || run->cleaning) return;
 #endif
-#if !defined(SIFAS_STANDALONE)
-    const double idle=CFAbsoluteTimeGetCurrent()-run->lastProgress.load();
-    const double limit=run->preparePending ? 180.0 : ([run->phase isEqual:@"finalizing"] ? 120.0 : 45.0);
-    if (idle>limit) [self fail:[NSString stringWithFormat:ELMVText(@"No export progress for %.0f seconds. The last native stage was %@.",@"%.0f초 동안 내보내기가 진행되지 않았습니다. 마지막 네이티브 단계: %@.",@"%.0f秒間、書き出しが進行していません。最後のネイティブ処理段階: %@。"),limit,SIFASMVBindingsStatus()[@"phase"] ?: @"unknown"] run:run];
+    // The game does not render while an iPhone or iPad app is inactive.
+    const BOOL working=ELMVRunsOnMac() || UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    const double limit=elichika::mvStallLimit(run->preparePending,[run->phase isEqual:@"finalizing"]);
+    if (run->stall.update(run->lastProgress.load(),CFAbsoluteTimeGetCurrent(),working)>limit)
+        [self fail:[NSString stringWithFormat:ELMVText(@"No export progress for %.0f seconds. The last native stage was %@.",@"%.0f초 동안 내보내기가 진행되지 않았습니다. 마지막 네이티브 단계: %@.",@"%.0f秒間、書き出しが進行していません。最後のネイティブ処理段階: %@。"),limit,SIFASMVBindingsStatus()[@"phase"] ?: @"unknown"] run:run];
+}
+// Run on main for every attempt, including after Unity has released the
+// previous targets. The queued selection and the original scene must still match.
+- (void)prepareRenderer:(ELMVExportRun *)run song:(NSDictionary *)song identity:(int64_t)sceneIdentity
+              selection:(NSDictionary *)selection fov:(NSDictionary *)fov queued:(BOOL)queued
+            supersample:(bool)supersample rate:(uint32_t)simulationHz ready:(dispatch_block_t)ready {
+    if (_run!=run || run->cleaning || run->stopped.load()) return;
+    if (run->renderRetries.retrying() && !ELMVRunsOnMac() &&
+        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+            [self prepareRenderer:run song:song identity:sceneIdentity selection:selection fov:fov
+                         queued:queued supersample:supersample rate:simulationHz ready:ready];
+        });
+        return;
+    }
+    const NSUInteger width=run->configuration.width,height=run->configuration.height;
+    const int32_t fps=run->configuration.fpsNumerator;
+    NSDictionary *fresh=SIFASMVBindingsSongSnapshot(); int64_t freshIdentity=0;
+    if (!ELMVInteger(fresh[@"scene_identity"],INT32_MIN,INT32_MAX,&freshIdentity) || !freshIdentity || freshIdentity!=sceneIdentity ||
+        ![fresh[@"sheet"] isEqual:song[@"sheet"]] || ![fresh[@"cue"] isEqual:song[@"cue"]]) {
+        [self fail:ELMVText(@"The loaded MV changed during export preparation. Open the intended MV and start again.",@"내보내기를 준비하는 동안 MV가 변경되었습니다. 원하는 MV를 열고 다시 시작하세요.",@"書き出しの準備中にMVが変更されました。目的のMVを開いて再度開始してください。") run:run]; return;
+    }
+#if defined(SIFAS_MV_PLAYCOVER)
+    if ((queued || run->renderRetries.retrying()) &&
+        (((queued || selection) && ![SIFASMVBindingsQueueSelection() isEqualToDictionary:selection]) ||
+         ((queued || fov) && ![SIFASMVExportCaptureFOV() isEqualToDictionary:fov]))) {
+        [self fail:ELMVText(@"The selected MV or FOV changed during export preparation.",@"내보내기를 준비하는 동안 선택한 MV 또는 FOV가 변경되었습니다.",@"書き出しの準備中に選択したMVまたは画角が変更されました。") run:run];
+        return;
+    }
 #endif
+    run->phase=@"snapshot-and-freeze"; run->bindingsActive=YES;
+    const uint64_t available=supersample ? ELMVAvailableMemory() : UINT64_MAX;
+    const uint64_t prior=supersample ? ELMVRecovery().previous.ceiling(width,height) : UINT64_MAX;
+    const uint64_t limit=run->renderRetries.ceiling(prior);
+    uint32_t applied=0,panels=0;
+    SIFASMVBindingConfiguration binding={(uint32_t)width,(uint32_t)height,simulationHz,(uint32_t)fps,supersample,available,limit,0,&applied,0,&panels};
+    const auto memory=NSProcessInfo.processInfo.physicalMemory;
+    const auto plan=elichika::mvExportPlan(binding.width,binding.height,supersample,memory,available,limit);
+    if (supersample && !run->renderRetries.retrying() && !ELMVRecovery().previous.avoidSamples(width,height)) {
+        binding.sampleSupport=ELMVSupportedSamples(_gameWindow);
+        binding.samples=elichika::mvSamples(plan,binding.sampleSupport,memory,available);
+    }
+    const BOOL adjusted=elichika::mvExportPlan(binding.width,binding.height,supersample,memory,available,prior).width<
+        elichika::mvExportPlan(binding.width,binding.height,supersample,memory,available).width;
+    NSMutableDictionary *facts=[run->facts mutableCopy];
+    facts[@"renderWidth"]=@(plan.width); facts[@"renderHeight"]=@(plan.height);
+    facts[@"supersample"]=@(supersample);
+    facts[@"reducedAfterInterruption"]=@(adjusted);
+    facts[@"targetRetries"]=@(run->renderRetries.count);
+    facts[@"msaaRetry"]=@(run->renderRetries.sampleRejected);
+    facts[@"msaaRequested"]=@(binding.samples);
+    run->facts=[facts copy];
+    if (supersample && plan.valid()) {
+        run->renderSize=@{@"width":@(width),@"height":@(height),@"renderWidth":@(plan.width),
+                          @"renderHeight":@(plan.height),@"adjusted":@(adjusted),
+                          @"targetRetry":@(run->renderRetries.count>0),@"msaa":@(binding.samples)};
+        ELMVBeginScaledRender(run->renderSize);
+    }
+    SIFASMVBindingCallbacks callbacks={(__bridge void *)run,ELMVNext,ELMVFrame,ELMVFailed}; NSError *error=nil;
+    if (!SIFASMVBindingsBegin(binding,callbacks,&error)) {
+        if (_run!=run || run->cleaning || run->stopped.load()) return;
+        const elichika::MVRenderAttempt attempt={{binding.width,binding.height},plan,binding.samples};
+        if (supersample && [error.domain isEqual:@"ElichikaMV"] &&
+            ((error.code==SIFASMVSampleTargetRefused && run->renderRetries.dropSamples(attempt)) ||
+             (error.code==SIFASMVScaledTargetRefused && run->renderRetries.lower(attempt)))) {
+            // The adapter already restored Unity. Keep this run's queue row,
+            // file and clock. Audio and the writer have not been started.
+            run->bindingsActive=NO;
+            ELMVEndScaledRender();
+            run->renderSize=nil;
+            run->lastProgress=CFAbsoluteTimeGetCurrent();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+                [self prepareRenderer:run song:song identity:sceneIdentity selection:selection fov:fov
+                             queued:queued supersample:supersample rate:simulationHz ready:ready];
+            });
+            return;
+        }
+        [self fail:error.localizedDescription ?: ELMVText(@"The native MV scene rejected offline rendering.",@"MV 장면에서 오프라인 렌더링을 시작할 수 없습니다.",@"MVシーンでオフラインレンダリングを開始できません。") run:run]; return;
+    }
+    if (run->cleaning) return;
+    // A reused texture or unavailable binding keeps the game's own settings.
+    // Do not display a sampling request that was never sent to Unity.
+    if (applied!=binding.samples && run->renderSize) {
+        NSMutableDictionary *receipt=[run->renderSize mutableCopy];
+        receipt[@"msaa"]=@(applied);
+        run->renderSize=[receipt copy];
+        ELMVEndScaledRender();
+        ELMVBeginScaledRender(run->renderSize);
+    }
+    facts[@"msaaConfigured"]=@(applied);
+    facts[@"splitMsaaConfigured"]=@(panels);
+    run->facts=[facts copy];
+    ready();
 }
 - (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec {
     const NSUInteger base=MIN(width,height)>=2160 ? 48000000 : (MIN(width,height)>=1080 ? 16000000 : 8000000);
@@ -1230,6 +1840,9 @@ static NSString *ELMVReadiness(void) {
 }
 - (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate {
     [self startWidth:width height:height fps:fps codec:codec bitrate:bitrate queueEntry:nil];
+}
+- (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate queueEntry:(NSDictionary *)entry {
+    [self startWidth:width height:height fps:fps codec:codec bitrate:bitrate queueEntry:entry check:nil];
 }
 - (void)rejectStart:(NSString *)message queueEntry:(NSDictionary *)entry {
     _lastStatus=@{@"phase":@"failed",@"busy":@NO,@"message":message};
@@ -1239,8 +1852,11 @@ static NSString *ELMVReadiness(void) {
     (void)entry;
 #endif
 }
-- (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate queueEntry:(NSDictionary *)entry {
+- (void)startWidth:(NSUInteger)width height:(NSUInteger)height fps:(int32_t)fps codec:(NSString *)codec bitrate:(NSUInteger)bitrate queueEntry:(NSDictionary *)entry check:(ELMVCheckExport *)check {
     NSAssert(NSThread.isMainThread,@"MV start belongs to main");
+    // Legacy queue entries and device checks always retain the original render path.
+    const bool supersample=!check && (entry ? [entry[@"supersample"] boolValue] :
+                                       [NSUserDefaults.standardUserDefaults boolForKey:ELMVBestQualityKey]);
     if (_run) return;
 #if defined(SIFAS_MV_PLAYCOVER)
     if (_queueActive!=(entry!=nil) || (entry && ![_queueEntryID isEqual:entry[@"id"]])) return;
@@ -1258,16 +1874,19 @@ static NSString *ELMVReadiness(void) {
     }
 #if defined(SIFAS_MV_PLAYCOVER)
     if (!ELMVStandaloneVideoValid(width,height,fps,codec,bitrate)) {
-        [self rejectStart:@"Use positive even pixel dimensions (minimum 16), a representable RGBA frame, 30/60/120 FPS and a positive bitrate." queueEntry:entry];
+        [self rejectStart:ELMVText(@"Use positive even pixel dimensions (minimum 16), a representable RGBA frame, 30/60/120 FPS and a positive bitrate.",
+                                   @"너비와 높이는 16 이상의 짝수 픽셀이어야 하며, 30/60/120 FPS와 0보다 큰 비트레이트를 사용하세요.",
+                                   @"幅と高さは16以上の偶数ピクセル、フレームレートは30/60/120 FPS、ビットレートは正の値を指定してください。") queueEntry:entry];
         return;
     }
     const uint32_t simulationHz=uint32_t(MAX(60,fps));
 #else
-    if (![@[@30,@60] containsObject:@(fps)] || ![@[@720,@1080,@2160] containsObject:@(MIN(width,height))] ||
+    if (![@[@30,@60] containsObject:@(fps)] || !elichika::mvPresetEdge(MIN(width,height)) ||
         width>4096 || height>4096 || ![@[@"hevc",@"h264"] containsObject:codec]) return;
     const uint32_t simulationHz=60;
 #endif
-    ELMVExportRun *run=[ELMVExportRun new]; run->generation=++_generation;
+    milliseconds=elichika::mvExportLength(milliseconds,check ? unsigned(check->seconds) : 0);
+    ELMVExportRun *run=[ELMVExportRun new]; run->generation=++_generation; run->check=check;
     run->queueEntryID=entry[@"id"];
     run->queueFOVSnapshot=entry[@"fov"];
 #if defined(SIFAS_MV_PLAYCOVER)
@@ -1275,22 +1894,28 @@ static NSString *ELMVReadiness(void) {
         NSString *name=[NSString stringWithFormat:@"Clip-%lu",(unsigned long)_combinedClips.count+1];
         run->combinedClipDirectory=[_combinedDirectory URLByAppendingPathComponent:name isDirectory:YES];
     }
+    run->message=_restartNote ?: @""; _restartNote=nil;
+    NSDictionary *loaded=entry[@"selection"] ?: SIFASMVBindingsQueueSelectionChecked(NULL,NULL,NULL);
+    NSDictionary *bounds=entry[@"fov"] ?: SIFASMVExportCaptureFOV();
+#else
+    NSDictionary *loaded=nil, *bounds=nil;
 #endif
+    run->facts=ELMVExportFacts(@{@"title":song[@"cue"],@"selection":loaded ?: @{},@"fov":bounds ?: @{},
+        @"width":@(width),@"height":@(height),@"fps":@(fps),@"codec":codec,@"bitrate":@(bitrate)});
     ELMVEncoderConfiguration *c=[ELMVEncoderConfiguration new];
     c.width=width; c.height=height; c.fpsNumerator=fps; c.fpsDenominator=1;
     c.frameCount=(milliseconds*fps+999)/1000; c.codec=codec;
     c.videoBitRate=bitrate; c.audioBitRate=192000;
     run->configuration=c; run->clock=std::make_unique<elichika::MVExportClock>(c.frameCount,fps,simulationHz,run->generation);
-    _run=run;
+    _run=run; if (!check) _lastSave=nil;
     _pendingNotice=nil; [_noticeTimer invalidate]; _noticeTimer=nil;
     _watchdog=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(watch:) userInfo:nil repeats:YES];
     if (![self installInputBlocker]) {
         [self fail:ELMVText(@"The game window is unavailable. Reopen the MV and try again.",@"게임 화면을 사용할 수 없습니다. MV를 다시 열고 시도하세요.",@"ゲーム画面を使用できません。MVを開き直してお試しください。") run:run]; return;
     }
+    [self holdScreen];
 #if defined(SIFAS_MV_PLAYCOVER)
     [self beginMacExport];
-#endif
-#if defined(SIFAS_MV_PLAYCOVER)
     NSString *trustedRoot=ELMVExportDataRoot();
 #else
     NSString *trustedRoot=ElichikaHostConfiguration()[@"data_root"];
@@ -1333,14 +1958,14 @@ static NSString *ELMVReadiness(void) {
                 else if (run->queueEntryID) queuedOutput=ELMVQueueOutput(exports,entry);
 #endif
                 NSURL *directory=queuedOutput ? queuedOutput.URLByDeletingLastPathComponent :
-                    [exports URLByAppendingPathComponent:[@"MV-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+                    [exports URLByAppendingPathComponent:check ? check->folder : [@"MV-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
                 NSError *error=nil;
                 BOOL isExistingDirectory=NO;
                 if (queuedOutput && [fm fileExistsAtPath:directory.path isDirectory:&isExistingDirectory]) {
                     NSNumber *symlink=nil;
                     [directory getResourceValue:&symlink forKey:NSURLIsSymbolicLinkKey error:NULL];
                     if (!isExistingDirectory || symlink.boolValue || [fm fileExistsAtPath:queuedOutput.path])
-                        failure=@"The queued MP4 destination is already occupied.";
+                        failure=ELMVText(@"The queued MP4 destination is already occupied.",@"목록의 MP4를 저장할 위치에 이미 파일이 있습니다.",@"リストのMP4の保存先に既にファイルがあります。");
                 } else if (![fm createDirectoryAtURL:directory withIntermediateDirectories:run->combinedClipDirectory!=nil attributes:nil error:&error])
                     failure=error.localizedDescription;
                 if (!failure) {
@@ -1351,55 +1976,43 @@ static NSString *ELMVReadiness(void) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (_run!=run || run->stopped.load()) return;
                 if (failure) { [self fail:failure run:run]; return; }
-                NSDictionary *fresh=SIFASMVBindingsSongSnapshot(); int64_t freshIdentity=0;
-                if (!ELMVInteger(fresh[@"scene_identity"],INT32_MIN,INT32_MAX,&freshIdentity) || !freshIdentity || freshIdentity!=sceneIdentity ||
-                    ![fresh[@"sheet"] isEqual:song[@"sheet"]] || ![fresh[@"cue"] isEqual:song[@"cue"]]) {
-                    [self fail:ELMVText(@"The loaded MV changed during export preparation. Open the intended MV and start again.",@"내보내기를 준비하는 동안 MV가 변경되었습니다. 원하는 MV를 열고 다시 시작하세요.",@"書き出しの準備中にMVが変更されました。目的のMVを開いて再度開始してください。") run:run]; return;
-                }
-#if defined(SIFAS_MV_PLAYCOVER)
-                if (entry && (![SIFASMVBindingsQueueSelection() isEqualToDictionary:entry[@"selection"]] ||
-                              ![SIFASMVExportCaptureFOV() isEqualToDictionary:entry[@"fov"]])) {
-                    [self fail:@"The selected MV or FOV changed during export preparation." run:run];
-                    return;
-                }
-#endif
-                run->phase=@"snapshot-and-freeze"; run->bindingsActive=YES;
-                SIFASMVBindingConfiguration binding={(uint32_t)width,(uint32_t)height,simulationHz,(uint32_t)fps};
-                SIFASMVBindingCallbacks callbacks={(__bridge void *)run,ELMVNext,ELMVFrame,ELMVFailed}; NSError *error=nil;
-                if (!SIFASMVBindingsBegin(binding,callbacks,&error)) {
-                    [self fail:error.localizedDescription ?: ELMVText(@"The native MV scene rejected offline rendering.",@"MV 장면에서 오프라인 렌더링을 시작할 수 없습니다.",@"MVシーンでオフラインレンダリングを開始できません。") run:run]; return;
-                }
-                if (run->cleaning) return;
-                run->phase=@"preparing-song"; run->preparePending=YES; run->lastProgress=CFAbsoluteTimeGetCurrent();
-                NSDictionary *request=@{@"schema":@1,@"song":song,@"video":@{@"frame_count":@(c.frameCount),@"fps_numerator":@(fps),@"fps_denominator":@1}};
-                ELMVAudioCall(@"mv_export_audio_prepare",request,^(NSDictionary *reply) {
-                    run->preparePending=NO;
-                    if (_run!=run) return;
-                    if (run->cleaning) { [self finishCleanup:run]; return; }
-                    NSDictionary *manifest=[reply[@"manifest"] isKindOfClass:NSDictionary.class] ? reply[@"manifest"] : nil;
-                    NSString *identifier=[reply[@"session_id"] isKindOfClass:NSString.class] ? reply[@"session_id"] : nil;
-                    int64_t rate=0, channels=0, count=0;
-                    if (![reply[@"ok"] boolValue] || !identifier.length || ![[NSUUID alloc] initWithUUIDString:identifier] ||
-                        !ELMVInteger(manifest[@"sampleRate"],44100,48000,&rate) || (rate!=44100 && rate!=48000) ||
-                        !ELMVInteger(manifest[@"channels"],1,2,&channels) || !ELMVInteger(manifest[@"sampleCount"],1,100000000,&count)) {
-                        // Closing without an ID also disposes a malformed owned prepare result.
-                        [self fail:[reply[@"ok"] boolValue] ? ELMVText(@"The native song preparation returned an invalid PCM manifest.",@"음원 준비 결과의 PCM 정보가 올바르지 않습니다.",@"楽曲の準備で無効なPCM情報が返されました。") : ELMVReplyError(reply) run:run]; return;
-                    }
-                    run->audioSession=identifier; c.audioSampleRate=(int32_t)rate; c.audioChannels=(NSUInteger)channels; c.audioSampleCount=count;
-                    run->phase=@"starting-encoder"; run->lastProgress=CFAbsoluteTimeGetCurrent();
-                    dispatch_async(_worker, ^{
-                        if (run->stopped.load()) return;
-                        NSError *writerError=nil;
-                        run->encoder=[ELMVEncoder encoderWithConfiguration:c outputURL:run->output error:&writerError];
-                        const BOOL created=run->encoder!=nil;
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (_run!=run || run->stopped.load()) return;
-                            if (!created) { [self fail:writerError.localizedDescription ?: ELMVText(@"The requested MP4 encoder is unavailable.",@"요청한 MP4 인코더를 사용할 수 없습니다.",@"指定したMP4エンコーダーを使用できません。") run:run]; return; }
-                            run->ready=YES; run->phase=@"rendering"; run->lastProgress=CFAbsoluteTimeGetCurrent();
-                            dispatch_async(_worker, ^{ [self pump:run]; });
+                [self prepareRenderer:run song:song identity:sceneIdentity selection:loaded fov:bounds
+                                queued:entry!=nil supersample:supersample rate:simulationHz ready:^{
+                    run->phase=@"preparing-song"; run->preparePending=YES; run->lastProgress=CFAbsoluteTimeGetCurrent();
+                    NSDictionary *request=@{@"schema":@1,@"song":song,@"video":@{@"frame_count":@(c.frameCount),@"fps_numerator":@(fps),@"fps_denominator":@1}};
+                    ELMVAudioCall(@"mv_export_audio_prepare",request,^(NSDictionary *reply) {
+                        run->preparePending=NO;
+                        if (_run!=run) return;
+                        if (run->cleaning) { [self finishCleanup:run]; return; }
+                        NSDictionary *manifest=[reply[@"manifest"] isKindOfClass:NSDictionary.class] ? reply[@"manifest"] : nil;
+                        NSString *identifier=[reply[@"session_id"] isKindOfClass:NSString.class] ? reply[@"session_id"] : nil;
+                        int64_t rate=0, channels=0, count=0;
+                        if (![reply[@"ok"] boolValue] || !identifier.length || ![[NSUUID alloc] initWithUUIDString:identifier] ||
+                            !ELMVInteger(manifest[@"sampleRate"],44100,48000,&rate) || (rate!=44100 && rate!=48000) ||
+                            !ELMVInteger(manifest[@"channels"],1,2,&channels) || !ELMVInteger(manifest[@"sampleCount"],1,100000000,&count)) {
+                            // Closing without an ID also disposes a malformed owned prepare result.
+                            [self fail:[reply[@"ok"] boolValue] ? ELMVText(@"The native song preparation returned an invalid PCM manifest.",@"음원 준비 결과의 PCM 정보가 올바르지 않습니다.",@"楽曲の準備で無効なPCM情報が返されました。") : ELMVReplyError(reply) run:run]; return;
+                        }
+                        run->audioSession=identifier; c.audioSampleRate=(int32_t)rate; c.audioChannels=(NSUInteger)channels; c.audioSampleCount=count;
+                        run->phase=@"starting-encoder"; run->lastProgress=CFAbsoluteTimeGetCurrent();
+                        dispatch_async(_worker, ^{
+                            if (run->stopped.load()) return;
+                            NSError *writerError=nil;
+                            run->encoder=[ELMVEncoder encoderWithConfiguration:c outputURL:run->output error:&writerError];
+                            const BOOL created=run->encoder!=nil;
+                            NSString *advisory=ELMVEncoderAdvisory(c.codec,int32_t(c.width),int32_t(c.height));
+                            NSLog(@"SIFAS-MV export: %@ %lux%lu %d fps %lu bit/s, encoder %@ (%@)",c.codec,(unsigned long)c.width,(unsigned long)c.height,
+                                  c.fpsNumerator,(unsigned long)c.videoBitRate,created ? @"started" : @"failed",advisory);
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (_run!=run || run->stopped.load()) return;
+                                if (!created) { [self fail:writerError.localizedDescription ?: ELMVText(@"The requested MP4 encoder is unavailable.",@"요청한 MP4 인코더를 사용할 수 없습니다.",@"指定したMP4エンコーダーを使用できません。") run:run]; return; }
+                                [self beginReport:run advisory:advisory audio:manifest];
+                                run->ready=YES; run->phase=@"rendering"; run->lastProgress=CFAbsoluteTimeGetCurrent();
+                                dispatch_async(_worker, ^{ [self pump:run]; });
+                            });
                         });
                     });
-                });
+                }];
             });
         }
     });
@@ -1460,7 +2073,10 @@ static NSString *ELMVReadiness(void) {
 - (void)acceptedFrameIndex:(int64_t)index run:(ELMVExportRun *)run {
     if (_run!=run || run->stopped.load()) return;
     if (!run->clock->accepted(run->generation,index)) { [self fail:ELMVText(@"The video encoder acknowledged a discontinuous frame index.",@"영상 인코더의 프레임 순서가 연속되지 않습니다.",@"映像エンコーダーのフレーム番号が連続していません。") run:run]; return; }
-    if (run->clock->complete()) run->phase=@"finishing-audio";
+    if (run->clock->complete()) {
+        if (run->renderSize) ELMVEndScaledRender();
+        run->phase=@"finishing-audio";
+    }
 }
 - (void)schedulePump:(ELMVExportRun *)run {
     if (run->stopped.load() || run->finishing || run->pumpScheduled) return;
@@ -1533,7 +2149,7 @@ static NSString *ELMVReadiness(void) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (_run!=run || run->stopped.load()) return;
                     run->completed=YES;
-                    if (!run->combinedClipDirectory) _completedURL=output;
+                    if (!run->combinedClipDirectory && !run->check) _completedURL=output;
                     [self cleanup:run terminal:@"completed" message:ELMVText(@"MP4 export completed. Save or share the file below.",@"MP4 내보내기가 완료되었습니다. 아래에서 파일을 저장하거나 공유하세요.",@"MP4の書き出しが完了しました。下からファイルを保存または共有できます。")];
                 });
             }]; return;
@@ -1544,6 +2160,8 @@ static NSString *ELMVReadiness(void) {
 - (void)fail:(NSString *)message run:(ELMVExportRun *)run {
     if (_run!=run || run->cleaning) return;
     ELMVEncoderConfiguration *c=run->configuration;
+    if (run->leftApp) message=[NSString stringWithFormat:@"%@ %@",message ?: @"",
+        ELMVText(@"The app was off the screen during this export.",@"내보내는 동안 앱이 화면을 벗어났습니다.",@"書き出し中にアプリが画面を離れました。")];
     NSString *detail=[NSString stringWithFormat:@"%@ · %@ %lu×%lu %d fps: %@",ELMVPhase(run->phase),[c.codec uppercaseString],(unsigned long)c.width,(unsigned long)c.height,c.fpsNumerator,message ?: ELMVText(@"Unknown export failure.",@"알 수 없는 내보내기 오류입니다.",@"不明な書き出しエラーです。")];
     [self cleanup:run terminal:@"failed" message:detail];
 }
@@ -1555,6 +2173,7 @@ static NSString *ELMVReadiness(void) {
         [self endQueueRegistration];
         _queueMessage=reason;
     }
+    _continueWhenActive=NO;
     if (_queueActive) {
         _queueCancelled=YES;
         // Cancel stops the current MP4 and every remaining group of a run.
@@ -1575,10 +2194,99 @@ static NSString *ELMVReadiness(void) {
 #endif
     if (_run && !_run->cleaning) [self cleanup:_run terminal:@"cancelled" message:reason];
 }
+- (void)beginReport:(ELMVExportRun *)run advisory:(NSString *)advisory audio:(NSDictionary *)audio {
+    UIDevice *device=UIDevice.currentDevice;
+    NSDictionary *facts=@{@"system":[NSString stringWithFormat:@"%@ %@",device.systemName,device.systemVersion],
+        @"mac":@(ELMVRunsOnMac()),@"build":[NSBundle.mainBundle objectForInfoDictionaryKey:@"SIFASBuildVersion"] ?: @"",
+        @"encoder":advisory ?: @"",@"window":NSStringFromCGSize(_gameWindow.bounds.size),
+        @"audio":[NSString stringWithFormat:@"%@ Hz, %@ channels, %@ samples",audio[@"sampleRate"],audio[@"channels"],audio[@"sampleCount"]]};
+    run->report=[@"Elichika MV render diagnostics\n" stringByAppendingFormat:@"%@%@%@",ELMVFactLines(@"Requested",run->facts),
+        ELMVFactLines(@"Device",facts),ELMVFactLines(@"Renderer at the start",SIFASMVBindingsStatus())];
+}
+- (void)finishReport:(ELMVExportRun *)run {
+    if (!run->report || !run->completed) return;
+    NSString *report=[run->report stringByAppendingFormat:@"%@%@",ELMVFactLines(@"Result",@{
+        @"frames":@(run->videoCount.load()),@"samples":@(run->audioCount.load()),
+        @"left the screen":@(run->leftApp),@"scene restoration":run->cleanupFailed ? @"failed" : @"completed"}),
+        ELMVFactLines(@"Renderer at the end",SIFASMVBindingsStatus())];
+    NSURL *file=ELMVReportFile(run->output);
+    dispatch_async(_worker, ^{ [report writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]; });
+}
+- (void)saveOutput:(NSURL *)output name:(NSString *)name record:(NSDictionary *)record entry:(NSString *)identifier {
+    const BOOL files=ELMVSavesFiles() && !ELMVFileDelivered(record);
+    const BOOL photos=ELMVSavesPhotos() && ![record[@"saved_photos"] isEqual:@YES];
+    if (!output || (!files && !photos) || [_saving containsObject:output.path]) return;
+    [_saving addObject:output.path];
+    if (record[@"save_error"]) [self recordSave:@{@"save_error":NSNull.null} path:output.path entry:identifier];
+    NSDictionary *target=ELMVDestination();
+    dispatch_async(_saver, ^{
+        NSError *error=nil;
+        NSString *saved=files ? ELMVCopyToFiles(output,name,target,&error) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (files) [self recordSave:saved ? @{@"saved_file":saved,@"saved_folder":target[@"label"] ?: NSNull.null} :
+                @{@"save_error":[NSString stringWithFormat:@"%@: %@",ELMVText(@"Files",@"파일",@"ファイル"),ELMVErrorText(error)]} path:output.path entry:identifier];
+            if (photos) [self savePhoto:output entry:identifier];
+            else [_saving removeObject:output.path];
+        });
+    });
+}
+// Photos takes one video after the other; the first one asks for the permission.
+- (void)savePhoto:(NSURL *)output entry:(NSString *)identifier {
+    [_photoSaves addObject:@{@"path":output.path,@"entry":identifier ?: @""}];
+    if (_photoSaves.count==1) [self saveNextPhoto];
+}
+- (void)saveNextPhoto {
+    NSString *path=_photoSaves.firstObject[@"path"];
+    if (!path) return;
+    if (UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(path))
+        UISaveVideoAtPathToSavedPhotosAlbum(path,self,@selector(video:didFinishSavingWithError:contextInfo:),NULL);
+    else [self finishPhoto:ELMVText(@"This device cannot keep this video format in Photos.",@"이 기기의 사진 앱에는 이 영상 형식을 저장할 수 없습니다.",@"このデバイスの写真アプリにはこの映像形式を保存できません。")];
+}
+- (void)video:(NSString *)path didFinishSavingWithError:(NSError *)error contextInfo:(void *)context {
+    (void)path; (void)context;
+    NSString *problem=error ? ELMVErrorText(error) : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self finishPhoto:problem]; });
+}
+- (void)finishPhoto:(NSString *)problem {
+    NSDictionary *item=_photoSaves.firstObject;
+    if (!item) return;
+    [_photoSaves removeObjectAtIndex:0];
+    [_saving removeObject:item[@"path"]];
+    NSString *entry=item[@"entry"];
+    [self recordSave:problem ? @{@"save_error":[NSString stringWithFormat:@"%@: %@",ELMVText(@"Photos",@"사진",@"写真"),problem]} :
+        @{@"saved_photos":@YES} path:item[@"path"] entry:entry.length ? entry : nil];
+    [self saveNextPhoto];
+}
+- (void)recordSave:(NSDictionary *)values path:(NSString *)path entry:(NSString *)identifier {
+    NSMutableDictionary *(^merged)(NSDictionary *)=^(NSDictionary *record) {
+        NSMutableDictionary *result=[record mutableCopy];
+        for (NSString *key in values) result[key]=values[key]==NSNull.null ? nil : values[key];
+        return result;
+    };
+    if (values[@"save_error"]!=NSNull.null && values[@"save_error"]) NSLog(@"SIFAS-MV save: %@",values[@"save_error"]);
+#if defined(SIFAS_MV_PLAYCOVER)
+    const NSUInteger index=identifier ? [self indexOfEntry:identifier] : NSNotFound;
+    if (index!=NSNotFound) {
+        NSMutableArray *entries=[_queue mutableCopy];
+        entries[index]=[merged(_queue[index]) copy];
+        [self writeQueue:entries];
+    }
+#else
+    (void)identifier;
+#endif
+    if ([_lastSave[@"path"] isEqual:path]) _lastSave=[merged(_lastSave) copy];
+}
+// Saves the last finished MP4 outside the queue, or tries again.
+- (void)saveCompleted {
+    if (!_completedURL || _run) return;
+    if (![_lastSave[@"path"] isEqual:_completedURL.path]) return;
+    [self saveOutput:_completedURL name:_lastSave[@"name"] record:_lastSave entry:nil];
+}
 - (void)cleanup:(ELMVExportRun *)run terminal:(NSString *)terminal message:(NSString *)message {
     if (_run!=run || run->cleaning) return;
     run->cleaning=YES; run->stopped=true; run->ready=NO;
     run->clock->cancel(run->generation); run->terminalPhase=terminal; run->message=message;
+    if (run->renderSize) ELMVEndScaledRender();
     if (run->bindingsActive) { run->bindingsActive=NO; SIFASMVBindingsEnd(); }
     NSString *restorePhase=SIFASMVBindingsStatus()[@"phase"];
     if ([restorePhase isEqual:@"restore-incomplete"]) {
@@ -1610,7 +2318,7 @@ static NSString *ELMVReadiness(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (published) {
                 run->completed=YES;
-                if (!run->combinedClipDirectory) _completedURL=run->output;
+                if (!run->combinedClipDirectory && !run->check) _completedURL=run->output;
                 run->terminalPhase=@"completed";
                 if (!run->cleanupFailed) run->message=ELMVText(@"MP4 export completed. Save or share the file below.",@"MP4 내보내기가 완료되었습니다. 아래에서 파일을 저장하거나 공유하세요.",@"MP4の書き出しが完了しました。下からファイルを保存または共有できます。");
             }
@@ -1625,7 +2333,30 @@ static NSString *ELMVReadiness(void) {
                   @"videoFrames":@(run->videoCount.load()),@"audioSamples":@(run->audioCount.load()),
                   @"frameCount":@(c.frameCount),@"sampleCount":@(c.audioSampleCount),@"codec":c.codec ?: @"",
                   @"width":@(c.width),@"height":@(c.height),@"fps":@(c.fpsNumerator)};
+    if (run->renderSize) {
+        NSMutableDictionary *details=[_lastStatus mutableCopy];
+        details[@"renderSize"]=run->renderSize;
+        _lastStatus=[details copy];
+    }
     _run=nil; [_watchdog invalidate]; _watchdog=nil;
+    [self releaseScreen];
+    [self finishReport:run];
+#if defined(SIFAS_MV_PLAYCOVER)
+    if (ELMVCheckExport *check=run->check) {
+        NSMutableDictionary *status=[_lastStatus mutableCopy];
+        status[@"closedAway"]=@(check->closedAway); status[@"leftApp"]=@(run->leftApp);
+        status[@"restored"]=@(!run->cleanupFailed);
+        _lastStatus=check->statusBefore;
+        [self endMacExport];
+        [self removeInputBlocker];
+        check->finished(status,run->completed ? run->output : nil);
+        return;
+    }
+#endif
+    if (run->completed && !run->queueEntryID) {
+        _lastSave=@{@"path":run->output.path,@"name":ELMVFileName(run->facts)};
+        [self saveCompleted];
+    }
 #if defined(SIFAS_MV_PLAYCOVER)
     if (run->queueEntryID) {
         // An export that could not clean up stops a grouped run like the queue.
@@ -1651,14 +2382,21 @@ static NSString *ELMVReadiness(void) {
 @property(nonatomic,copy) NSDictionary *displayedStatus;
 @property(nonatomic) BOOL landscape;
 - (void)refresh;
+@property(nonatomic,strong) UISegmentedControl *renderQuality;
 @end
 @implementation ELMVExportController
+- (void)selectRenderQuality:(UISegmentedControl *)control {
+    [NSUserDefaults.standardUserDefaults setBool:control.selectedSegmentIndex==1 forKey:ELMVBestQualityKey];
+    [self refresh];
+}
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title=@"MV → MP4";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
-    self.resolution=[[UISegmentedControl alloc] initWithItems:@[@"720p",@"1080p",@"4K"]]; self.resolution.selectedSegmentIndex=0;
+    self.resolution=[[UISegmentedControl alloc] initWithItems:ELMVResolutionLabels()]; self.resolution.selectedSegmentIndex=0;
+    [self.resolution addTarget:self action:@selector(refresh) forControlEvents:UIControlEventValueChanged];
     self.rate=[[UISegmentedControl alloc] initWithItems:@[@"30",@"60"]]; self.rate.selectedSegmentIndex=0;
     self.codec=[[UISegmentedControl alloc] initWithItems:@[@"HEVC",@"H.264"]]; self.codec.selectedSegmentIndex=0;
+    self.renderQuality=ELMVQualityControl(self);
     self.tableView.rowHeight=UITableViewAutomaticDimension; self.tableView.estimatedRowHeight=64;
     self.displayedStatus=SIFASMVExportStatus();
 }
@@ -1670,12 +2408,15 @@ static NSString *ELMVReadiness(void) {
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self.refreshTimer invalidate]; self.refreshTimer=nil; }
 - (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)refresh {
+    const auto preset=elichika::mvPreset(self.resolution.selectedSegmentIndex,self.landscape);
+    self.navigationItem.prompt=self.renderQuality.selectedSegmentIndex==1 && preset.valid()
+        ? ELMVRenderSize(preset.width,preset.height) : nil;
     NSDictionary *status=SIFASMVExportStatus(), *previous=self.displayedStatus;
     if ([status isEqualToDictionary:previous]) return;
     self.displayedStatus=status;
     const BOOL busy=[status[@"busy"] boolValue], wasBusy=[previous[@"busy"] boolValue];
     const BOOL busyChanged=busy!=wasBusy;
-    if (busyChanged) { self.resolution.enabled=!busy; self.rate.enabled=!busy; self.codec.enabled=!busy; }
+    if (busyChanged) { self.resolution.enabled=!busy; self.rate.enabled=!busy; self.codec.enabled=!busy; self.renderQuality.enabled=!busy; }
     NSMutableIndexSet *sections=[NSMutableIndexSet new];
     if (busyChanged || ![(status[@"readiness"] ?: @"") isEqual:(previous[@"readiness"] ?: @"")] ||
         [status[@"phase"] isEqual:@"draining"]!=[previous[@"phase"] isEqual:@"draining"]) [sections addIndex:1];
@@ -1690,7 +2431,7 @@ static NSString *ELMVReadiness(void) {
     }];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0 ? 3 : (section==1 ? 2 : (section==2 ? 1 : 2)); }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section==0 ? 4 : (section==1 ? 2 : (section==2 ? 1 : 2)); }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return @[ELMVText(@"Video",@"영상",@"映像"),ELMVText(@"Export",@"내보내기",@"書き出し"),
              ELMVText(@"Progress",@"진행 상황",@"進行状況"),ELMVText(@"Completed MP4",@"완성된 MP4",@"完成したMP4")][section];
@@ -1711,8 +2452,8 @@ static NSString *ELMVReadiness(void) {
     cell.selectionStyle=UITableViewCellSelectionStyleNone; cell.userInteractionEnabled=YES;
     cell.accessoryView=nil; cell.detailTextLabel.text=nil; cell.textLabel.textColor=UIColor.labelColor;
     if (path.section==0) {
-        cell.textLabel.text=@[ELMVText(@"Resolution",@"해상도",@"解像度"),ELMVText(@"Frames / second",@"초당 프레임",@"フレーム/秒"),ELMVText(@"Video codec",@"영상 코덱",@"映像コーデック")][path.row];
-        UISegmentedControl *control=@[self.resolution,self.rate,self.codec][path.row];
+        cell.textLabel.text=@[ELMVText(@"Resolution",@"해상도",@"解像度"),ELMVText(@"Frames / second",@"초당 프레임",@"フレーム/秒"),ELMVText(@"Video codec",@"영상 코덱",@"映像コーデック"),ELMVText(@"Render quality",@"렌더링 화질",@"描画品質")][path.row];
+        UISegmentedControl *control=@[self.resolution,self.rate,self.codec,self.renderQuality][path.row];
         control.enabled=!busy; cell.accessoryView=control;
     } else if (path.section==1) {
         BOOL enabled=path.row==0 ? (!busy && ![status[@"readiness"] length]) : (busy && ![status[@"phase"] isEqual:@"draining"]);
@@ -1740,9 +2481,9 @@ static NSString *ELMVReadiness(void) {
     if (path.section==1) {
         if (path.row==1) SIFASMVCancelExport();
         else {
-            NSUInteger shortSide=[@[@720,@1080,@2160][self.resolution.selectedSegmentIndex] unsignedIntegerValue];
-            NSUInteger longSide=shortSide*16/9;
-            [[ELMVExportCoordinator shared] startWidth:self.landscape ? longSide : shortSide height:self.landscape ? shortSide : longSide fps:self.rate.selectedSegmentIndex==0 ? 30 : 60 codec:self.codec.selectedSegmentIndex==0 ? @"hevc" : @"h264"];
+            const auto preset=elichika::mvPreset(self.resolution.selectedSegmentIndex,self.landscape);
+            if (!preset.valid()) return;
+            [[ELMVExportCoordinator shared] startWidth:preset.width height:preset.height fps:self.rate.selectedSegmentIndex==0 ? 30 : 60 codec:self.codec.selectedSegmentIndex==0 ? @"hevc" : @"h264"];
             if ([SIFASMVExportStatus()[@"busy"] boolValue]) {
                 [self dismissViewControllerAnimated:YES completion:^{ ElichikaHostShowGame(); }];
             }
@@ -1780,15 +2521,25 @@ void ElichikaPresentMVExportMenu(UIViewController *presenter) {
     [presenter presentViewController:navigation animated:YES completion:nil];
 }
 #else
-@interface SIFASMVStandalonePanel : UIView
+@interface SIFASMVStandalonePanel : UIView <UIDocumentInteractionControllerDelegate,UIDocumentPickerDelegate>
+@property(nonatomic,strong) UIButton *folderButton;
 @property(nonatomic,strong) UITextField *widthField,*heightField,*bitrateField;
 @property(nonatomic,strong) UISegmentedControl *rate,*codec;
-#if defined(ELICHIKA_UNIFIED_MV_EXPORT)
 @property(nonatomic,strong) UISegmentedControl *resolutionPresets;
-#endif
-@property(nonatomic,strong) UILabel *status;
+@property(nonatomic,strong) UILabel *status,*advisory;
+@property(nonatomic,copy) NSString *advisoryKey;
+@property(nonatomic,strong) UISwitch *filesSwitch,*photosSwitch;
+@property(nonatomic,strong) UIButton *undoButton,*openButton,*reportButton,*retrySaveButton;
+@property(nonatomic,strong) UIDocumentInteractionController *document;
+@property(nonatomic,copy) NSSet<NSString *> *displayedSaving;
 @property(nonatomic,strong) UIButton *exportButton,*cancelButton,*recommendButton,*saveButton,*shareButton;
 @property(nonatomic,strong) UIButton *queueAddButton,*queueStartButton,*queueSaveButton,*combineButton;
+@property(nonatomic,strong) UIButton *repeatButton,*repeatAdd,*repeatAll;
+@property(nonatomic,strong) NSMutableSet<NSString *> *repeatSelection;
+@property(nonatomic,copy) NSArray<UIButton *> *repeatRows;
+@property(nonatomic,strong) UIView *sheet;
+@property(nonatomic,strong) UILabel *sheetTitle;
+@property(nonatomic,strong) UIButton *sheetClose;
 @property(nonatomic,strong) UIScrollView *scroll;
 @property(nonatomic,strong) UIStackView *queueRows,*exportContent,*combineContent;
 @property(nonatomic,copy) NSArray<NSDictionary *> *displayedQueue;
@@ -1804,6 +2555,7 @@ void ElichikaPresentMVExportMenu(UIViewController *presenter) {
 @property(nonatomic,copy) NSString *inputError;
 - (void)refresh;
 - (void)refreshCombinedSelection;
+@property(nonatomic,strong) UISegmentedControl *renderQuality;
 @end
 static __weak SIFASMVStandalonePanel *SIFASMVCurrentPanel;
 static NSString *ELMVCombineExportTitle(NSUInteger count) {
@@ -1811,6 +2563,10 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
     return [NSString stringWithFormat:ELMVText(@"Export %lu MP4s",@"MP4 %lu개 내보내기",@"%lu個のMP4を書き出す"),(unsigned long)count];
 }
 @implementation SIFASMVStandalonePanel
+- (void)selectRenderQuality:(UISegmentedControl *)control {
+    [NSUserDefaults.standardUserDefaults setBool:control.selectedSegmentIndex==1 forKey:ELMVBestQualityKey];
+    [self refresh];
+}
 - (UILabel *)label:(NSString *)text stack:(UIStackView *)stack {
     UILabel *label=[UILabel new]; label.text=text; label.textColor=UIColor.whiteColor; label.numberOfLines=0;
     [stack addArrangedSubview:label]; return label;
@@ -1822,93 +2578,221 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
 }
 - (UIButton *)button:(NSString *)text action:(SEL)action stack:(UIStackView *)stack {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; [button setTitle:text forState:UIControlStateNormal];
-    button.backgroundColor=UIColor.whiteColor; button.layer.cornerRadius=5;
+    button.backgroundColor=UIColor.whiteColor; button.layer.cornerRadius=7;
+    [button setTitleColor:[UIColor colorWithRed:.12 green:.29 blue:.59 alpha:1] forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.grayColor forState:UIControlStateDisabled];
+    button.titleLabel.numberOfLines=0; button.titleLabel.textAlignment=NSTextAlignmentCenter;
+    button.contentEdgeInsets=UIEdgeInsetsMake(10,10,10,10);
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; [stack addArrangedSubview:button]; return button;
+}
+- (UISwitch *)toggle:(NSString *)text on:(BOOL)on stack:(UIStackView *)stack {
+    UIStackView *row=[UIStackView new]; row.spacing=10; row.alignment=UIStackViewAlignmentCenter;
+    [stack addArrangedSubview:row];
+    [self label:text stack:row];
+    UISwitch *control=[UISwitch new]; control.on=on; control.accessibilityLabel=text;
+    [control setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [control setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [control addTarget:self action:@selector(changeSaving) forControlEvents:UIControlEventValueChanged];
+    [row addArrangedSubview:control]; return control;
+}
+// A scrolling stack has no natural viewport width. In a wide PlayCover
+// window the old optional window-width equality conflicted with the cap,
+// leaving the window to fit the narrowest row. Size the viewport first.
+static CGFloat ELMVSheetWidth(CGFloat safeWidth) {
+    const CGFloat gutter=MIN(16.,safeWidth*.04);
+    return MIN(680.,MAX(0.,safeWidth-2*gutter));
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
+    const CGFloat width=ELMVSheetWidth(CGRectGetWidth(safe));
+    const CGFloat margin=MIN(16.,CGRectGetHeight(safe)*.04);
+    const CGFloat height=MAX(0.,CGRectGetHeight(safe)-2*margin);
+    const CGFloat header=MIN(52.,height);
+    self.sheet.frame=CGRectMake(CGRectGetMidX(safe)-width/2,CGRectGetMinY(safe)+margin,width,height);
+    self.sheetTitle.frame=CGRectMake(16,0,MAX(0.,width-112),header);
+    self.sheetClose.frame=CGRectMake(MAX(0.,width-88),0,MIN(88.,width),header);
+    self.scroll.frame=CGRectMake(0,header,width,height-header);
 }
 - (instancetype)initWithPresenter:(UIViewController *)presenter {
     UIWindow *window=presenter.view.window;
     if (!(self=[super initWithFrame:window.bounds])) return nil;
     self.presenter=presenter; self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    self.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.88]; self.userInteractionEnabled=YES;
-    UIScrollView *scroll=[UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints=NO;
-    scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag; self.scroll=scroll; [self addSubview:scroll];
-    UIStackView *content=[UIStackView new]; content.axis=UILayoutConstraintAxisVertical; content.translatesAutoresizingMaskIntoConstraints=NO;
+    self.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.66]; self.userInteractionEnabled=YES;
+    self.sheet=[UIView new]; self.sheet.layer.cornerRadius=16; self.sheet.clipsToBounds=YES;
+    self.sheet.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    self.sheet.backgroundColor=[UIColor colorWithWhite:.12 alpha:1];
+    [self addSubview:self.sheet];
+    self.sheetTitle=[UILabel new]; self.sheetTitle.text=@"MV → MP4"; self.sheetTitle.textColor=UIColor.whiteColor;
+    self.sheetTitle.font=[UIFont boldSystemFontOfSize:20];
+    [self.sheet addSubview:self.sheetTitle];
+    self.sheetClose=[UIButton buttonWithType:UIButtonTypeSystem];
+    [self.sheetClose setTitle:ELMVText(@"Close",@"닫기",@"閉じる") forState:UIControlStateNormal];
+    [self.sheetClose addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [self.sheet addSubview:self.sheetClose];
+    UIScrollView *scroll=[UIScrollView new]; self.scroll=scroll;
+    scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    scroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    scroll.alwaysBounceHorizontal=NO; scroll.showsHorizontalScrollIndicator=NO;
+    [self.sheet addSubview:scroll];
+    UIStackView *content=[UIStackView new]; content.axis=UILayoutConstraintAxisVertical;
+    content.translatesAutoresizingMaskIntoConstraints=NO;
     [scroll addSubview:content];
-    NSLayoutConstraint *preferredWidth=[scroll.widthAnchor constraintEqualToAnchor:self.widthAnchor constant:-32]; preferredWidth.priority=UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [scroll.topAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.topAnchor constant:16],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-16],
-        [scroll.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-        [scroll.widthAnchor constraintLessThanOrEqualToConstant:600],
-        preferredWidth,
-        [content.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
-        [content.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
-        [content.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
-        [content.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
-        [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]]];
+        [content.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:8],
+        [content.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-20],
+        [content.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [content.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]]];
     UIStackView *stack=[UIStackView new]; stack.axis=UILayoutConstraintAxisVertical; stack.spacing=10;
     self.exportContent=stack; [content addArrangedSubview:stack];
     self.combineContent=[UIStackView new]; self.combineContent.axis=UILayoutConstraintAxisVertical;
     self.combineContent.spacing=10; self.combineContent.hidden=YES; [content addArrangedSubview:self.combineContent];
-    [self label:@"MV → MP4" stack:stack];
     [self label:ELMVText(@"Export the complete loaded MV with its selected song. Offline encoding may run slower than output FPS. The current game graphics settings are inherited.",@"현재 MV 전체와 선택된 음원을 내보냅니다. 오프라인 인코딩 속도는 출력 FPS보다 느릴 수 있습니다. 게임 그래픽 설정을 유지합니다.",@"読み込んだMV全体と選択された楽曲を書き出します。オフライン処理速度は出力FPSより遅い場合があります。ゲームの画質設定を使用します。") stack:stack];
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     [self label:ELMVText(@"Width (pixels; even, minimum 16)",@"너비 (짝수 픽셀, 최소 16)",@"幅（偶数ピクセル、最小16）") stack:stack];
     self.widthField=[self field:[defaults stringForKey:@"SIFASMVExportWidth"] ?: @"1280" stack:stack];
     [self label:ELMVText(@"Height (pixels; even, minimum 16)",@"높이 (짝수 픽셀, 최소 16)",@"高さ（偶数ピクセル、最小16）") stack:stack];
     self.heightField=[self field:[defaults stringForKey:@"SIFASMVExportHeight"] ?: @"720" stack:stack];
-#if defined(ELICHIKA_UNIFIED_MV_EXPORT)
     [self label:ELMVText(@"Resolution presets",@"해상도 프리셋",@"解像度プリセット") stack:stack];
-    self.resolutionPresets=[[UISegmentedControl alloc] initWithItems:@[@"720p",@"1080p",@"2160p"]];
+    self.resolutionPresets=[[UISegmentedControl alloc] initWithItems:ELMVResolutionLabels()];
     self.resolutionPresets.momentary=YES;
     [self.resolutionPresets addTarget:self action:@selector(selectResolutionPreset:) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:self.resolutionPresets];
-#endif
     [self label:ELMVText(@"Frame rate",@"프레임 속도",@"フレームレート") stack:stack]; self.rate=[[UISegmentedControl alloc] initWithItems:@[@"30 FPS",@"60 FPS",@"120 FPS"]];
     NSInteger savedRate=[defaults integerForKey:@"SIFASMVExportFPS"]; self.rate.selectedSegmentIndex=savedRate==120?2:savedRate==60?1:0; [stack addArrangedSubview:self.rate];
     [self label:ELMVText(@"Video codec",@"영상 코덱",@"映像コーデック") stack:stack]; self.codec=[[UISegmentedControl alloc] initWithItems:@[@"HEVC",@"H.264"]];
     self.codec.selectedSegmentIndex=[[defaults stringForKey:@"SIFASMVExportCodec"] isEqual:@"h264"]?1:0; [stack addArrangedSubview:self.codec];
+    [self label:ELMVText(@"Render quality",@"렌더링 화질",@"描画品質") stack:stack];
+    self.renderQuality=ELMVQualityControl(self); [stack addArrangedSubview:self.renderQuality];
     [self label:ELMVText(@"Video bitrate (Mbps)",@"영상 비트레이트 (Mbps)",@"映像ビットレート（Mbps）") stack:stack]; self.bitrateField=[self field:[defaults stringForKey:@"SIFASMVExportBitrate"] ?: @"8" stack:stack];
     self.recommendButton=[self button:ELMVText(@"Use recommended bitrate",@"권장 비트레이트 적용",@"推奨ビットレートを使う") action:@selector(recommend) stack:stack];
+    self.advisory=[self label:@"" stack:stack];
+    self.advisory.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     for (UITextField *field in @[self.widthField,self.heightField,self.bitrateField])
         [field addTarget:self action:@selector(inputChanged) forControlEvents:UIControlEventEditingChanged];
+    [self label:ELMVText(@"When an MP4 is finished",@"MP4가 완성되면",@"MP4の完成後") stack:stack];
+    self.filesSwitch=[self toggle:ELMVText(@"Save a copy to the MP4 folder",@"MP4 저장 폴더에 복사본 저장",@"MP4保存先にコピーを保存") on:ELMVSavesFiles() stack:stack];
+    self.folderButton=[self button:ELMVFolderLabel() action:@selector(chooseMP4Folder) stack:stack];
+    [self button:ELMVText(@"Restore default folder",@"기본 저장 위치로 복원",@"既定の保存先に戻す") action:@selector(resetMP4Folder) stack:stack];
+    if (ELMVPhotosAvailable()) {
+        self.photosSwitch=[self toggle:ELMVText(@"Also save it to Photos (iOS asks for permission once)",@"사진 앱에도 저장 (iOS가 한 번 권한을 묻습니다)",@"写真にも保存（iOSが一度だけ許可を求めます）") on:ELMVSavesPhotos() stack:stack];
+    }
     self.status=[self label:@"" stack:stack];
     self.exportButton=[self button:ELMVText(@"Export MP4",@"MP4 내보내기",@"MP4を書き出す") action:@selector(start) stack:stack];
     self.queueAddButton=[self button:ELMVText(@"Add to export queue",@"내보낼 목록에 등록",@"書き出しリストに追加") action:@selector(addToQueue) stack:stack];
     self.queueStartButton=[self button:ELMVText(@"Export queue",@"목록 내보내기",@"リストを書き出す") action:@selector(startQueue) stack:stack];
     self.combineButton=[self button:ELMVText(@"Combine into MP4s…",@"MP4로 합치기…",@"MP4にまとめる…") action:@selector(chooseCombined) stack:stack];
     self.combineButton.accessibilityIdentifier=@"Elichika.MVExport.Combine";
+    self.repeatButton=[self button:ELMVText(@"Repeat completed MVs…",@"완료한 MV 다시 내보내기…",@"完了したMVを再度書き出す…") action:@selector(chooseRepeat) stack:stack];
+    self.repeatButton.accessibilityIdentifier=@"Elichika.MVExport.Repeat";
     self.cancelButton=[self button:ELMVText(@"Cancel export",@"내보내기 취소",@"書き出しをキャンセル") action:@selector(cancel) stack:stack];
     self.queueRows=[UIStackView new]; self.queueRows.axis=UILayoutConstraintAxisVertical; self.queueRows.spacing=10;
     [stack addArrangedSubview:self.queueRows];
+    self.undoButton=[self button:ELMVText(@"Undo removal",@"삭제 되돌리기",@"削除を元に戻す") action:@selector(undoRemoval) stack:stack];
     self.queueSaveButton=[self button:ELMVText(@"Save completed queue files",@"목록의 완료된 MP4 저장",@"リストの完成済みMP4を保存") action:@selector(saveQueue) stack:stack];
     self.saveButton=[self button:ELMVText(@"Save completed MP4",@"완료된 MP4 저장",@"完成済みMP4を保存") action:@selector(save) stack:stack];
     self.shareButton=[self button:ELMVText(@"Share completed MP4",@"완료된 MP4 공유",@"完成済みMP4を共有") action:@selector(share) stack:stack];
-    [self button:ELMVText(@"Close",@"닫기",@"閉じる") action:@selector(close) stack:stack];
+    self.openButton=[self button:ELMVText(@"Open completed MP4",@"완료된 MP4 열기",@"完成済みMP4を開く") action:@selector(openCompleted) stack:stack];
+    self.reportButton=[self button:ELMVText(@"Render report",@"렌더링 보고서",@"レンダリングレポート") action:@selector(openReport) stack:stack];
+    self.retrySaveButton=[self button:ELMVText(@"Retry saving",@"저장 다시 시도",@"保存を再試行") action:@selector(retrySave) stack:stack];
     __weak SIFASMVStandalonePanel *weakSelf=self;
     self.timer=[NSTimer scheduledTimerWithTimeInterval:.25 repeats:YES block:^(__unused NSTimer *timer) { [weakSelf refresh]; }];
     [self refresh]; return self;
 }
 - (void)dealloc { [_timer invalidate]; }
 - (void)inputChanged { self.inputError=nil; [self refresh]; }
-#if defined(ELICHIKA_UNIFIED_MV_EXPORT)
 - (void)selectResolutionPreset:(UISegmentedControl *)sender {
     const NSInteger index=sender.selectedSegmentIndex;
-    if (index<0 || index>2) return;
-    const NSUInteger shortSide=[@[@720,@1080,@2160][index] unsignedIntegerValue];
-    const NSUInteger longSide=shortSide*16/9;
     const CGSize size=self.window.bounds.size;
-    const BOOL landscape=size.width>=size.height;
-    self.widthField.text=[NSString stringWithFormat:@"%lu",(unsigned long)(landscape ? longSide : shortSide)];
-    self.heightField.text=[NSString stringWithFormat:@"%lu",(unsigned long)(landscape ? shortSide : longSide)];
+    const NSInteger width=self.widthField.text.integerValue, height=self.heightField.text.integerValue;
+    const BOOL landscape=(width>0 && height>0 && width!=height) ? width>height : size.width>=size.height;
+    const auto preset=elichika::mvPreset(index,landscape);
+    if (!preset.valid()) return;
+    self.widthField.text=[NSString stringWithFormat:@"%u",preset.width];
+    self.heightField.text=[NSString stringWithFormat:@"%u",preset.height];
     [self recommend];
 }
-#endif
+- (void)chooseMP4Folder {
+    if (self.presenter.presentedViewController)return;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.folder"] inMode:UIDocumentPickerModeOpen];
+    picker.delegate=self;
+    picker.allowsMultipleSelection=NO;
+    [self.presenter presentViewController:picker animated:YES completion:nil];
+}
+- (void)resetMP4Folder {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:ELMVDestinationKey];
+    [self.folderButton setTitle:ELMVFolderLabel() forState:UIControlStateNormal];
+    self.filesSwitch.on=YES;
+    [self changeSaving];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    NSURL *folder=urls.firstObject;
+    if (!folder)return;
+    NSData *bookmark=nil;
+    if ([folder startAccessingSecurityScopedResource]) {
+        BOOL directory=NO;
+        if ([NSFileManager.defaultManager fileExistsAtPath:folder.path isDirectory:&directory] && directory)
+            bookmark=[folder bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+                     includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+        [folder stopAccessingSecurityScopedResource];
+    }
+    if (!bookmark.length) {
+        [self.folderButton setTitle:ELMVFolderPermissionError().localizedDescription forState:UIControlStateNormal];
+        return;
+    }
+    [NSUserDefaults.standardUserDefaults setObject:@{@"bookmark":bookmark,@"label":folder.lastPathComponent ?: @"MP4"} forKey:ELMVDestinationKey];
+    [self.folderButton setTitle:ELMVFolderLabel() forState:UIControlStateNormal];
+    self.filesSwitch.on=YES;
+    [self changeSaving];
+}
+- (void)changeSaving {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults setBool:self.filesSwitch.on forKey:ELMVSaveFilesKey];
+    if (self.photosSwitch) [defaults setBool:self.photosSwitch.on forKey:ELMVSavePhotosKey];
+    self.displayedQueue=nil; [self refresh];
+}
+- (void)refreshAdvisory {
+    NSString *codec=self.codec.selectedSegmentIndex==0?@"hevc":@"h264";
+    const int width=self.widthField.text.intValue,height=self.heightField.text.intValue;
+    BOOL best=self.renderQuality.selectedSegmentIndex==1;
+    const uint64_t limit=best ? ELMVRecovery().previous.ceiling(width,height) : UINT64_MAX;
+    NSString *key=[NSString stringWithFormat:@"%@ %d %d %d %llu",codec,width,height,(int)best,(unsigned long long)limit];
+    if ([key isEqual:self.advisoryKey]) return;
+    self.advisoryKey=key;
+    if (width<16 || height<16 || width%2 || height%2) { self.advisory.text=nil; return; }
+    NSString *render=best ? ELMVRenderSize(width,height) : nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        NSString *report=ELMVEncoderAdvisory(codec,width,height);
+        if(render.length)report=[NSString stringWithFormat:@"%@\n%@",render,report];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![key isEqual:self.advisoryKey]) return;
+            self.advisory.text=[NSString stringWithFormat:@"%@\n%@",
+                ELMVText(@"Device report (advisory; the actual encoder start decides):",@"기기 보고 (참고용이며 실제 인코더 시작 결과로 결정됩니다):",@"デバイスの報告（参考。実際のエンコーダー起動結果で決まります）："),report];
+        });
+    });
+}
+- (void)preview:(NSURL *)file from:(UIView *)source {
+    if (!ELMVRegularFile(file)) return;
+    self.document=[UIDocumentInteractionController interactionControllerWithURL:file];
+    self.document.delegate=self;
+    if (![self.document presentPreviewAnimated:YES]) [self.document presentOptionsMenuFromRect:source.bounds inView:source animated:YES];
+}
+- (UIViewController *)documentInteractionControllerViewControllerForPreview:(__unused UIDocumentInteractionController *)controller {
+    return self.presenter;
+}
+- (void)openCompleted { [self preview:[ELMVExportCoordinator shared].completedURL from:self.openButton]; }
+- (void)openReport { [self preview:ELMVReportFile([ELMVExportCoordinator shared].completedURL) from:self.reportButton]; }
+- (void)retrySave { [[ELMVExportCoordinator shared] saveCompleted]; [self refresh]; }
+- (void)undoRemoval { [[ELMVExportCoordinator shared] undoRemoval]; [self refresh]; }
 - (BOOL)dimensionsWidth:(NSUInteger *)width height:(NSUInteger *)height {
     long long w=0,h=0; NSScanner *ws=[NSScanner scannerWithString:self.widthField.text ?: @""],*hs=[NSScanner scannerWithString:self.heightField.text ?: @""];
     if (![ws scanLongLong:&w] || !ws.isAtEnd || ![hs scanLongLong:&h] || !hs.isAtEnd ||
         w<16 || h<16 || w>INT32_MAX || h>INT32_MAX || (w&1) || (h&1) || uint64_t(w)>uint64_t(INT32_MAX)/4/uint64_t(h)) {
-        self.inputError=@"Enter positive even width and height (minimum16) with a representable RGBA frame. Any aspect ratio is allowed."; [self refresh]; return NO;
+        self.inputError=ELMVText(@"Enter an even width and height of at least 16 pixels. Any aspect ratio is allowed; the frame must stay within the video limits.",
+                                 @"16 이상의 짝수 픽셀로 너비와 높이를 입력하세요. 화면 비율은 자유이며, 영상 크기 제한을 넘을 수 없습니다.",
+                                 @"幅と高さは16以上の偶数ピクセルで入力してください。縦横比は自由ですが、映像サイズの上限を超えることはできません。"); [self refresh]; return NO;
     }
     *width=NSUInteger(w); *height=NSUInteger(h); return YES;
 }
@@ -1924,7 +2808,7 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
     NSString *input=[(self.bitrateField.text ?: @"") stringByReplacingOccurrencesOfString:@"," withString:@"."];
     NSScanner *scanner=[NSScanner scannerWithString:input]; double mbps=0;
     if (![scanner scanDouble:&mbps] || !scanner.isAtEnd || !std::isfinite(mbps) || mbps<=0 || mbps*1000000.0>=double(INT64_MAX) || std::round(mbps*1000000.0)<1) {
-        self.inputError=@"Enter a positive Mbps bitrate representable as a signed 64-bit bits/sec value."; [self refresh]; return nil;
+        self.inputError=ELMVText(@"Enter a bitrate above 0 Mbps.",@"0보다 큰 비트레이트(Mbps)를 입력하세요.",@"0より大きいビットレート（Mbps）を入力してください。"); [self refresh]; return nil;
     }
     int fps=self.rate.selectedSegmentIndex==2?120:self.rate.selectedSegmentIndex==1?60:30;
     NSString *codec=self.codec.selectedSegmentIndex==0?@"hevc":@"h264";
@@ -1952,14 +2836,82 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
     self.inputError=nil; [self endEditing:YES];
     [[ELMVExportCoordinator shared] startQueue]; [self refresh];
 }
+- (NSDictionary *)entry:(NSString *)identifier {
+    for (NSDictionary *entry in [ELMVExportCoordinator shared].queueEntries) if ([entry[@"id"] isEqual:identifier]) return entry;
+    return nil;
+}
 - (void)removeEntry:(UIButton *)sender {
-    [[ELMVExportCoordinator shared] removeQueueEntry:sender.accessibilityIdentifier]; [self refresh];
+    NSString *identifier=sender.accessibilityIdentifier;
+    NSDictionary *entry=[self entry:identifier];
+    if (!entry) return;
+    void (^remove)(BOOL)=^(BOOL deleting) {
+        [[ELMVExportCoordinator shared] removeQueueEntry:identifier deletingOutput:deleting]; [self refresh];
+    };
+    if (!ELMVOutputExists(ELMVQueueOutput(ELMVQueueExports(),entry))) { remove(NO); return; }
+    UIAlertController *question=[UIAlertController alertControllerWithTitle:[self entryTitle:entry]
+        message:ELMVText(@"Remove this entry? Copies already saved elsewhere stay there.",@"이 항목을 삭제할까요? 다른 곳에 저장한 복사본은 남습니다.",@"この項目を削除しますか？別の場所に保存したコピーは残ります。")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [question addAction:[UIAlertAction actionWithTitle:ELMVText(@"Remove and delete the app's MP4",@"삭제하고 앱의 MP4도 지우기",@"削除してアプリ内のMP4も消去") style:UIAlertActionStyleDestructive
+        handler:^(__unused UIAlertAction *action) { remove(YES); }]];
+    [question addAction:[UIAlertAction actionWithTitle:ELMVText(@"Remove, keep the MP4 in exports",@"삭제하고 exports의 MP4는 유지",@"削除してexportsのMP4は残す") style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action) { remove(NO); }]];
+    [question addAction:[UIAlertAction actionWithTitle:ELMVText(@"Cancel",@"취소",@"キャンセル") style:UIAlertActionStyleCancel handler:nil]];
+    [self.presenter presentViewController:question animated:YES completion:nil];
 }
 - (void)moveEntryUp:(UIButton *)sender {
-    [[ELMVExportCoordinator shared] moveQueueEntryUp:sender.accessibilityIdentifier]; [self refresh];
+    [[ELMVExportCoordinator shared] moveQueueEntry:sender.accessibilityIdentifier by:-1]; [self refresh];
+}
+- (void)moveEntryDown:(UIButton *)sender {
+    [[ELMVExportCoordinator shared] moveQueueEntry:sender.accessibilityIdentifier by:1]; [self refresh];
+}
+- (void)repeatEntry:(UIButton *)sender {
+    self.inputError=nil;
+    if (!sender.accessibilityIdentifier) return;
+    [[ELMVExportCoordinator shared] repeatCompleted:[NSSet setWithObject:sender.accessibilityIdentifier]]; [self refresh];
+}
+- (void)returnEntry:(UIButton *)sender {
+    [[ELMVExportCoordinator shared] returnToQueue:sender.accessibilityIdentifier]; [self refresh];
+}
+- (void)saveEntry:(UIButton *)sender {
+    [[ELMVExportCoordinator shared] saveEntry:sender.accessibilityIdentifier]; [self refresh];
+}
+- (void)openEntry:(UIButton *)sender { [self preview:ELMVEntryFile([self entry:sender.accessibilityIdentifier]) from:sender]; }
+- (void)openEntryReport:(UIButton *)sender {
+    [self preview:ELMVReportFile(ELMVQueueOutput(ELMVQueueExports(),[self entry:sender.accessibilityIdentifier])) from:sender];
+}
+- (NSString *)entryTitle:(NSDictionary *)entry {
+    NSArray *sources=entry[@"combined_sources"];
+    if (sources) return [NSString stringWithFormat:ELMVText(@"Combined MV · %lu clips",@"MV 합본 · 클립 %lu개",@"MV合成 · %luクリップ"),(unsigned long)sources.count];
+    return [entry[@"title"] length] ? entry[@"title"] : @"MV";
+}
+// Where the copy of a finished MP4 is, or why it is missing.
+- (NSString *)saveText:(NSDictionary *)record saving:(BOOL)saving {
+    NSMutableArray<NSString *> *lines=[NSMutableArray new];
+    if (saving) [lines addObject:ELMVText(@"Saving a copy…",@"복사본 저장 중…",@"コピーを保存中…")];
+    if (ELMVFileDelivered(record)) [lines addObject:[NSString stringWithFormat:@"%@: %@/%@",ELMVText(@"Files",@"파일",@"ファイル"),record[@"saved_folder"] ?: ELMVSaveFolder,record[@"saved_file"]]];
+    if ([record[@"saved_photos"] isEqual:@YES]) [lines addObject:ELMVText(@"Saved to Photos",@"사진 앱에 저장됨",@"写真に保存済み")];
+    if ([record[@"save_error"] length] && !saving) [lines addObject:[NSString stringWithFormat:@"%@ · %@",
+        ELMVText(@"The copy could not be saved",@"복사본을 저장하지 못했습니다",@"コピーを保存できませんでした"),record[@"save_error"]]];
+    return lines.count ? [@"\n" stringByAppendingString:[lines componentsJoinedByString:@"\n"]] : @"";
+}
+- (BOOL)canSave:(NSDictionary *)record {
+    return (ELMVSavesFiles() && !ELMVFileDelivered(record)) || (ELMVSavesPhotos() && ![record[@"saved_photos"] isEqual:@YES]);
+}
+- (void)entryButton:(NSString *)title action:(SEL)action entry:(NSDictionary *)entry stack:(UIStackView *)stack {
+    UIButton *button=[self button:title action:action stack:stack];
+    button.accessibilityIdentifier=entry[@"id"];
+    button.titleLabel.adjustsFontSizeToFitWidth=YES;
+}
+- (UIStackView *)entryActions {
+    UIStackView *actions=[UIStackView new]; actions.axis=UILayoutConstraintAxisHorizontal;
+    actions.spacing=10; actions.distribution=UIStackViewDistributionFillEqually;
+    [self.queueRows addArrangedSubview:actions]; return actions;
 }
 - (NSString *)combinedVideoSettings:(NSDictionary *)entry {
     NSString *codec=[entry[@"codec"] isEqual:@"h264"] ? @"H.264" : @"HEVC";
+    // A combined file may have been rendered at different scales per clip.
+    if ([entry[@"supersample"] boolValue] && ![entry[@"phase"] isEqual:@"completed"])
+        codec=[codec stringByAppendingFormat:@" · %@",ELMVRenderSize([entry[@"width"] intValue],[entry[@"height"] intValue])];
     return [NSString stringWithFormat:@"%@×%@ · %@ FPS · %@ · %.2f Mbps",entry[@"width"],entry[@"height"],
             entry[@"fps"],codec,[entry[@"bitrate"] doubleValue]/1000000.0];
 }
@@ -1979,11 +2931,77 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
     return nil;
 }
 - (void)showExportQueue {
+    self.repeatSelection=nil; self.repeatRows=nil; self.repeatAdd=nil; self.repeatAll=nil;
     self.combinedGroups=nil; self.activeCombinedGroup=0;
     self.combineContent.hidden=YES; self.exportContent.hidden=NO;
     for (UIView *view in self.combineContent.arrangedSubviews) [view removeFromSuperview];
     [self.scroll setContentOffset:CGPointMake(0,-self.scroll.adjustedContentInset.top) animated:NO];
     [self refresh];
+}
+- (void)refreshRepeatButtons {
+    NSUInteger count=self.repeatSelection.count;
+    self.repeatAdd.enabled=count>0;
+    [self.repeatAdd setTitle:[NSString stringWithFormat:ELMVText(@"Add to queue (%lu)",@"목록에 추가 (%lu)",@"リストに追加（%lu）"),(unsigned long)count] forState:UIControlStateNormal];
+    NSString *all=count==self.repeatRows.count ? ELMVText(@"Clear selection",@"선택 해제",@"選択を解除") : ELMVText(@"Select all",@"전체 선택",@"すべて選択");
+    [self.repeatAll setTitle:all forState:UIControlStateNormal];
+    for (UIButton *row in self.repeatRows) {
+        row.selected=[self.repeatSelection containsObject:row.accessibilityIdentifier];
+        row.accessibilityTraits=UIAccessibilityTraitButton | (row.selected ? UIAccessibilityTraitSelected : 0);
+    }
+}
+- (void)toggleRepeat:(UIButton *)sender {
+    if (!self.repeatSelection || ![self.repeatRows containsObject:sender]) return;
+    NSString *identifier=sender.accessibilityIdentifier;
+    if ([self.repeatSelection containsObject:identifier]) [self.repeatSelection removeObject:identifier];
+    else [self.repeatSelection addObject:identifier];
+    [self refreshRepeatButtons];
+}
+- (void)toggleAllRepeats {
+    if (self.repeatSelection.count==self.repeatRows.count) [self.repeatSelection removeAllObjects];
+    else for (UIButton *row in self.repeatRows) [self.repeatSelection addObject:row.accessibilityIdentifier];
+    [self refreshRepeatButtons];
+}
+- (void)addRepeats {
+    if (!self.repeatSelection.count) return;
+    [[ELMVExportCoordinator shared] repeatCompleted:[self.repeatSelection copy]];
+    [self showExportQueue];
+}
+- (void)chooseRepeat {
+    if (!self.repeatButton.enabled || self.combinedGroups || self.repeatSelection) return;
+    NSArray *sources=[[ELMVExportCoordinator shared] repeatCandidates:nil];
+    if (!sources.count) return;
+    [self endEditing:YES]; self.inputError=nil;
+    self.repeatSelection=[NSMutableSet new];
+    self.exportContent.hidden=YES; self.combineContent.hidden=NO;
+    UIStackView *stack=self.combineContent;
+    [self label:ELMVText(@"Choose MVs to export again in queue order. Existing files stay saved. Identical waiting jobs are hidden.",
+        @"목록 순서대로 다시 내보낼 MV를 고르세요. 기존 파일은 유지되고 대기 중인 동일한 작업은 숨겨집니다.",
+        @"リスト順に再度書き出すMVを選んでください。保存済みのファイルは残り、待機中と同じ項目は表示されません。") stack:stack];
+    [self label:ELMVText(@"Each MV uses the currently installed stage for its saved stage ID.",
+        @"저장한 무대 ID에 해당하는 현재 설치된 무대를 사용합니다.",
+        @"保存したステージIDに対応する現在インストール済みのステージを使います。") stack:stack];
+    self.repeatAdd=[self button:@"" action:@selector(addRepeats) stack:stack];
+    self.repeatAdd.accessibilityIdentifier=@"Elichika.MVExport.Repeat.Add";
+    self.repeatAll=[self button:@"" action:@selector(toggleAllRepeats) stack:stack];
+    [self button:ELMVText(@"Back to export queue",@"내보내기 목록으로",@"書き出しリストに戻る") action:@selector(showExportQueue) stack:stack];
+    NSMutableArray *rows=[NSMutableArray new];
+    for (NSDictionary *source in sources) {
+        NSString *title=[self combinedSourceLabel:source];
+        UIButton *row=[self button:[@"○ " stringByAppendingString:title] action:@selector(toggleRepeat:) stack:stack];
+        [row setTitle:[@"✓ " stringByAppendingString:title] forState:UIControlStateSelected];
+        row.accessibilityIdentifier=source[@"id"]; row.accessibilityLabel=title;
+        row.titleLabel.numberOfLines=0; row.titleLabel.lineBreakMode=NSLineBreakByWordWrapping;
+        [row.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
+        [rows addObject:row];
+        [self label:[self combinedVideoSettings:source] stack:stack];
+        NSMutableArray *members=[NSMutableArray new];
+        for (NSDictionary *slot in source[@"selection"][@"members"])
+            [members addObject:[NSString stringWithFormat:@"%@ · %@/%@",slot[@"position"],slot[@"member_id"],slot[@"suit_id"]]];
+        [self label:[NSString stringWithFormat:ELMVText(@"Slot · member/costume\n%@",@"위치 · 멤버/의상\n%@",@"位置 · メンバー/衣装\n%@"),[members componentsJoinedByString:@"     "]] stack:stack];
+    }
+    self.repeatRows=rows;
+    [self refreshRepeatButtons];
+    [self.scroll setContentOffset:CGPointMake(0,-self.scroll.adjustedContentInset.top) animated:NO];
 }
 - (void)chooseCombined {
     if (!self.combineButton.enabled || [SIFASMVExportStatus()[@"busy"] boolValue]) return;
@@ -2127,38 +3145,60 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
 - (void)refreshQueue:(BOOL)busy registering:(BOOL)registering {
     ELMVExportCoordinator *coordinator=[ELMVExportCoordinator shared];
     NSArray<NSDictionary *> *entries=coordinator.queueEntries;
-    if ([self.displayedQueue isEqualToArray:entries] && self.queueWasBusy==busy && self.queueWasRegistering==registering) return;
-    self.displayedQueue=entries; self.queueWasBusy=busy; self.queueWasRegistering=registering;
+    NSSet<NSString *> *saving=coordinator.savingEntries;
+    self.undoButton.hidden=!coordinator.canUndoRemoval;
+    if ([self.displayedQueue isEqualToArray:entries] && [self.displayedSaving isEqualToSet:saving] &&
+        self.queueWasBusy==busy && self.queueWasRegistering==registering) return;
+    self.displayedQueue=entries; self.displayedSaving=saving; self.queueWasBusy=busy; self.queueWasRegistering=registering;
     for (UIView *view in self.queueRows.arrangedSubviews) [view removeFromSuperview];
+    NSArray *repeatable=[coordinator repeatCandidates:nil];
+    NSSet *repeatIDs=[NSSet setWithArray:[repeatable valueForKey:@"id"]];
+    self.repeatButton.hidden=!repeatIDs.count;
+    self.repeatButton.enabled=!busy && !registering && repeatIDs.count>0;
     NSUInteger pending=0,sourceCount=0;
     for (NSUInteger index=0;index<entries.count;index++) {
         NSDictionary *entry=entries[index], *selection=entry[@"selection"], *fov=entry[@"fov"];
-        NSString *phase=entry[@"phase"], *cue=entry[@"title"];
+        NSString *phase=entry[@"phase"];
+        const BOOL completed=[phase isEqual:@"completed"];
         NSArray *sources=entry[@"combined_sources"];
         if (!sources) {
             sourceCount++;
-            if (![phase isEqual:@"completed"]) pending++;
+            if (!completed) pending++;
         }
-        NSString *text=sources ? [NSString stringWithFormat:@"%@ · %@\n%@",
-            [NSString stringWithFormat:ELMVText(@"Combined MV · %lu clips",@"MV 합본 · 클립 %lu개",@"MV合成 · %luクリップ"),(unsigned long)sources.count],
-            ELMVPhase(phase),[self combinedVideoSettings:entry]] : [NSString stringWithFormat:@"%@ · %@ %@ · %@\n%@×%@ · %@ FPS · %@ · %.2f Mbps · FOV %.5g / %.5g",
-            cue.length ? cue : ELMVText(@"MV",@"MV",@"MV"),ELMVText(@"Stage",@"무대",@"ステージ"),selection[@"stage_id"] ?: @"",
+        NSString *text=sources ? [NSString stringWithFormat:@"%@ · %@\n%@",[self entryTitle:entry],ELMVPhase(phase),[self combinedVideoSettings:entry]] : [NSString stringWithFormat:@"%@ · %@ %@ · %@\n%@×%@ · %@ FPS · %@ · %.2f Mbps · FOV %.5g / %.5g",
+            [self entryTitle:entry],ELMVText(@"Stage",@"무대",@"ステージ"),selection[@"stage_id"] ?: @"",
             ELMVPhase(phase),entry[@"width"],entry[@"height"],entry[@"fps"],[entry[@"codec"] uppercaseString],
             [entry[@"bitrate"] doubleValue]/1000000.0,[fov[@"min"] doubleValue],[fov[@"max"] doubleValue]];
+        if (!sources && [entry[@"supersample"] boolValue]) {
+            NSDictionary *receipt=entry[@"renderSize"];
+            NSString *render=receipt ? ELMVRenderLabel(ELMVReadAttempt(receipt),[receipt[@"adjusted"] boolValue],[receipt[@"targetRetry"] isEqual:@YES]) :
+                (completed ? nil : ELMVRenderSize([entry[@"width"] intValue],[entry[@"height"] intValue]));
+            if (render.length) text=[text stringByAppendingFormat:@" · %@",render];
+        }
+        if ([phase isEqual:@"failed"] && [entry[@"detail"] length]) text=[text stringByAppendingFormat:@"\n%@",entry[@"detail"]];
+        if (completed) text=[text stringByAppendingString:[self saveText:entry saving:[saving containsObject:entry[@"id"]]]];
         [self label:text stack:self.queueRows];
         if (busy) continue;
-        UIStackView *actions=[UIStackView new]; actions.axis=UILayoutConstraintAxisHorizontal;
-        actions.spacing=10; actions.distribution=UIStackViewDistributionFillEqually;
-        [self.queueRows addArrangedSubview:actions];
-        if (sources && ![phase isEqual:@"completed"]) {
-            UIButton *retry=[self button:ELMVText(@"Retry combined export",@"합본 내보내기 다시 시도",@"合成書き出しを再試行") action:@selector(retryCombinedEntry:) stack:actions];
-            retry.accessibilityIdentifier=entry[@"id"];
-        } else if (!sources && index) {
-            UIButton *move=[self button:ELMVText(@"Move up",@"위로 이동",@"上へ") action:@selector(moveEntryUp:) stack:actions];
-            move.accessibilityIdentifier=entry[@"id"];
+        if (completed) {
+            UIStackView *files=[self entryActions];
+            [self entryButton:ELMVText(@"Open MP4",@"MP4 열기",@"MP4を開く") action:@selector(openEntry:) entry:entry stack:files];
+            if (ELMVRegularFile(ELMVReportFile(ELMVQueueOutput(ELMVQueueExports(),entry))))
+                [self entryButton:ELMVText(@"Render report",@"렌더링 보고서",@"レンダリングレポート") action:@selector(openEntryReport:) entry:entry stack:files];
+            if ([self canSave:entry] && ![saving containsObject:entry[@"id"]])
+                [self entryButton:entry[@"save_error"] ? ELMVText(@"Retry saving",@"저장 다시 시도",@"保存を再試行") : ELMVText(@"Save a copy",@"복사본 저장",@"コピーを保存") action:@selector(saveEntry:) entry:entry stack:files];
         }
-        UIButton *remove=[self button:ELMVText(@"Remove from queue",@"목록에서 삭제",@"リストから削除") action:@selector(removeEntry:) stack:actions];
-        remove.accessibilityIdentifier=entry[@"id"];
+        UIStackView *actions=[self entryActions];
+        if ([repeatIDs containsObject:entry[@"id"]]) {
+            UIStackView *repeatActions=[self entryActions];
+            [self entryButton:ELMVText(@"Queue this MV again",@"같은 설정으로 다시 내보낼 목록에 추가",@"同じ設定でもう一度リストに追加") action:@selector(repeatEntry:) entry:entry stack:repeatActions];
+        }
+        if (sources && !completed)
+            [self entryButton:ELMVText(@"Retry combined export",@"합본 내보내기 다시 시도",@"合成書き出しを再試行") action:@selector(retryCombinedEntry:) entry:entry stack:actions];
+        if (!sources && [phase isEqual:@"failed"])
+            [self entryButton:ELMVText(@"Return to queue",@"목록으로 되돌리기",@"リストに戻す") action:@selector(returnEntry:) entry:entry stack:actions];
+        if (!sources && index) [self entryButton:ELMVText(@"Move up",@"위로 이동",@"上へ") action:@selector(moveEntryUp:) entry:entry stack:actions];
+        if (!sources && index+1<entries.count) [self entryButton:ELMVText(@"Move down",@"아래로 이동",@"下へ") action:@selector(moveEntryDown:) entry:entry stack:actions];
+        [self entryButton:ELMVText(@"Remove from queue",@"목록에서 삭제",@"リストから削除") action:@selector(removeEntry:) entry:entry stack:actions];
     }
     self.queueStartButton.enabled=!busy && !registering && pending!=0;
     // A single saved MV can form an MP4 of its own in the group builder.
@@ -2172,15 +3212,24 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
 - (void)refresh {
     NSDictionary *state=SIFASMVExportStatus(); BOOL busy=[state[@"busy"] boolValue];
     const BOOL registering=[state[@"registering"] boolValue];
-    self.status.text=self.inputError.length && !busy ? self.inputError : [NSString stringWithFormat:@"%@\n%@\n%@ / %@ frames",ELMVPhase(state[@"phase"] ?: @"idle"),state[@"message"] ?: state[@"readiness"] ?: @"",state[@"videoFrames"] ?: @0,state[@"frameCount"] ?: @0];
+    NSString *frames=[NSString stringWithFormat:ELMVText(@"%@ / %@ frames",@"%@ / %@ 프레임",@"%@ / %@ フレーム"),state[@"videoFrames"] ?: @0,state[@"frameCount"] ?: @0];
+    NSDictionary *receipt=state[@"renderSize"];
+    if (receipt) frames=[frames stringByAppendingFormat:@" · %@",ELMVRenderLabel(ELMVReadAttempt(receipt),[receipt[@"adjusted"] boolValue],[receipt[@"targetRetry"] isEqual:@YES])];
+    NSDictionary *save=state[@"save"];
+    const BOOL saving=[state[@"saving"] boolValue];
+    self.status.text=self.inputError.length && !busy ? self.inputError : [NSString stringWithFormat:@"%@\n%@\n%@%@",ELMVPhase(state[@"phase"] ?: @"idle"),state[@"message"] ?: state[@"readiness"] ?: @"",frames,
+        busy || !save ? @"" : [self saveText:save saving:saving]];
+    [self refreshAdvisory];
     self.widthField.enabled=!busy; self.heightField.enabled=!busy; self.bitrateField.enabled=!busy; self.rate.enabled=!busy; self.codec.enabled=!busy;
-#if defined(ELICHIKA_UNIFIED_MV_EXPORT)
+    self.renderQuality.enabled=!busy && !registering;
     self.resolutionPresets.enabled=!busy && !registering;
-#endif
     self.recommendButton.enabled=!busy; self.exportButton.enabled=!busy && !registering;
     self.queueAddButton.enabled=!busy && !registering; self.cancelButton.enabled=busy;
     NSURL *output=[ELMVExportCoordinator shared].completedURL;
     BOOL completed=output && [NSFileManager.defaultManager fileExistsAtPath:output.path]; self.saveButton.enabled=completed && !busy; self.shareButton.enabled=completed && !busy;
+    self.openButton.enabled=completed && !busy;
+    self.reportButton.enabled=!busy && ELMVRegularFile(ELMVReportFile(output));
+    self.retrySaveButton.hidden=busy || saving || !completed || !save || ![self canSave:save];
     [self refreshQueue:busy registering:registering];
 }
 - (void)cancel { SIFASMVCancelExport(); [self refresh]; }
@@ -2205,6 +3254,7 @@ static NSString *ELMVCombineExportTitle(NSUInteger count) {
 @end
 void ElichikaPresentMVExportMenu(UIViewController *presenter) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ ElichikaPresentMVExportMenu(presenter); }); return; }
+    if ([[ELMVExportCoordinator shared] reserved]) return;
 #if defined(SIFAS_STANDALONE)
     if (presenter) SIFASMVStandaloneSetPresenter(presenter);
 #endif
@@ -2217,6 +3267,16 @@ void ElichikaPresentMVExportMenu(UIViewController *presenter) {
     }
     SIFASMVStandalonePanel *panel=[[SIFASMVStandalonePanel alloc] initWithPresenter:presenter];
     [presenter.view.window addSubview:panel]; SIFASMVCurrentPanel=panel;
+}
+NSString *SIFASMVExportCheckObstacle(void) { return [[ELMVExportCoordinator shared] checkObstacle]; }
+void SIFASMVExportReserveForCheck(BOOL reserved) {
+    [[ELMVExportCoordinator shared] reserve:reserved];
+    if (reserved) [SIFASMVCurrentPanel close];
+}
+void SIFASMVExportForCheck(NSUInteger seconds, NSString *folder, void (^finished)(NSDictionary *status, NSURL *output)) {
+    ELMVCheckExport *check=[ELMVCheckExport new];
+    check->seconds=seconds; check->folder=[folder copy]; check->finished=[finished copy];
+    [[ELMVExportCoordinator shared] startCheck:check];
 }
 #endif
 NSDictionary *SIFASMVExportStatus(void) {

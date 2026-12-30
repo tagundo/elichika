@@ -52,6 +52,17 @@ inline bool insideCorner(const Rect &bounds, const Insets &safe, Point point, do
            point.y >= top && point.y <= bottom;
 }
 
+// What a hold must hit: the original rectangle for 0, else the corner square.
+inline Rect holdArea(const Rect &bounds, const Insets &safe, long points) {
+    if (!usable(bounds, safe) || points < 0) return {0, 0, 0, 0};
+    const double inset = points ? 0 : originalInset;
+    const double right = bounds.x + bounds.width - safe.right - inset, top = bounds.y + safe.top + inset;
+    const double left = std::fmax(bounds.x, right - (points ? double(points) : originalWidth));
+    const double bottom = std::fmin(bounds.y + bounds.height, top + (points ? double(points) : originalHeight));
+    if (!(left < right) || !(top < bottom)) return {0, 0, 0, 0};
+    return {left, top, right - left, bottom - top};
+}
+
 // A saved number counts only when it is exactly one of the choices; 0 means
 // "not set" and keeps the original behaviour.
 template <size_t count>

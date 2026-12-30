@@ -47,6 +47,54 @@ native preferences are kept separate.
 The Kotlin layer only knows how to: run the binary, host WebViews, and dispatch
 `actions.json`. It contains no server or tool logic.
 
+## Costume preview in the running game
+
+Settings has a switch, off by default, that lets the running Android GL game show
+one edited test costume without installing it. The game asks `LiveCostumeProvider`
+what to show and reads that one file; it replaces the bytes in its own memory only.
+
+- `LiveCostumeRules.kt` holds every decision and no Android class.
+  `LiveCostume.kt` is the bridge the Python tools call through `jclass`,
+  `LiveCostumeSetting.kt` the dialog and the only caller of `switchOn`.
+- The switch ends after 2 hours, extended by each costume sent, and after a
+  reboot or a reinstall. Switching off deletes the private copy of the costume.
+- The provider is not exported. The game gets a URI grant while the switch is on,
+  and every call must come from the installed GL client signed with the release
+  key. The game checks Elichika's certificate too, so a build signed with the
+  committed debug key cannot switch the preview on.
+- After the game reports a crash the switch goes off and the same file is refused.
+  A crash is told at the next start of the game, when a newer costume may already
+  be waiting; the report then says `other_file`, and the texts do not blame that one.
+
+`tests/test_android_live_costume.py` runs the rules and the provider on a PC with
+the Kotlin compiler directory described in that file.
+
+## Logs are made to be shared
+
+The console, `Download/sukusta/logs/elichika.log` and **Share log** must not contain a
+password or an account number. The server leaves them out at the source: `requestlog`
+(request lines and error reports), `config` (`of_type:"password"` settings print as
+`[set]`), and `log.Panic` (no raw call arguments). `LogPrivacy` in `Bus.kt` filters every
+console line once more and cleans a log file that an older version wrote.
+
+## Connection help
+
+**Find connection problems** and **First-time setup steps** (top of the Console)
+explain why the game cannot connect: one sentence and one button that fixes it.
+
+- `gamecontact/` (Go) notes when the game last spoke to the server and which
+  requests failed, in `game_contact.json`. It runs only when `ServerProcess` sets
+  `ELICHIKA_GAME_CONTACT_FILE`, and keeps no account number, query, body or address.
+- `ConnectionMemory` remembers why the server stopped, across app restarts.
+- `ConnectionProbe` collects the current facts, `ConnectionCheck` (pure Kotlin)
+  chooses the cause, and `ConnectionHelp` shows it. Texts are in
+  `strings_connection.xml`; technical words are allowed only in `conn_d_*`.
+
+To add a cause: a `Reason` in `gamecontact.go` if the server sees it, a
+`ConnectionCause` with its fix, one sentence in all three languages, and a case in
+`tests/kotlin_connection_check/ConnectionChecks.kt`. The cause table is in
+[`docs/android_connection_help.md`](../docs/android_connection_help.md) (Korean).
+
 ## Updating an installation with mods
 
 `AssetInstaller` runs the shared `PayloadPreparation` path under maintenance.
@@ -275,3 +323,24 @@ releases update in place.
 
 Out of scope for this app — patch/redirect the SIFAS client to `127.0.0.1:8080`
 the same way the Termux/embedded flows do (see the LL-hax wiki).
+
+### Optional GL SIFAC installer on Android
+
+The Android installer uses the original GL three-slot catalog (65 songs and 30
+stages), including its update and repair path. The shared Apple installer and
+its iOS conversion step stay disabled on Android. To prepare a local build,
+use the signed 2026.12.17.45 base APK. The script verifies the APK and reads
+its constants without running its code. Keep the destination outside the repo.
+
+```sh
+python3.13 -I android/ci/prepare_android_sifac.py --apk "$PRIVATE_BASE_APK" --output "$PRIVATE_BANK"
+```
+
+Use an absolute, new directory for PRIVATE_BANK. After the normal Python source
+sync, add `-PsifacAndroidAssets="$PRIVATE_BANK"` to the local Gradle command.
+Without this input the two dedicated tools stay hidden. Never publish the
+prepared directory. To check all 65 songs against a copy of the catalog,
+set ANDROID_BANK_APK to the built APK and run
+`python3 -m unittest tests.test_adminui_android_bank` from the repository root.
+The test uses an isolated database. On Android, check the previous assignments
+before and after an update and confirm that GL can play each of the three slots.

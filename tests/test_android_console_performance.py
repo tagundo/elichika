@@ -41,6 +41,7 @@ APP = r'''
 package com.tagundo.elichika
 object AssetInstaller { enum class PreparationPhase { IDLE,FAILED,UPDATING_GAME_DATA } }
 object PayloadProgress { data class State(val percent: Int) }
+internal class ArchiveDownloadProgress
 '''
 
 CHECKS = r'''
@@ -104,6 +105,27 @@ fun main(args: Array<String>) {
 
     val directory=File(args.single()).apply { mkdirs() }
     val target=File(directory,"persistent.log")
+    // A log written by an older version: account numbers and the password in clear text.
+    target.writeText("""2026/12/01 10:00:00 AdminPassword :  PRIVATE pass"word
+2026/12/01 10:00:01 Accepting:  /login/login?p=a&u=123456789&id=4&l=ko
+[GIN] 2026/12/01 - 10:00:01 | 200 |  5.1ms | 127.0.0.1 | POST     "/login/login?p=a&u=123456789"
+2026/12/01 10:00:02 reset_accounts: account 123456789 was reset (login preserved)
+2026/12/01 10:00:03 INFO: first lesson skill guide compatibility: fresh result user=123456789 recipe=312 skill=101 position=5
+elichika/userdata.GetSession(0xc000102000, 0x75bcd15)
+\t/src/userdata/session.go:130 +0x1d
+[server] ready (0x10) /static/abc?menu=5
+""")
+    val cleaned="""2026/12/01 10:00:00 AdminPassword : [redacted]
+2026/12/01 10:00:01 Accepting:  /login/login?p=a&u=*&id=4&l=ko
+[GIN] 2026/12/01 - 10:00:01 | 200 |  5.1ms | 127.0.0.1 | POST     "/login/login?p=a&u=*"
+2026/12/01 10:00:02 reset_accounts: account * was reset (login preserved)
+2026/12/01 10:00:03 INFO: first lesson skill guide compatibility: fresh result user=* recipe=312 skill=101 position=5
+elichika/userdata.GetSession(...)
+\t/src/userdata/session.go:130 +0x1d
+[server] ready (0x10) /static/abc?menu=5
+"""
+    check(LogPrivacy.clean(target.readText())==cleaned) { LogPrivacy.clean(target.readText()) }
+    check(LogPrivacy.clean(cleaned)==cleaned)
     Bus.attachLogFile(target)
     val owner1=Any();val owner2=Any()
     val received1=mutableListOf<String>();val received2=mutableListOf<String>()
@@ -127,6 +149,7 @@ fun main(args: Array<String>) {
     val expected=(0 until 10_000).joinToString("") { "burst-$it "+"z".repeat(80)+"\n" }+
         "cdn_cache: true\nafter-window-one-stopped\n"
     check(onDisk.substringAfter("====\n")==expected)
+    check(onDisk.startsWith(cleaned+"\n==== session "))
     Bus.clear();Handler.drain()
     check(Bus.snapshot().isEmpty() && Bus.readLog(old.end).reset)
     check(Bus.awaitLogFile(10_000) && target.readText()==onDisk)
@@ -136,6 +159,9 @@ fun main(args: Array<String>) {
     check(Bus.snapshot()=="immediate-after-clear\n" && received1.last()=="immediate-after-clear\n")
     Bus.flushLogFile()
     check(Bus.awaitLogFile(10_000) && target.readText()==onDisk+"immediate-after-clear\n")
+    Bus.clear();Bus.log("Accepting:  /login/login?u=123456789&l=ko");Handler.drain()
+    check(Bus.snapshot()=="Accepting:  /login/login?u=*&l=ko\n")
+    check(Bus.awaitLogFile(10_000) && !target.readText().contains("123456789"))
     Bus.removeListener(owner1)
     Bus.removeListener(owner2)
     // Fault injection only in this host test: the real sink blocks inside its

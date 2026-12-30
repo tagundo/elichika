@@ -68,7 +68,10 @@ patterns = ['test_game_motions.py', 'test_viewer_physics.py', 'test_viewer_mesh_
             'test_transplant_seams_and_io.py', 'test_model_viewer_conversion_cache.py',
             'test_viewer_reimport.py', 'test_viewer_mesh_signed_skin.py', 'test_texture65_decode.py',
             'test_viewer_facial_role_metadata.py', 'test_model_edit_dependencies.py',
-            'test_outline_inventory_sessions.py']
+            'test_outline_inventory_sessions.py',
+            'test_fbx_format.py', 'test_fbx_scene.py', 'test_model_fbx_export.py', 'test_model_fbx_import.py',
+            'test_model_fbx_files.py', 'test_costume_fbx.py', 'test_viewer_fbx.py',
+            'test_viewer_session.py', 'test_viewer_session_routes.py', 'test_mv_studio_presets.py']
 # The app already requires its own ASTC CLI. Exercise the new worker bound and
 # real mip pixel round trip with that exact executable, never a host fallback.
 astc = resources / 'runtime/arm64/bin/astcenc'
@@ -131,11 +134,22 @@ static_files = ['vendor/three-r128/three.min.js', 'style.css', 'platform.js', 'v
     'mv-studio-stage-display.js', 'mv-studio-stage-motion.js', 'mv-studio-post.js',
     'mv-studio-dof-focus.js', 'mv-studio-dof.js', 'mv-studio-hdr.js',
     'mv-studio-flare.js', 'mv-studio-stage-overlay.js', 'mv-studio-shaft.js', 'mv-studio-title.js',
+    'tool-form.css', 'tool-form.js',
+    'tool-game-costumes.js', 'tool-in-viewer.js',
+    'viewer-clip-check.js', 'viewer-clip-core.js',
+    'viewer-clip-moment.js', 'viewer-clip-panel.js', 'viewer-clip-state.js', 'viewer-clip.css',
+    'viewer-clip-pose.js', 'viewer-clip-repair.js',
+    'viewer-clip-texts.js', 'viewer-clip-worker.js',
+    'mv-studio-display-camera.js', 'mv-studio-member-ik.js',
+    'mv-studio-view-target.js',
+    'mv-studio-beats.js', 'mv-studio-clip-group.js', 'mv-studio-guide.js',
+    'mv-studio-presets.js', 'mv-studio-shots.js', 'mv-studio-tools.css',
     'model-viewer.js', 'viewer-rig.js', 'panel-settings.js',
     'viewer-signed-inputs.js', 'viewer-signed-inputs.css', 'viewer-editing.js',
     'texture-png.js', 'texture-color-math.js', 'texture-color-worker.js',
     'texture-paint-engine.js', 'texture-uv-selection.js',
     'viewer-interaction-tools.js', 'viewer-interaction-tools.css', 'viewer-texture-tools.js', 'viewer-texture-tools.css',
+    'uv-face-core.js', 'viewer-uv-faces.js', 'viewer-fbx.js', 'viewer-fbx.css', 'viewer-session.js', 'viewer-session.css',
     'texture-panel-expand.js', 'texture-panel-expand.css',
     'vendor/fflate-0.8.2/fflate.min.js',
     'viewer-game-physics-math.js', 'viewer-game-physics-collision.js', 'viewer-game-physics.js',
@@ -145,6 +159,10 @@ packaged_node_sources = {}
 for name in static_files:
     actual = (stage / 'webtools/web/static' / name).resolve()
     assert actual == (static / name).resolve() and actual.is_relative_to(source)
+    packaged_node_sources[name] = hashlib.sha256(actual.read_bytes()).hexdigest()
+for name in ('webtools/core/resources/viewer_clip.json', 'webtools/core/viewer_clip_node.js'):
+    actual = (source / name).resolve()
+    assert actual.is_relative_to(source) and actual.is_file() and actual.stat().st_size > 0, name
     packaged_node_sources[name] = hashlib.sha256(actual.read_bytes()).hexdigest()
 packaged_admin_sources = {}
 for name in ['index.html', 'ui/app.js', 'ui/style.css', 'ui/game-quality.js', 'ui/game-quality.css', 'ui/panel-settings.js',
@@ -172,8 +190,10 @@ installer_test = installer_tests / 'test_costume_private_faces.py'
 shutil.copy2(repo / 'tests' / installer_test.name, installer_test)
 installer_management_test = installer_tests / 'test_costume_face_management.py'
 shutil.copy2(repo / 'tests' / installer_management_test.name, installer_management_test)
-installer_clone_fixture = installer_tests / 'test_costume_clone.py'
-shutil.copy2(repo / 'tests' / installer_clone_fixture.name, installer_clone_fixture)
+installer_helpers = [installer_tests / name for name in ('test_costume_clone.py', 'test_costume_clone_batch.py',
+                     'test_sifac_ios_pack.py', 'unity_bundle_fixture.py')]
+for path in installer_helpers:
+    shutil.copy2(repo / 'tests' / path.name, path)
 cdn_test_paths = [installer_tests / name for name in ('test_costume_cdn_catalog.py', 'test_costume_cdn_restore.py')]
 for path in cdn_test_paths:
     shutil.copy2(repo / 'tests' / path.name, path)
@@ -207,7 +227,7 @@ def _audit_packaged_installer():
 atexit.register(_audit_packaged_installer)
 """, encoding='utf-8')
 installer_input_hashes = {str(path.relative_to(installer_stage)): hashlib.sha256(path.read_bytes()).hexdigest()
-                          for path in (installer_test, installer_management_test, installer_clone_fixture, *cdn_test_paths,
+                          for path in (installer_test, installer_management_test, *installer_helpers, *cdn_test_paths,
                               *(installer_fixture / fixture.name for fixture in installer_fixtures),
                               installer_stage / 'sitecustomize.py')}
 installer_spec = importlib.util.spec_from_file_location('test_packaged_costume_private_faces', installer_test)

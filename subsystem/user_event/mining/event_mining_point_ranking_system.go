@@ -3,6 +3,7 @@ package mining
 import (
 	"elichika/gamedata"
 	"elichika/generic/ranking"
+	"elichika/userdata"
 	"elichika/utils"
 
 	"xorm.io/xorm"
@@ -42,4 +43,8 @@ func GetPointRanking(userdata_db *xorm.Session, eventId int32) *PointRankingType
 
 func ResetPointRanking() {
 	eventMiningPointRanking = nil
+}
+
+func init() {
+	userdata.AddRankingReset(ResetPointRanking)
 }

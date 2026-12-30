@@ -24,9 +24,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent), str(Path(__file__).resolve().parent)]
 
 import live_install_core as core  # noqa: E402
+import unity_platforms  # noqa: E402
+from unity_bundle_fixture import model  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -127,9 +129,9 @@ def build_tree(root):
     return str(assets)
 
 
-def _make_source_asset(root, name, content=b"HELLO-TIMELINE-DATA-12345"):
+def _make_source_asset(root, name, content="timeline", platform="android"):
     p = Path(root) / name
-    p.write_bytes(content)
+    p.write_bytes(model(content, unity_platforms.NUMBERS[platform]))
     return str(p)
 
 
@@ -183,7 +185,7 @@ def test_install_replace_existing_dance():
     with tempfile.TemporaryDirectory() as root:
         assets = build_tree(root)
         tl = _make_source_asset(root, "new_timeline.bytes")
-        motion = _make_source_asset(root, "daring_motion.bytes", b"MOTION-CURVES")
+        motion = _make_source_asset(root, "daring_motion.bytes", "motion")
         static_dir = os.path.join(root, "static")
 
         plan = core.InstallPlan(
@@ -225,6 +227,67 @@ def test_install_replace_existing_dance():
         assert motion_in.asset_path in deps, "dance motion linked as dependency"
         con.close()
         print("[ok] install (replace existing dance): timeline+stage+effect+deps wired")
+
+
+def test_each_game_gets_its_own_files():
+    """The two games need the same files with another target platform. Both catalogs used to name one file."""
+    for own in ("android", "ios"):
+        with tempfile.TemporaryDirectory() as root:
+            assets = build_tree(root)
+            static_dir = os.path.join(root, "static")
+            files = [_make_source_asset(root, name + ".bytes", name, own) for name in ("timeline", "motion")]
+            plan = core.InstallPlan(target_live_id=1001, target_3d_asset_id=9001, difficulty_ids=[10011], assets=[
+                core.AssetInput(files[0], role="timeline", is_timeline=True, is_dependency=False),
+                core.AssetInput(files[1], role="motion")])
+            summary = core.install_dance_live(plan, assets, static_dir=static_dir, backup=False, log=lambda line: None)
+            assert summary["games"] == ["android", "ios"]
+            for path in core.existing(core.asset_db_paths(assets)):
+                game = "ios" if "asset_i_" in path else "android"
+                with sqlite3.connect(path) as con:
+                    for a, file in zip(plan.assets, files):
+                        (pack, size), = con.execute('SELECT pack_name,size FROM "%s" WHERE asset_path=?' % a.resolved_table(), (a.asset_path,))
+                        data = core.encrypt_bytes(Path(static_dir, pack).read_bytes())
+                        assert (unity_platforms.platform_of(data), len(data)) == (game, size)
+                        assert unity_platforms.compare(data, Path(file).read_bytes()) == []
+                        assert (data == Path(file).read_bytes()) == (game == own) == (pack == a.pack_name)
+                        assert con.execute("SELECT 1 FROM m_asset_pack WHERE pack_name=?", (pack,)).fetchone()
+                        assert con.execute("SELECT file_size FROM m_asset_package_mapping WHERE pack_name=?", (pack,)).fetchone() == (size,)
+    print("[ok] each game gets its own files")
+
+
+def test_a_dance_for_one_game_leaves_the_old_one_in_the_other():
+    def refuse(data, target, *_):
+        if target == "ios":
+            raise unity_platforms.CannotFit("shader", name="Eye", A="android", B="ios")
+        return data, []
+    real = unity_platforms._with_original
+    with tempfile.TemporaryDirectory() as root:
+        assets, said = build_tree(root), []
+        plan = core.InstallPlan(target_live_id=1001, target_3d_asset_id=9001, difficulty_ids=[10011], assets=[
+            core.AssetInput(_make_source_asset(root, "tl.bytes"), role="timeline", is_timeline=True, is_dependency=False)])
+        unity_platforms._with_original = refuse
+        try:
+            summary = core.install_dance_live(plan, assets, static_dir=os.path.join(root, "static"), backup=False, log=said.append)
+        finally:
+            unity_platforms._with_original = real
+        assert summary["games"] == ["android"]
+        assert any("Works only in the Android game" in line for line in said), said
+        for path in core.existing(core.asset_db_paths(assets)):
+            with sqlite3.connect(path) as con:
+                pack, = con.execute("SELECT pack_name FROM live_timeline WHERE asset_path=?", (summary["timeline_asset_path"],)).fetchone()
+                assert pack == ("donor_timeline" if "asset_i_" in path else "tl")
+                assert con.execute("SELECT dependency FROM live_timeline_dependency WHERE asset_path=?",
+                                   (summary["timeline_asset_path"],)).fetchall() == [("model_dep_1",)]
+        # What no game can load is refused.
+        Path(root, "text.bytes").write_bytes(b"hello")
+        plan.assets = [core.AssetInput(str(Path(root, "text.bytes")), role="timeline", is_timeline=True, is_dependency=False)]
+        try:
+            core.install_dance_live(plan, assets, static_dir=os.path.join(root, "static"), backup=False, log=said.append)
+        except ValueError as error:
+            assert "This file cannot be used" in str(error), error
+        else:
+            raise AssertionError("a text was installed")
+    print("[ok] a dance for one game leaves the old one in the other")
 
 
 def test_install_song_without_dance_clones_and_repoints():

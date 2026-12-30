@@ -69,5 +69,5 @@ Also note that these are only the condition that were actually used, and we have
 - [ ] MissionClearConditionTypeTowerRecoverPpForPersonal
 - [ ] MissionClearConditionTypeTowerRecoverPpForFree
 - [x] MissionClearConditionTypeClearedStoryMainChapter
-- [ ] MissionClearConditionTypeCountReadDailyTheater
+- [x] MissionClearConditionTypeCountReadDailyTheater
 - [x] MissionClearConditionTypeClearedSRank

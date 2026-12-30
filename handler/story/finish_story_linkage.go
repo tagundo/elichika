@@ -24,7 +24,7 @@ func finishStoryLinkage(ctx *gin.Context) {
 	if req.IsAutoMode.HasValue {
 		session.UserStatus.IsAutoMode = req.IsAutoMode.Value
 	}
-	user_story_linkage.InsertUserStoryLinkage(session, req.CellId)
+	user_story_linkage.FinishStoryLinkage(session, req.CellId)
 
 	common.JsonResponse(ctx, &response.AddStoryLinkageResponse{
 		UserModelDiff: &session.UserModel,

@@ -15,7 +15,7 @@ What belongs to the song is decided from, in order:
 
 Earlier versions of the pack never decide which rows go: an update already replaced their rows.
 Only their MV files' own pack rows (``mvstudio_*``), which an update keeps, are taken when nothing
-names them any more.
+names them any more. The iOS file an install made from an MV file (``mvstudio_*_i``) goes with it.
 
 Rows another song still uses stay. Player data is updated in the same transaction: records of the
 song are deleted, and a deck, MV deck or home screen that uses one of the song's own costumes gets
@@ -80,7 +80,7 @@ _SLOTS = range(10)
 _LIVES = (93_000, 200_000)  # the song slots an MV file can install (mv_song_pack)
 _MV_SUITS = (1_000_000_000 + 93_000 * 10, 1_000_000_000 + 200_000 * 10 + 9)
 _SUIT_COLUMN = re.compile(r"(?:^|_)(?:suit|costume)(?:_master|_m)?_id(?:_[0-9]+)?\Z")
-_PACK = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
+_PACK = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}(?:_i)?\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _PACK_SUFFIXES = (".sifasmv", ".zip")
 _HEX64 = "[0-9a-f]{64}"
@@ -433,7 +433,8 @@ def _pack_file_catalogs(live_id, accepted, directories, song_row=None):
 
 
 def _catalog_keys(delta):
-    """{(schema, table): {primary key: row}} of the rows a catalog adds."""
+    """{(schema, table): {primary key: row}} of the rows a catalog adds, in an iOS catalog also under
+    the key of the iOS file (the install chose which of the two the game has)."""
     result = {}
     for filename, tables in delta["catalogs"].items():
         schema = SCHEMAS.get(filename)
@@ -443,8 +444,10 @@ def _catalog_keys(delta):
             for old, new in entry["rows"]:
                 if old is None and new is not None:
                     row = catalog_delta._decoded(new, len(columns))
-                    result.setdefault((schema, table), {})[tuple(row[index] for index in indexes)] = (
-                        key, dict(zip(columns, row)))
+                    found = tuple(row[index] for index in indexes)
+                    names = {found, catalog_delta._ios_key(found)} if filename in catalog_delta.IOS_CATALOGS else {found}
+                    for name in names:
+                        result.setdefault((schema, table), {})[name] = (key, dict(zip(columns, row)))
     return result
 
 
@@ -1396,7 +1399,7 @@ def _free_space(root, folder, files, packs):
         stat = path.stat()
         if stat.st_dev != device:
             receivers = sum(1 for entry in backups if (manage._manifest_packs(entry) is None
-                                                       or path.name in manage._manifest_packs(entry)))
+                                                       or path.name.removesuffix("_i") in manage._manifest_packs(entry)))
             need += stat.st_size * (1 + receivers)
     if repo.stat().st_dev != device:
         need += sum(entry["bytes"] for entry in files) * len(backups)
@@ -1632,6 +1635,27 @@ def _delete_files(root, files, own, packs):
     return freed, failed
 
 
+def _move_ios_files(root, entry, folder):
+    """MV Studio's clean-up and its lists in the backups know an MV file's Android name only: move the
+    iOS files nothing names the same way, after every backup that holds the Android one has its copy.
+    Returns (moved files, complete)."""
+    moved, complete = [], True
+    try:
+        present = _pack_paths(root, [pack for pack in entry["packs"] if pack.endswith("_i")])
+        named = manage._packs_named(root, set(present))
+        for pack, path in sorted(present.items()):
+            if pack in named:
+                continue
+            if not _give_backups(root, {"path": f"static/{pack}"}, path, entry["name"], [pack.removesuffix("_i")]):
+                complete = False
+                continue
+            done, failed = manage._quarantine(root, [(pack, path)], entry["name"], folder)
+            moved, complete = moved + done, complete and not failed
+    except (OSError, sqlite3.Error):
+        complete = False
+    return moved, complete
+
+
 def _finish(root, entry, *, delete_files=True):
     """Clean up after a committed removal: MV files nothing names move into its backup (older backups
     that name them get their own copy first), then the song's chart, motion and review files go.
@@ -1641,7 +1665,8 @@ def _finish(root, entry, *, delete_files=True):
     folder = folder if folder.is_dir() and not folder.is_symlink() else None
     sizes = {pack: path.stat().st_size for pack, path in _pack_paths(root, entry["packs"]).items()}
     moved = manage._after_commit(root, warnings, entry["packs"], entry["name"], folder, ())
-    complete = manage.FILES_NOT_CLEANED not in warnings
+    ios, complete = _move_ios_files(root, entry, folder)
+    moved, complete = moved + ios, complete and manage.FILES_NOT_CLEANED not in warnings
     freed = 0
     if delete_files:
         freed, failed = _delete_files(root, entry["files"], entry["name"], entry["packs"])

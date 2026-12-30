@@ -5,8 +5,10 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
+from elichika_ios import own_region
 
-def authenticated_handler(base, token, language="en", experimental_device=False, *, management=None):
+
+def authenticated_handler(base, token, language="en", experimental_device=False, *, management=None, region=None):
     if not isinstance(token, str) or len(token) < 32:
         raise ValueError("A random session token of at least 32 characters is required")
 
@@ -50,6 +52,14 @@ def authenticated_handler(base, token, language="en", experimental_device=False,
             if Path(fpath).name == "platform.js" and Path(fpath).is_file():
                 adapter = Path(__file__).parent / "web/ios-platform.js"
                 return self._send_bytes(Path(fpath).read_bytes() + b"\n" + adapter.read_bytes(),
+                                        "application/javascript; charset=utf-8")
+            pickers = Path(fpath).name in ("viewer-game-assets.js", "viewer-game-motions.js")
+            if (pickers or region == "jp" and Path(fpath).suffix == ".js") and Path(fpath).is_file():
+                source = Path(fpath).read_bytes()
+                if pickers:
+                    # The shared pickers start with iOS assets only on the Mac app.
+                    source = source.replace(b'host.platform === "macos"', b'(host.platform === "macos" || host.platform === "ios")')
+                return self._send_bytes(own_region.script(source) if region == "jp" else source,
                                         "application/javascript; charset=utf-8")
             if Path(fpath).name == "index.html" and Path(fpath).is_file():
                 guide = Path(__file__).parent / "web/ios-guidance.js"

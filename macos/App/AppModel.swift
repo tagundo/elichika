@@ -66,6 +66,8 @@ final class AppModel: ObservableObject {
     @Published var serverAddressDraft = "127.0.0.1:8080"
     @Published var cdnServerDraft = ""
     @Published private(set) var savingNetwork = false
+    @Published var autoStopDraft = "0"
+    @Published private(set) var gameDataLocales: String?
     @Published private(set) var consoleState: ConsoleState?
     @Published private(set) var submittingConsoleAction = false
     @Published private(set) var cancellingConsoleAction = false
@@ -108,6 +110,7 @@ final class AppModel: ObservableObject {
     private var started = false
     private var smokeStarted = false
     private var networkApplied: ServerNetworkConfig?
+    private var runtimeLanguage = ""
     private var reportedRuntimeError: String?
     private var managementDemandWanted = false
     private var managementDemandRevision = 0
@@ -153,6 +156,10 @@ final class AppModel: ObservableObject {
         (error as? NativeError)?.message(language: language) ?? error.localizedDescription
     }
 
+    var recoveryReady: Bool {
+        snapshot.costumeRecovery && snapshot.prepared && !snapshot.serverRunning &&
+            connection != nil && process?.isRunning == true && !stoppingRuntime
+    }
     var toolsReady: Bool { connection != nil && process?.isRunning == true && snapshot.prepared && snapshot.phase != "error" && !stoppingRuntime }
     var canChangeStorage: Bool { !snapshot.busy && !snapshot.serverRunning && !quitting && !launching && !stoppingRuntime && !submittingConsoleAction && !resetSubmissionUncertain && consoleState?.job?.running != true }
     var canControlServer: Bool { toolsReady && !snapshot.busy && !submittingConsoleAction && !resetSubmissionUncertain && !quitting && consoleState?.job?.running != true }
@@ -164,8 +171,8 @@ final class AppModel: ObservableObject {
         case "copying_data": return text("Preparing game data…", "게임 데이터 준비 중…", "ゲームデータを準備中…")
         case "validating": return text("Checking game data…", "게임 데이터 확인 중…", "ゲームデータを確認中…")
         case "snapshot": return text("Backing up game data…", "게임 데이터 백업 중…", "ゲームデータをバックアップ中…")
-        case "merging": return text("Merging data and preserving mods…", "모드를 보존하며 DB 병합 중…", "Modを維持してデータを統合中…")
-        case "verifying": return text("Verifying updated data…", "병합 결과 검증 중…", "更新データを検証中…")
+        case "merging": return text("Merging data and preserving mods…", "설치된 모드를 보존하며 게임 데이터 갱신 중…", "MODを維持してデータを統合中…")
+        case "verifying": return text("Verifying updated data…", "갱신된 데이터 확인 중…", "更新データを検証中…")
         case "publishing": return text("Applying verified data…", "검증된 데이터 적용 중…", "検証済みデータを適用中…")
         case "complete": return text("Game-data update complete", "게임 데이터 갱신 완료", "ゲームデータ更新完了")
         case "same_data": return text("Game data is already current", "게임 데이터가 최신입니다", "ゲームデータは最新です")
@@ -179,10 +186,17 @@ final class AppModel: ObservableObject {
         if snapshot.serverLoading { return text("Server loading…", "서버 로딩 중…", "サーバー読み込み中…") }
         return snapshot.serverRunning ? text("Server running", "서버 실행 중", "サーバー実行中") : text("Server stopped", "서버 중지됨", "サーバー停止中")
     }
+    var serverActionTitle: String {
+        snapshot.serverRunning ? text("Stop server", "서버 중지", "サーバー停止") : text("Start server", "서버 시작", "サーバー開始")
+    }
     var networkReady: Bool { networkApplied != nil }
     var networkChanged: Bool {
         guard let networkApplied else { return false }
         return networkApplied.serverAddress != serverAddressDraft || networkApplied.cdnServer != cdnServerDraft
+    }
+    var autoStopMinutes: Int { snapshot.server?.autoStopMinutes ?? 0 }
+    var logFile: URL? {
+        snapshot.logFile.map { URL(fileURLWithPath: $0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
     var defaultCdnServer: String? { networkApplied?.defaultCdnServer }
     var connectionAddress: String? { networkApplied?.localServerURL?.absoluteString }
@@ -238,6 +252,7 @@ final class AppModel: ObservableObject {
                     Task { @MainActor in self?.runtimeExited(pid: ended.processIdentifier, status: ended.terminationStatus) }
                 }
                 process = child
+                runtimeLanguage = language
                 try child.run()
                 appendLog(text("Preparing bundled tools…", "내장 도구를 준비하고 있습니다…", "内蔵ツールを準備しています…"))
                 Task { [weak self] in
@@ -277,6 +292,7 @@ final class AppModel: ObservableObject {
                 verifiedGroup = child.processIdentifier
                 connection = ready
                 launching = false
+                sendLanguage()
                 appendLog(text("Local tools are ready.", "로컬 도구가 준비됐습니다.", "ローカルツールの準備ができました。"))
                 polling = Task { [weak self] in
                     while !Task.isCancelled {
@@ -352,6 +368,81 @@ final class AppModel: ObservableObject {
         return data
     }
 
+    func openPlayCoverGame(japanese: Bool) {
+        guard snapshot.serverRunning, !snapshot.serverLoading, !quitting else { return }
+        let identifier = japanese ? "com.klab.lovelive.allstars" : "com.klab.lovelive.allstars.global.playcover"
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
+              Bundle(url: url)?.bundleIdentifier == identifier else {
+            message = text("Could not find this PlayCover game on this Mac. Open it from PlayCover.",
+                           "이 Mac에서 해당 게임을 찾지 못했습니다. PlayCover에서 직접 열어 주세요.",
+                           "このMacでゲームが見つかりません。PlayCoverから直接開いてください。")
+            return
+        }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            if let error {
+                DispatchQueue.main.async { self?.message = error.localizedDescription }
+            }
+        }
+    }
+
+    @Published private(set) var pairingHome = false
+    private var homeClipboard: Int?
+
+    private func clearHomeCode() {
+        if let revision = homeClipboard, NSPasteboard.general.changeCount == revision {
+            NSPasteboard.general.clearContents()
+        }
+        homeClipboard = nil
+    }
+
+    func pairHome(_ action: String) {
+        guard toolsReady, !pairingHome, ["gl", "jp", "stop"].contains(action) else { return }
+        pairingHome = true
+        let runtimePID = process?.processIdentifier
+        Task {
+            defer { pairingHome = false }
+            if action != "stop" {
+                let alert = NSAlert()
+                alert.messageText = action.uppercased() + text(" · Home & MV costume preview", " · 홈·MV 의상 미리보기", " · ホーム・MV衣装プレビュー")
+                alert.informativeText = text(
+                    "In PlayCover on Home or in a 3D MV, open Client settings → Home & MV costumes · Mac and paste within two minutes. Keep the code private. Then choose Server → PlayCover Home & MV costumes → Open preview here.",
+                    "PlayCover 홈이나 3D MV에서 클라이언트 설정 → 홈·MV 의상 미리보기 · Mac을 열고 2분 안에 붙여넣으세요. 코드는 다른 사람에게 공유하지 마세요. 연결되면 여기서 서버 → PlayCover 홈·MV 의상 → 미리보기 열기를 선택하세요.",
+                    "PlayCoverのホームまたは3D MVでクライアント設定 → ホーム・MV衣装プレビュー · Mac に2分以内に貼り付けてください。コードは共有しないでください。接続後、サーバー → PlayCover ホーム・MV衣装 → プレビューを開くを選択してください。")
+                alert.addButton(withTitle: text("Copy code", "코드 복사", "コードをコピー"))
+                alert.addButton(withTitle: text("Cancel", "취소", "キャンセル"))
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            guard toolsReady, process?.processIdentifier == runtimePID else { return }
+            do {
+                let reply = try await request("/v1/home-preview/" + action, method: "POST")
+                guard toolsReady, process?.processIdentifier == runtimePID else { return }
+                if action == "stop" { clearHomeCode() }
+                else {
+                    struct Offer: Decodable { let code: String }
+                    let code = try JSONDecoder().decode(Offer.self, from: reply).code
+                    guard code.hasPrefix(action.uppercased() + "-") else { throw NativeError.invalidResponse }
+                    let board = NSPasteboard.general
+                    let item = NSPasteboardItem()
+                    item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+                    item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+                    item.setString(code, forType: .string)
+                    board.clearContents()
+                    guard board.writeObjects([item]) else {
+                        _ = try? await request("/v1/home-preview/stop", method: "POST")
+                        throw NativeError.invalidResponse
+                    }
+                    let revision = board.changeCount
+                    homeClipboard = revision
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+                        guard self?.homeClipboard == revision else { return }
+                        self?.clearHomeCode()
+                    }
+                }
+            } catch { message = errorMessage(error) }
+            await refresh()
+        }
+    }
+
     func pairPlayCover() {
         guard toolsReady else { return }
         Task {
@@ -367,11 +458,11 @@ final class AppModel: ObservableObject {
                     throw NativeError.invalidResponse
                 }
                 let instructions = NSAlert()
-                instructions.messageText = text("Connect PlayCover", "PlayCover 연결", "PlayCoverに接続")
+                instructions.messageText = text("Connect 3D MV editor in PlayCover", "PlayCover의 3D MV 편집기 연결", "PlayCoverの3D MVエディターに接続")
                 instructions.informativeText = text(
-                    "Copy the pairing details and paste them into the 3D MV Editor in PlayCover within two minutes.",
-                    "연결 정보를 복사하고 2분 안에 PlayCover의 3D MV 편집기에 붙여넣으세요.",
-                    "接続情報をコピーし、2分以内にPlayCoverの3D MVエディターに貼り付けてください。"
+                    "Copy the pairing details and paste them into the 3D MV Editor in PlayCover within two minutes. This is not needed to play the game.",
+                    "연결 정보를 복사하고 2분 안에 PlayCover의 3D MV 편집기에 붙여넣으세요. 게임을 하는 데에는 필요하지 않습니다.",
+                    "接続情報をコピーし、2分以内にPlayCoverの3D MVエディターに貼り付けてください。ゲームをプレイするだけなら不要です。"
                 )
                 instructions.addButton(withTitle: text("Copy pairing details", "연결 정보 복사", "接続情報をコピー"))
                 instructions.addButton(withTitle: text("Cancel", "취소", "キャンセル"))
@@ -401,10 +492,10 @@ final class AppModel: ObservableObject {
                 applyConsoleState(value)
             }
             if resetSubmissionUncertain, !submittingConsoleAction, let job = consoleState?.job,
-               job.action == .resetServer, job.id != uncertainResetPreviousJobID {
+               job.action.isReset, job.id != uncertainResetPreviousJobID {
                 // A new reset job proves that the lost submission was accepted.
                 resetSubmissionUncertain = false
-                if consolePresentation?.action == .resetServer { dismissConsolePresentation() }
+                if consolePresentation?.action?.isReset == true { dismissConsolePresentation() }
             }
             if managementSessionWanted && snapshot.management?.running != true && snapshot.management?.error == nil
                 && !snapshot.busy && !snapshot.serverRunning && managementDemandTask == nil {
@@ -425,11 +516,53 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func toggleServer() {
+    private struct CostumeUndo: Decodable {
+        let token: String
+        let suits: [Int]
+        let databases: Int
+        let files: Int
+    }
+
+    func reviewCostumeUndo() {
+        guard recoveryReady, canChangeStorage else { return }
+        submittingConsoleAction = true
+        Task {
+            defer { submittingConsoleAction = false }
+            do {
+                let path = "/v1/costume/recovery"
+                let review = try JSONDecoder().decode(CostumeUndo.self, from: await request(path, method: "POST"))
+                guard recoveryReady, !quitting else { return }
+                let ids = review.suits.map { String($0) }.joined(separator: ", ")
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = text("Undo interrupted installation?", "중단된 의상 설치를 되돌릴까요?", "中断した衣装の導入を元に戻しますか？")
+                alert.informativeText = text(
+                    "Costume \(ids)\nRestore \(review.databases) databases to their pre-install state and set aside \(review.files) new files. The server stays stopped.",
+                    "의상 \(ids)\nDB \(review.databases)개를 설치 직전으로 복구하고 새 파일 \(review.files)개는 따로 보관합니다. 서버는 중지 상태로 둡니다.",
+                    "衣装 \(ids)\nDB \(review.databases)件を導入直前に戻し、新規ファイル\(review.files)件を別に保管します。サーバーは停止したままです。")
+                alert.addButton(withTitle: text("Cancel", "취소", "キャンセル"))
+                alert.addButton(withTitle: text("Undo installation", "설치 되돌리기", "導入を元に戻す"))
+                guard alert.runModal() == .alertSecondButtonReturn, recoveryReady, !quitting else { return }
+                _ = try await request(path, method: "POST", body: ["token": review.token,
+                                                                  "confirmation": "UNDO_INTERRUPTED_INSTALL"])
+                await refresh()
+                submittingConsoleAction = false
+                retryTools()
+            } catch {
+                message = text(
+                    "Recovery could not be verified. Keep the server stopped and preserve the installation records. Check the log before retrying.",
+                    "복구 상태를 확인할 수 없습니다. 서버를 중지한 채 설치 기록을 보존하고 실행 기록을 확인한 뒤 다시 점검하세요.",
+                    "復旧状態を確認できません。サーバーは停止したまま導入記録を残し、ログを確認して再確認してください。")
+            }
+        }
+    }
+
+    func toggleServer(restart: Bool = false) {
         guard canControlServer else { return }
+        let action = restart ? "restart" : (snapshot.serverRunning ? "stop" : "start")
         Task {
             do {
-                _ = try await request(snapshot.serverRunning ? "/v1/server/stop" : "/v1/server/start", method: "POST")
+                _ = try await request("/v1/server/\(action)", method: "POST")
                 await refresh()
             } catch { message = errorMessage(error) }
         }
@@ -447,7 +580,7 @@ final class AppModel: ObservableObject {
         if missingOnly && action == .downloadArchiveProfile { body["missing_only"] = true }
         // A lost POST response may still mean the irreversible reset started.
         // Retain that uncertainty until a successful shutdown gates admission.
-        if action == .resetServer {
+        if action.isReset {
             uncertainResetPreviousJobID = consoleState?.job?.id
             resetSubmissionUncertain = true
         }
@@ -463,7 +596,7 @@ final class AppModel: ObservableObject {
             }
             throw error
         }
-        if action == .resetServer { resetSubmissionUncertain = false }
+        if action.isReset { resetSubmissionUncertain = false }
         await refresh()
     }
 
@@ -489,7 +622,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func confirmConsoleAction() async -> Bool {
         guard let action = consolePresentation?.action, canRunConsoleAction else { return false }
-        if action == .resetServer && !consoleResetFinal { consoleResetFinal = true; return false }
+        if action.isReset && !consoleResetFinal { consoleResetFinal = true; return false }
         do {
             let resolved = action.resolvedDownloadAction(source: consoleDownloadSource)
             let scope = resolved == .downloadArchiveProfile
@@ -595,6 +728,10 @@ final class AppModel: ObservableObject {
         // batches must not republish the whole runtime/browser state.
         var presentation = value
         presentation.console = nil
+        if snapshot.homePreview != presentation.homePreview {
+            if presentation.homePreview != "waiting" { clearHomeCode() }
+            browsers[.assets]?.homePreview(open: false)
+        }
         if snapshot != presentation { snapshot = presentation }
         return true
     }
@@ -684,6 +821,38 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func saveAutoStop() {
+        guard toolsReady else { return }
+        guard let minutes = AutoStop.minutes(autoStopDraft) else {
+            message = NativeText.serviceMessage("AUTO_STOP_INVALID", language: language); return
+        }
+        Task {
+            do {
+                _ = try await request("/v1/settings", method: "POST", body: ["auto_stop_minutes": minutes])
+                autoStopDraft = String(minutes)
+                await refresh()
+            } catch { message = errorMessage(error) }
+        }
+    }
+
+    func loadGameDataLocales() async {
+        guard toolsReady else { return }
+        do { gameDataLocales = try JSONDecoder().decode(RuntimeSettings.self, from: await request("/v1/settings")).locales }
+        catch { appendLog(errorMessage(error)) }
+    }
+
+    func setGameDataLocales(_ value: String) {
+        guard canChangeStorage, value != gameDataLocales else { return }
+        gameDataLocales = value
+        Task {
+            do { _ = try await request("/v1/settings", method: "POST", body: ["locales": value]) }
+            catch {
+                message = errorMessage(error)
+                await loadGameDataLocales()
+            }
+        }
+    }
+
     func clearGoBrowsers() {
         // An explicit same-origin reload must fence responses begun before it
         // and tell the visible panel to use the newly cached session identity.
@@ -764,6 +933,18 @@ final class AppModel: ObservableObject {
         language = value
         UserDefaults.standard.set(value, forKey: "language")
         browsers.values.forEach { $0.setLanguage(value) }
+        sendLanguage()
+    }
+
+    /// The runtime saves it for other browsers and devices and for its own jobs.
+    private func sendLanguage() {
+        guard connection != nil, language != runtimeLanguage else { return }
+        runtimeLanguage = language
+        let value = language
+        Task {
+            do { _ = try await request("/v1/settings", method: "POST", body: ["language": value]) }
+            catch { appendLog(errorMessage(error)) }
+        }
     }
 
     func setUiSize(_ value: AppUiSize) {
@@ -777,6 +958,7 @@ final class AppModel: ObservableObject {
         await stopRuntime()
         guard !quitting else { return }
         browsers.values.forEach { $0.dispose() }; browsers.removeAll()
+        clearHomeCode()
         connection = nil; snapshot = RuntimeState(); logCursor = 0; networkApplied = nil
         started = false
         launch()
@@ -789,6 +971,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopRuntime() async {
+        clearHomeCode()
         smokeEvent?("runtime-stop-entered")
         if stoppingRuntime {
             smokeEvent?("runtime-stop-awaiting-existing-stop")
@@ -804,7 +987,7 @@ final class AppModel: ObservableObject {
         // A reset restores vanilla data and then resets accounts. Gate new
         // admission with shutdown, then await both phases before any group kill.
         while submittingConsoleAction { try? await Task.sleep(nanoseconds: 100_000_000) }
-        var resetRunning = resetSubmissionUncertain || (consoleState?.job?.action == .resetServer && consoleState?.job?.running == true)
+        var resetRunning = resetSubmissionUncertain || (consoleState?.job?.action.isReset == true && consoleState?.job?.running == true)
         var managementRunning = managementAdmissionUncertain || snapshot.management?.running == true
         var shutdownAcknowledged = false
         if connection != nil && process?.isRunning == true {
@@ -824,7 +1007,7 @@ final class AppModel: ObservableObject {
             do {
                 let value = try JSONDecoder().decode(ConsoleState.self, from: await request("/v1/console"))
                 consoleState = value
-                resetRunning = value.job?.action == .resetServer && value.job?.running == true
+                resetRunning = value.job?.action.isReset == true && value.job?.running == true
                 resetSubmissionUncertain = false
             } catch { /* Never escalate an uncertain or active reset. */ }
             if resetRunning { try? await Task.sleep(nanoseconds: 500_000_000) }

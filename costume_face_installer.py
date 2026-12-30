@@ -3,18 +3,24 @@
 Only the app's canonical literal manifest and namespaced asset layout enter
 this path. Arbitrary legacy addons keep their existing conservative installer.
 The scene publisher supplies durable ownership, staging and complete rollback.
+
+The record keeps the user's ZIP and its hash. What is installed is a copy of it that has the
+models for both games (costume_prepare).
 """
 from contextlib import closing
 import hashlib
 import io
-import json
 from pathlib import Path, PurePosixPath
 import re
 import tempfile
 import uuid
 import zipfile
 
+import costume_installed
+import costume_prepare
 import costume_scene_installer as shared
+from costume_management import find_packages, in_lists, note_source, replaced
+from unity_platforms import other
 
 
 _NAME = re.compile(r"v[0-9a-f]{16}role[1-9][0-9]*\.(?:unity|png)\Z")
@@ -43,15 +49,9 @@ def is_generated_face_package(path):
         return False
 
 
-def read_package(path, expected_sha256=None):
-    path = shared._safe_file(path)
-    if not path.is_file() or not 0 < path.stat().st_size <= shared.MAX_ARCHIVE_BYTES:
-        raise ValueError("Choose a completed generated Face/Mouth costume ZIP.")
-    raw = path.read_bytes()
-    digest = shared._sha(raw)
-    if expected_sha256 is not None and digest != expected_sha256:
-        raise ValueError("The selected Face/Mouth costume package changed before installation.")
-    archive_rules, package, sources = _modules()
+def _entries(raw):
+    """The files of a generated costume ZIP, and nothing else that could be in one."""
+    archive_rules, _, _ = _modules()
     files, occupied = {}, set()
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         infos = archive.infolist()
@@ -69,6 +69,25 @@ def read_package(path, expected_sha256=None):
         active = [name for name in files if name.lower().endswith((".txt", ".zip"))]
         if active != ["modinstall.txt"]:
             raise ValueError("The generated costume ZIP contains active companion code.")
+    return files
+
+
+def read_package(path, expected_sha256=None, make_from=None):
+    path = shared._safe_file(path)
+    if not path.is_file() or not 0 < path.stat().st_size <= shared.MAX_ARCHIVE_BYTES:
+        raise ValueError("Choose a completed generated Face/Mouth costume ZIP.")
+    raw = path.read_bytes()
+    digest = shared._sha(raw)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError("The selected Face/Mouth costume package changed before installation.")
+    _, package, sources = _modules()
+    _entries(raw)
+    with costume_prepare.session() as versions:
+        ready = versions.complete(raw, make_from)
+        if ready.problem is not None:
+            raise ready.problem
+        complete = Path(ready.path).read_bytes() if ready.path else raw
+    files = _entries(complete)
     fields, _ = package._manifest(files["modinstall.txt"], "Face costume")
     if set(fields) != set(package._SUPPORTED_CONFIG):
         raise ValueError("The generated costume manifest is incomplete or unsupported.")
@@ -109,24 +128,18 @@ def read_package(path, expected_sha256=None):
             raise ValueError("Rina's generated costume needs both native board/unmasked variants.")
     elif fields["rina_unmask_costume_file"] or fields["rina_unmask_costume_file_ios"]:
         raise ValueError("Only Rina costumes can declare an unmasked companion.")
-    return {"raw": raw, "sha256": digest, "files": files, "fields": fields,
+    return {"raw": raw, "sha256": digest, "complete": complete, "notes": ready.notes, "files": files, "fields": fields,
             "manifest": {"display_name": fields["costume_name_en"] or "Face/Mouth costume"},
             "member": member, "platforms": ("android", "ios") if dual else (native,)}
 
 
 def prepare_package(decoded, root):
+    """The plan of a new installation. Whether the costume is there already is a question for costume_installed.again."""
     root = Path(root).resolve()
     fields, files, member = decoded["fields"], decoded["files"], decoded["member"]
     plan = shared.ScenePlan(root, decoded)
     plan.updates = []
     plan.target_member_id = fields["chara_id_append"] or member
-    for path in (root/".costume-management"/"receipts").glob("*.json"):
-        shared._safe_file(path)
-        if path.stat().st_size > 8*1024*1024:
-            raise ValueError("An installation receipt is too large.")
-        receipt = json.loads(path.read_text())
-        if receipt.get("state") == "committed" and receipt.get("source", {}).get("package_sha256") == decoded["sha256"]:
-            raise ValueError("This exact Face/Mouth costume ZIP is already installed. Save a new copy for an independent installation.")
     # Producer file names are not a trust boundary for Unity's runtime cache.
     # Rebase the complete body/face graph for this installation too, proving
     # every nonidentity byte unchanged. The preserved archive stays original.
@@ -134,7 +147,7 @@ def prepare_package(decoded, root):
     with tempfile.TemporaryDirectory(prefix="elichika-face-install-") as temporary:
         temporary = Path(temporary)
         copy = temporary/"package.zip"
-        copy.write_bytes(decoded["raw"])
+        copy.write_bytes(decoded["complete"])
         identity = package._isolate_face_graph(copy, temporary, lambda: False)
         with zipfile.ZipFile(copy) as archive:
             execution_files = {name: archive.read(name) for name in files}
@@ -251,7 +264,8 @@ def prepare_package(decoded, root):
         with closing(shared._connect(user,readonly=True)) as db:
             for (user_id,) in db.execute("SELECT user_id FROM u_status"):
                 plan.add("userdata.db","u_suit",dict(user_id=user_id,suit_master_id=plan.suit_id,is_new=0))
-            if "u_member" in {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            # A costume that one game lacks does not become the home costume; both share it.
+            if len(decoded["platforms"]) == 2 and "u_member" in {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
                 columns=shared._columns(db,"u_member")
                 for row in db.execute("SELECT * FROM u_member WHERE member_master_id=?",(member,)):
                     before=dict(zip(columns,row))
@@ -265,16 +279,48 @@ def prepare_package(decoded, root):
     return plan
 
 
+def _rebuild(path, receipt, suit, wish, before):
+    """The files of an installed costume are gone, or the user wants others. The same ones cannot be made byte for byte,
+    because every installation gives them private names."""
+    make_from = wish or receipt["source"].get("made_from")
+    decoded = read_package(path, make_from=make_from)
+    notes = [note for note in decoded["notes"] if note["kind"] in ("remade", "not_remade")]
+    if wish and not any(note["kind"] == "remade" for note in notes) and not costume_installed.gone(suit):
+        return notes
+    plan, old = prepare_package(decoded, Path.cwd()), receipt["source"]["private_model_paths"]
+    costume_installed.renew(suit, plan, {new: old[role] for role, new in plan.model_paths.items() if role in old}, before)
+    note_source(receipt["install_id"], made_from=shared._made_from(notes))
+    return notes if wish else []
+
+
+def _differences(path):
+    with costume_prepare.session() as versions:
+        return [note for note in versions.complete(Path(path).read_bytes()).notes if note["kind"] in ("different", "unsure")]
+
+
 def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log=print, should_stop=lambda: False):
     from database_maintenance import guard
     root=Path(root).resolve()
     with guard(root):
         if should_stop():
             raise InterruptedError("Costume installation was cancelled.")
-        decoded=read_package(path,expected_sha256)
+        digest,wish=shared._hash_file(shared._safe_file(path)),costume_prepare.wish(Path(path).name)
+        if expected_sha256 in (None,digest):
+            known=costume_installed.again(root,digest,do_backup,lambda *found: _rebuild(path,*found),wish,lambda: _differences(path))
+            if known:
+                return known
+        earlier=find_packages(digest,root)
+        if any(in_lists(receipt,root) for receipt in earlier) and root!=Path.cwd().resolve():
+            raise ValueError("This exact Face/Mouth costume ZIP is already installed. Save a new copy for an independent installation.")
+        decoded=read_package(path,expected_sha256,wish)
         plan=prepare_package(decoded,root)
-        return shared.publish_plan(plan,path,decoded["sha256"],do_backup=do_backup,log=log,
+        notes=list(decoded["notes"])
+        if len(decoded["platforms"])==1:
+            notes.append({"kind":"home","B":other(decoded["platforms"][0])})
+        result=shared.publish_plan(plan,path,decoded["sha256"],do_backup=do_backup,log=log,
             kind="costume",label=decoded["manifest"]["display_name"],should_stop=should_stop,
             source_metadata={"generated_private_face":True,"native_platforms":list(decoded["platforms"]),
                              "private_model_paths":plan.model_paths,
                              "execution_identity":plan.decoded["execution_identity"]})
+        replaced(earlier,root)
+        return {**result,"notes":notes}

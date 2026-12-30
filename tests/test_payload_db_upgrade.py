@@ -141,6 +141,24 @@ class PayloadDatabaseUpgradeTests(unittest.TestCase):
         self.assertEqual(fingerprint(self.current + self.protected), before)
         self.assertFalse((self.root / ".payload-upgrade").exists())
 
+    def test_an_update_undoes_the_write_a_killed_server_left_unfinished(self):
+        running = self.root.parent / "running.db"
+        connection = sqlite3.connect(running, isolation_level=None)
+        self.addCleanup(connection.close)
+        connection.execute("CREATE TABLE u_test(id INTEGER PRIMARY KEY,value TEXT)")
+        connection.execute("BEGIN")
+        connection.executemany("INSERT INTO u_test VALUES(?,?)", ((i, "saved" + "x" * 200) for i in range(2000)))
+        connection.execute("COMMIT")
+        # A small cache makes SQLite write to the database before the commit.
+        connection.execute("PRAGMA cache_size=10")
+        connection.execute("BEGIN")
+        connection.execute("UPDATE u_test SET value='unfinished'||id")
+        for suffix in ("", "-journal"):
+            shutil.copyfile(f"{running}{suffix}", f"{self.root / 'userdata.db'}{suffix}")
+        self.commit(self.prepare())
+        self.assertEqual(self.rows(self.root / "userdata.db", "PRAGMA integrity_check"), [("ok",)])
+        self.assertEqual(self.rows(self.root / "userdata.db", "SELECT count(*) FROM u_test WHERE value LIKE 'saved%'"), [(2000,)])
+
     def test_signed_expected_file_set_commits_without_replacing_owner_mods(self):
         protected = fingerprint(self.protected)
         prepared = self.prepare(expected_files=self.signed_files())
@@ -801,6 +819,74 @@ class PayloadDatabaseUpgradeTests(unittest.TestCase):
                 WHERE st.user_id=99
             """).fetchall()
         self.assertEqual(relation, [(900, "k.member_one", "owner custom suit", "own001", 77, 123, 456)])
+
+    def test_owned_suit_packs_survive_upgrade_then_clear_across_client_catalogs(self):
+        from tests.test_pack_cache import Job, PackCacheTests, SCHEMA, SIZE
+        from adminui.tools import reset
+
+        packs = self.root / "library/packs"
+        write(self.root / "config.json", json.dumps({"cdn_cache_dir": str(packs),
+                                                    "cdn_server": "https://cdn.example/static/"}).encode())
+        database(self.root / "userdata.db", """
+            CREATE TABLE u_member(user_id INTEGER, member_master_id INTEGER, suit_master_id INTEGER);
+            CREATE TABLE u_suit(user_id INTEGER, suit_master_id INTEGER);
+            INSERT INTO u_member VALUES(99,1,900);
+            INSERT INTO u_suit VALUES(99,900);
+        """)
+        for region in ("gl", "jp"):
+            for folder in (self.root, self.staged):
+                master = folder / f"assets/db/{region}/masterdata.db"
+                database(master, "CREATE TABLE m_suit(id INTEGER PRIMARY KEY, model_asset_path TEXT);")
+                if folder == self.root:
+                    database(master, "INSERT INTO m_suit VALUES (900,'owner/model');")
+                else:
+                    database(master, "INSERT INTO m_suit VALUES (2,'stock/model');")
+
+        owned = {}
+        for index, name in enumerate(reset.CATALOGS, 1):
+            pack = f"own{index:03}"
+            owned[name] = pack
+            write(packs / pack, bytes([index]) * SIZE)
+            for folder in (self.root, self.staged):
+                database(folder / name, SCHEMA + """
+                    CREATE TABLE m_asset_package(package_key TEXT PRIMARY KEY, version TEXT, pack_num INTEGER);
+                """)
+                with sqlite3.connect(folder / name) as db:
+                    if folder == self.root:
+                        # Include an older imported pack with game-like name and nonzero keys.
+                        keys = (17, 23) if index % 2 else (0, 0)
+                        PackCacheTests.register(db, pack, "member_model", "owner/model", "suit:900", keys=keys)
+                        db.execute("INSERT INTO m_asset_package VALUES('suit:900','owner',1)")
+                    else:
+                        PackCacheTests.register(db, "game01", "member_model", "stock/model", "suit:2", keys=(12, 4))
+                        db.execute("INSERT INTO m_asset_package VALUES('suit:2','updated',1)")
+        write(packs / "game01", bytes(SIZE))
+        self.assertEqual(len(owned), 8)
+        self.full_jp_global_fixture()
+        protected = self.protected + [packs / name for name in owned.values()]
+        original = fingerprint(protected)
+        self.commit(self.prepare())
+        self.assertEqual(original, fingerprint(protected))
+        with mock.patch.object(reset, "_offers", return_value=True) as offers:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(self.root)
+            reset.run_clear_packs(Job(), {"unused": True, "damaged": True})
+            offers.assert_called_once_with("https://cdn.example/static/game01", SIZE)
+        self.assertFalse((packs / "game01").exists())
+        self.assertEqual(original, fingerprint(protected))
+        for name, pack in owned.items():
+            with self.subTest(catalog=name), sqlite3.connect(self.root / name) as db:
+                db.execute("ATTACH DATABASE ? AS owner", (str(self.root / "userdata.db"),))
+                db.execute("ATTACH DATABASE ? AS master", (str((self.root / name).with_name("masterdata.db")),))
+                rows = db.execute("""
+                    SELECT s.id, a.pack_name, p.file_size FROM owner.u_member m
+                    JOIN owner.u_suit u USING(user_id,suit_master_id)
+                    JOIN master.m_suit s ON s.id=u.suit_master_id
+                    JOIN member_model a ON a.asset_path=s.model_asset_path
+                    JOIN m_asset_package_mapping p ON p.pack_name=a.pack_name AND p.package_key='suit:'||s.id
+                    WHERE m.user_id=99 AND m.member_master_id=1
+                """).fetchall()
+                self.assertEqual(rows, [(900, pack, SIZE)])
 
     def test_readonly_preupgrade_backups_include_committed_wal_pages_without_live_writes(self):
         state = self.root / "serverstate.db"

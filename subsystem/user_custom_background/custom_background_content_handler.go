@@ -14,7 +14,8 @@ func customBackgroundContentHandler(session *userdata.Session, content *client.C
 		Where("user_id = ? AND custom_background_master_id = ?", session.UserId, content.ContentId).Exist(&client.UserCustomBackground{})
 	utils.CheckErr(err)
 	if !exists {
-		userdata.GenericDatabaseInsert(session, "u_custom_background", client.UserCustomBackground{
+		// the finalizer saves it, and the client gets it with the user model
+		UpdateUserCustomBackground(session, client.UserCustomBackground{
 			CustomBackgroundMasterId: content.ContentId,
 			IsNew:                    true,
 		})

@@ -13,7 +13,7 @@ import plistlib
 import shutil
 import platform
 
-from common import ROOT, codesign, inventory, macho, require, run, sha256, source_identity, write_json
+from common import ROOT, codesign, has_sifac_render, inventory, macho, require, run, sha256, sifac_evaluator, sifac_inputs, source_identity, write_json
 
 SOURCES = ('ElichikaHost.mm', 'ElichikaPythonRuntime.mm', 'ElichikaNativeBridges.mm',
            'ElichikaMVEncoder.mm', 'SIFASMVExportBindings.mm',
@@ -70,7 +70,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
     sdk_path, compiler, _cc, triple = target_settings(sdk)
     native = repo / 'ios/native'
     inputs = [native / name for name in SOURCES] + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
-    inputs += [native / 'SIFASMVQueueBindings.inc']
+    inputs += [native / 'SIFASMVQueueBindings.inc'] + sifac_inputs(repo)
     if simulator_probe:
         inputs += [native / 'tests/SimulatorProbe.mm']
     require(all(p.is_file() for p in inputs), 'Native host source closure is incomplete')
@@ -86,7 +86,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
                '-framework', 'WebKit', '-framework', 'Security', '-framework', 'CoreGraphics',
                '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                '-framework', 'AudioToolbox', '-framework', 'VideoToolbox',
-               '-lresolv', '-lc++', '-Wl,-headerpad_max_install_names',
+               '-lresolv', '-lc++', '-lz', '-Wl,-headerpad_max_install_names',
                '-Wl,-rpath,@executable_path/Frameworks']
     if simulator_probe:
         require(output.suffix == '.app', 'Probe must be a separate .app')
@@ -95,7 +95,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
         require(output.name == 'ElichikaHost.framework', 'Exact device host framework name required')
         command += ['-dynamiclib', '-Wl,-install_name,@rpath/ElichikaHost.framework/ElichikaHost',
                     '-Wl,-rpath,@loader_path/..']
-    command += [native / name for name in SOURCES]
+    command += [native / name for name in SOURCES] + sifac_evaluator(repo)
     if simulator_probe:
         command += [native / 'tests/SimulatorProbe.mm']
     command += [go_archive, '-o', binary]
@@ -130,7 +130,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
     require(pins == {str(p.relative_to(repo)): sha256(p) for p in inputs}, 'Native inputs changed during compilation')
     result = {'schema': 1, 'source': source_identity(repo), 'sdk': sdk, 'target': triple,
               'simulator_probe_only': simulator_probe, 'command': [str(x) for x in command],
-              'source_sha256': pins, 'python_binary_sha256': sha256(python_framework / 'Python'),
+              'source_sha256': pins, 'sifac_render': has_sifac_render(pins), 'python_binary_sha256': sha256(python_framework / 'Python'),
               'go_archive_sha256': sha256(go_archive), 'binary_sha256': sha256(binary),
               'MachO': image, 'device_IPA_contains_probe': False,
               'actual_Apple_SDK_compile': True, 'physical_device_execution': False}

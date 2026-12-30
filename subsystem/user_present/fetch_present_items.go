@@ -7,12 +7,15 @@ import (
 	"elichika/utils"
 )
 
+// presents that match this can't be claimed anymore, it takes the current time
+const expiredCondition = "expired_at != \"null\" AND CAST(expired_at AS BIGINT) <= ?"
+
 func FetchPresentItems(session *userdata.Session) generic.List[client.PresentItem] {
 	var presents generic.List[client.PresentItem]
 	// delete the expired item because the client can't claim them
 	// TODO(database): this is ugly but to make it better we would need to either get rid of xorm or control it much better
 	_, err := session.Db.Table("u_present_item").
-		Where("user_id = ? AND expired_at != \"null\" AND CAST(expired_at AS BIGINT) <= ?", session.UserId, session.Time.Unix()).
+		Where("user_id = ? AND "+expiredCondition, session.UserId, session.Time.Unix()).
 		Delete(&client.PresentItem{})
 	utils.CheckErr(err)
 
@@ -22,7 +25,7 @@ func FetchPresentItems(session *userdata.Session) generic.List[client.PresentIte
 	utils.CheckErr(err)
 
 	for i := range presents.Slice {
-		presents.Slice[i].ParamServer = session.Gamedata.Dictionary.ResolveServerLocalizedText(presents.Slice[i].ParamServer)
+		presents.Slice[i].ParamServer = resolveParamServer(session, presents.Slice[i].ParamServer)
 	}
 	// TODO(database): This set everything, which arguablly is the correct thing to do but it might be slow
 

@@ -22,12 +22,13 @@ func FetchTowerTop(session *userdata.Session, towerId int32) (*response.FetchTow
 		if userTower.ReadFloor < tower.FloorCount {
 			userTower.ReadFloor += 1
 			resp.IsShowUnlockEffect = true
-			// unlock all the bonus live at once
-			for ; userTower.ReadFloor < tower.FloorCount; userTower.ReadFloor++ {
-				if tower.Floor[userTower.ReadFloor].TowerCellType != enum.TowerCellTypeBonusLive {
-					break
-				}
-			}
+		}
+	}
+	// unlock all the bonus live at once
+	// check it every time, some accounts have only a part of them unlocked
+	for ; userTower.ReadFloor < tower.FloorCount; userTower.ReadFloor++ {
+		if tower.Floor[userTower.ReadFloor].TowerCellType != enum.TowerCellTypeBonusLive {
+			break
 		}
 	}
 	UpdateUserTower(session, userTower)

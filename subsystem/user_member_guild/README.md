@@ -38,10 +38,10 @@ Cheer reward are sent to present box upon cheering.
 ### Final ranking reward
 Rewards are triggered upon bootstraping after the ranking:
 
-- The reward for a member guild can be received at anytime during the next member guild, but has to be triggered to be received.
-- The server will use the database `u_member_guild_receive_reward` to track 
-- It might be possible to trigger reward on loading top too
-
+- The reward for a member guild is paid once, together with the result: when the channel menu is opened during the next member guild, or when the client marks the result as read.
+- An info trigger stands for a result that wasn't seen yet, it is removed when the reward is paid.
+- If the result was missed, the reward is sent to the present box upon the first bootstrap after the next member guild. If more than one result was missed, only the reward of the latest one is paid.
+- `u_member_guild_ranking_reward_received` stores the last member guild that was checked for a reward.
 
 ### Daily coop reward
 Daily coop reward are delivered upon reset, but loading the channel menu is required to actually get them, people who don't load the channel menu will miss out on it even if they actually had contribution. 

@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 || -e "$2" ]]; then
-  echo "Usage: $0 android|playcover NEW_OUTPUT_FILE" >&2
+  echo "Usage: $0 android|playcover|playcover-jp NEW_OUTPUT_FILE" >&2
   exit 2
 fi
 output=$2
@@ -16,6 +16,14 @@ case "$1" in
     expected_sha=157f92a46fcaefaca52c2c8209b35e059773be62fc74a8c8e20c2ac3f9dea738
     curl --fail --silent --show-error --location --retry 2 --max-time 240 \
       --max-filesize "$expected_size" --output "$staging" "$url"
+    ;;
+  playcover-jp)
+    # ios/build/inputs_jp.lock.json: the published client is the pinned input.
+    expected_size=63222269
+    expected_sha=cc1e0c8d4c0d573b61351bac066832d07e4cb1aa776594a9ba525e21ccfbe6cb
+    curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+      --max-filesize "$expected_size" --output "$staging" \
+      https://github.com/tagundo/elichika/releases/download/v2026.11.14.1/SIFAS_JP_3.12.0_PlayCover_v5.ipa
     ;;
   playcover)
     expected_size=66457006

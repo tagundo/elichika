@@ -3,6 +3,7 @@ package main
 import (
 	"elichika/config"
 	"elichika/i18n"
+	"elichika/requestlog"
 	"elichika/utils"
 
 	"html/template"
@@ -27,7 +28,7 @@ func main() {
 	newSessionKey()
 	gin.SetMode(gin.ReleaseMode)
 
-	router := gin.Default()
+	router := requestlog.Engine()
 
 	// every request by client and elsewhere get hit with the maintenance
 	// maybe it's better to filter out but oh well

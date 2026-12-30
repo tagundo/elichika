@@ -2,8 +2,9 @@
     <string name="log_file_paused">ログファイルを一時停止しました。ストレージを確認してアプリを再起動してください。最近のログは引き続き確認できます。</string>
     <string name="start_server">サーバー開始</string>
     <string name="stop_server">サーバー停止</string>
-    <string name="status_running">● 127.0.0.1:8080</string>
+    <string name="status_running">● 起動中 · ゲームを開けます</string>
     <string name="status_stopped">○ 停止中</string>
+    <string name="status_working">作業中… 終わるまでお待ちください</string>
     <string name="tab_console">コンソール</string>
     <string name="tab_webui">サーバー設定</string>
     <string name="tab_user">アカウント</string>
@@ -12,7 +13,9 @@
     <string name="tab_model">3Dモデル</string>
     <string name="notif_channel">elichika サーバー</string>
     <string name="notif_running">elichika サーバー実行中</string>
-    <string name="notif_text">ゲームを 127.0.0.1:8080 に接続してください。タップでアプリを開きます。</string>
+    <string name="notif_working">elichika 作業中</string>
+    <string name="notif_working_text">ダウンロードやデータ作業の間、サーバーは停止しています。終わったらサーバーをもう一度起動してください。</string>
+    <string name="notif_text">ゲームを開けます。タップすると Elichika が開きます。</string>
     <string name="first_run_setup">初回設定: サーバーファイルを準備中…</string>
     <string name="perm_title">ストレージ権限が必要</string>
     <string name="perm_msg">ゲームファイルを共有の Download/sukusta フォルダに保存するには「すべてのファイルへのアクセス」権限が必要です。設定でこのアプリを許可してください。</string>
@@ -20,7 +23,8 @@
     <string name="perm_later">後で</string>
     <string name="advanced">詳細 ▾</string>
 
-    <string name="settings_title">設定</string>
+    <string name="settings_title">アプリ設定</string>
+    <string name="about_releases">リリース一覧</string>
     <string name="about_title">情報</string>
     <string name="language">言語</string>
     <string name="settings_ui_language">UI言語</string>
@@ -31,34 +35,37 @@
     <string name="ui_size_slightly_large">やや大</string>
     <string name="ui_size_large">大</string>
     <string name="settings_gamedata_language">ゲームデータ言語（サーバー起動速度）</string>
-    <string name="gamedata_all">全言語 (ja, en, zh, ko)</string>
-    <string name="gamedata_ja">日本語のみ (ja)</string>
-    <string name="gamedata_en">英語のみ (en)</string>
-    <string name="gamedata_ko">韓国語のみ (ko)</string>
-    <string name="gamedata_zh">中国語のみ (zh)</string>
+    <string name="gamedata_all">すべての言語（迷ったらこれ）</string>
+    <string name="gamedata_ja">日本語のみ（日本版ゲーム用）</string>
+    <string name="gamedata_en">英語のみ（グローバル版・ゲーム言語が英語のとき）</string>
+    <string name="gamedata_ko">韓国語のみ（グローバル版・ゲーム言語が韓国語のとき）</string>
+    <string name="gamedata_zh">中国語のみ（グローバル版・ゲーム言語が中国語のとき）</string>
     <string name="lang_auto">自動 (システムに従う)</string>
     <string name="close">閉じる</string>
     <string name="restart_hint">適用しました。Web UI に反映するにはサーバーを再起動してください。</string>
-    <string name="about_body">elichika は SIFAS（ラブライブ！スクールアイドルフェスティバル ALL STARS）用の私設サーバーです。このアプリはサーバー・WebUI・開発/MODツールを端末上で動かします — ゲームを 127.0.0.1:8080 に接続してください。\n\nサーバー・開発ツール: elichika プロジェクト（YumeMichi / arina999999997 / tatara_hisoka フォーク）。MODツール: SIFAS-MODDING-HELPING-TOOLS。</string>
+    <string name="gamedata_saved">保存しました。サーバーを起動し直すと反映されます。</string>
+    <string name="about_body">elichika は SIFAS（ラブライブ！スクールアイドルフェスティバル ALL STARS）用の私設サーバーです。このアプリはサーバー・WebUI・開発/MODツールを端末上で動かします — サーバーを起動してからゲームを開くと自動で接続します（アドレス 127.0.0.1:8080）。\n\nサーバー・開発ツール: elichika プロジェクト（YumeMichi / arina999999997 / tatara_hisoka フォーク）。MODツール: SIFAS-MODDING-HELPING-TOOLS。</string>
 
     <string name="act_download_archive">不足ゲームファイルを取得 (archive.org)</string>
-    <string name="act_download_packs">不足分を取得…</string>
+    <string name="act_download_packs">不足ゲームファイルを取得（取得元を選択）…</string>
     <string name="act_download_sifac_stages">SIFACステージをすべて取得</string>
     <string name="act_cdn_cache">CDNキャッシュ オン/オフ</string>
     <string name="act_import_addon">アドオンzipを取り込む</string>
     <string name="act_rebuild_assets">マスターデータ再構築</string>
     <string name="act_fix_training">トレーニングツリー修復</string>
-    <string name="act_reset_server">サーバー初期化（モッド削除）⚠</string>
+    <string name="act_reset_server">サーバーとアカウントを初期化 ⚠</string>
     <string name="act_gamebanana">GameBanana MODページ</string>
     <string name="act_ayakamods">AyakaMods MODページ</string>
-    <string name="act_settings">設定 ⚙</string>
+    <string name="act_settings">アプリ設定 ⚙</string>
     <string name="act_about">情報 ℹ</string>
     <string name="cdn_on">CDNキャッシュ: オン ✓ (タップで停止)</string>
     <string name="cdn_off">CDNキャッシュ: オフ (タップで有効化)</string>
 
     <!-- server state -->
     <string name="status_server_loading">サーバー読み込み中…</string>
-    <string name="status_server_start_failed">サーバー起動失敗 · コンソールを確認</string>
+    <string name="status_server_start_failed">サーバーを起動できませんでした ·「コンソール」タブの「接続の問題を調べる」を押してください</string>
+    <string name="log_server_prepare_time">[server] 管理処理の待機 %1$d ms · ファイル準備 %2$d ms</string>
+    <string name="log_server_start_time">[server] プロセス起動 %1$d ms · HTTP 応答待ち %2$d ms</string>
     <string name="log_server_ready">[server] 読み込み完了。リクエストを受け付ける準備ができました。</string>
     <string name="log_server_ready_timeout">[server] 5分以内に起動が完了しなかったため停止しました。コンソールとサーバーのアドレス・ポートを確認してください。</string>
     <string name="status_starting">◌ 開始中…</string>
@@ -74,14 +81,14 @@
     <string name="progress_publishing">検証済みデータを反映</string>
     <string name="progress_complete">データ更新完了</string>
     <string name="status_updating_game_data">インストール済みのモッドを保持してゲームデータを更新中…</string>
-    <string name="status_preparation_failed">準備に失敗しました · コンソールログを確認してください</string>
+    <string name="status_preparation_failed">サーバーファイルを準備できませんでした ·「コンソール」タブの「接続の問題を調べる」を押してください</string>
 
     <!-- confirmations -->
     <string name="confirm_title">確認</string>
     <string name="confirm_continue">続行</string>
     <string name="cancel">キャンセル</string>
-    <string name="confirm_download_archive">選択範囲について、現在のサーバーカタログが参照するゲームファイルと共通ファイルを確認します。既存ファイルは SHA256 が一致すれば再利用し、不足しているファイルや内容が異なるファイルを取得します。準備中にファイル数と容量を表示します。</string>
-    <string name="archive_download_scope">アーカイブの取得範囲</string>
+    <string name="confirm_download_archive">選んだ範囲のゲームファイルを検査し、足りないものや壊れたものだけを archive.org から取り直します。問題のないファイルはそのまま使います。ファイル数と容量は検査が終わると上部に表示されます。Wi-Fi を推奨します。</string>
+    <string name="archive_download_scope">取得する範囲</string>
     <string name="archive_scope_gl_android">グローバル版 · Android</string>
     <string name="archive_scope_gl_ios">グローバル版 · iOS / PlayCover</string>
     <string name="archive_scope_gl_both">グローバル版 · Android + iOS</string>
@@ -92,33 +99,39 @@
     <string name="region_gl">GL (グローバル — EN / KO / ZH)</string>
     <string name="region_jp">JP (日本)</string>
     <string name="region_both">両方 (GL + JP)</string>
-    <string name="confirm_download_packs">設定済みの元CDNから、選択した地域・ゲームプラットフォーム・ゲーム言語に必要な不足ファイルと共通ファイルを取得します。走査後、選択範囲と不足ファイル数をコンソールに表示します。Wi-Fiを推奨します。</string>
-    <string name="confirm_download_sifac_stages">変換済みのSIFACステージ%1$d個を確認し、不足または更新されたステージだけをElichikaのステージ保管先（archive.org、失敗時はGitHub）から取得します（最大%2$s）。各ファイルはサイズとSHA-256で確認します。現在のバージョンが既にあるステージは飛ばします。ファイルは共有のpacksフォルダーに保存され、アプリを更新しても残ります。Wi-Fiを推奨します。</string>
-    <string name="confirm_download_sifac_stages_uncounted">このビルドに登録された変換済みSIFACステージをすべて確認し、不足または更新されたステージだけをElichikaのステージ保管先（archive.org、失敗時はGitHub）から取得します（最大約1GB）。各ファイルはサイズとSHA-256で確認します。現在のバージョンが既にあるステージは飛ばします。ファイルは共有のpacksフォルダーに保存され、アプリを更新しても残ります。Wi-Fiを推奨します。</string>
-    <string name="confirm_stops_server">実行中のサーバーが先に停止されます。</string>
-    <string name="reset_server_title">サーバー初期化</string>
-    <string name="reset_server_msg">オリジナル（バニラ）のゲームデータを復元し、インストール・クローンされたすべてのMOD衣装／ライブ／カードを削除します。さらに、すべてのアカウントを新規アカウント状態にリセットします。\n\nログイン情報は保持されるため、ゲームクライアントはそのまま接続できます — サーバーだけが初期状態に戻ります。\n\n保持されるもの：設定（config）、ダウンロード済みゲームパック、Download/sukusta 内のファイル（MOD zip、抽出・編集済みバンドル、バックアップ）。\n\n元に戻せません。データが必要になる可能性があるなら、先に DB バックアップ（サーバーコンテンツタブ）とアカウントのエクスポート（アカウントタブ）を行ってください。</string>
+    <string name="confirm_download_packs">選んだ地域・端末の種類・ゲーム言語に必要なゲームファイルのうち、足りないものだけをダウンロードします。件数は「実行ログ」に表示されます。Wi-Fi を推奨します。</string>
+    <string name="confirm_download_sifac_stages">SIFACステージ%1$d個のうち、まだ無いものと更新されたものだけをインターネット（archive.org）から取得します（最大%2$s）。取得済みのステージは飛ばします。ファイルはアプリを更新しても残ります。Wi-Fiを推奨します。</string>
+    <string name="confirm_download_sifac_stages_uncounted">SIFACステージのうち、まだ無いものと更新されたものだけをインターネット（archive.org）から取得します（最大約1GB）。取得済みのステージは飛ばします。ファイルはアプリを更新しても残ります。Wi-Fiを推奨します。</string>
+    <string name="confirm_stops_server">処理前にサーバーを停止し、完了後も停止したままになります。準備ができたらもう一度起動してください。</string>
+    <string name="confirm_cdn_off">CDNキャッシュをオフにしますか？足りない元ファイルは取得するだけで、新しく保存しません。インストール済みのMODと取得済みのファイルはそのまま使えます。</string>
+    <string name="confirm_cdn_on">CDNキャッシュをオンにしますか？プレイ中に足りないゲームファイルを自動で取得して保存します。</string>
+    <string name="confirm_rebuild_assets">マスターデータを今すぐ再構築しますか？</string>
+    <string name="confirm_fix_training">トレーニングツリーのデータを今すぐ修復しますか？</string>
+    <string name="reset_server_title">サーバーとアカウントを初期化</string>
+    <string name="reset_server_msg">オリジナル（バニラ）のゲームデータを復元し、インストール・クローンされたすべてのMOD衣装／ライブ／カードを削除します。さらに、すべてのアカウントを新規アカウント状態にリセットします。\n\nログイン情報は保持されるため、ゲームクライアントはそのまま接続できます — サーバーだけが初期状態に戻ります。\n\n保持されるもの：設定（config）、ダウンロード済みゲームパック、Download/sukusta 内のファイル（MOD zip、抽出・編集済みバンドル、バックアップ）。\n\n元に戻せません。データが必要になる可能性があるなら、先にデータベースのバックアップ（サーバーコンテンツタブ）とアカウントのエクスポート（アカウントタブ）を行ってください。</string>
     <string name="reset_server_msg2">本当にサーバーとすべてのアカウントを今すぐ初期化しますか？ 元に戻せません。</string>
     <string name="reset_server_go">すべて初期化</string>
 
     <!-- first-run guide -->
     <string name="act_guide">ガイド ❓</string>
     <string name="guide_title">はじめに</string>
-    <string name="guide_body">1. ストレージ権限を許可してください（共有 Download/sukusta フォルダ用）。\n2. 「サーバー開始」をタップ。\n3. ゲームアプリを 127.0.0.1:8080 に接続（LL-hax ガイド参照）。\n4. （任意）「ゲームファイル取得」（archive.org）または「不足分を取得」を使います。不足分はCDN（初期値）またはarchive.orgを選び、必要な地域・ゲームプラットフォーム・ゲーム言語を指定してください。必要な共通ファイルも含まれます。\n\nAndroidゲーム：ゲーム画面の右上を2秒間長押しするとFOV設定を開けます。iOS / PlayCover：最初はSettingsボタンが表示されます。ボタンを非表示にした後も、右上を2秒間長押しするとメニューを再び開けます。\n\nCDNキャッシュ: オンのとき、不足パックはプレイ中に必要に応じてダウンロードされ packs/ に保存されるので、事前ダウンロードは任意です。これで packs/ を埋める場合は、ゲーム画面よりも elichika を前面（フォアグラウンド）にしておくと、ダウンロードが途切れず完了します。\n\nタブ: 「サーバー設定」/「アカウント」= サーバーWeb UI ・「サーバーコンテンツ」= 開発ツール ・「アセット編集」= MODツール。\n\nフォルダ (Download/sukusta): extracted = 復号済みモデル（編集の入力） ・ modded = 編集済みバンドル（編集の出力） ・ suit / live / card / livetimeline = アドオンのドロップ先 ・ sql = DBパッチ ・ packs = ゲームパックのキャッシュ ・ backup = DBバックアップ ・ logs = elichika.log。\n\nインストールしたMODはCDNキャッシュのオン・オフに関係なくElichikaが自動配信します。キャッシュをオフにすると不足する元ファイルは元のCDNから取得し、新しく保存しません。取得済みファイルは保持します。元のゲームCDNアドレスを維持してください。ゲームサーバーを停止したまま設定とユーザー管理を利用できます。</string>
+    <string name="guide_body">はじめての方は「はじめての設定手順」を押して、一段階ずつ進めてください。ゲームに「通信エラー」が出たら「接続の問題を調べる」を押してください。\n\n1. 「サーバー開始」を押し、上部に「起動中」と出るまで待ちます。\n2. ゲームを開きます。ゲームはこの端末のサーバーに自動で接続します。\n3. ゲームファイルはプレイ中に自動で取得します（CDNキャッシュがオンのとき）。取得中はゲームではなく Elichika を前面に出しておくと、途切れずに終わります。先に取得するには「ゲームデータ」の「不足ゲームファイルを取得 (archive.org)」か「不足ゲームファイルを取得（取得元を選択）」を使ってください。Wi-Fi を推奨します。\n\nタブ: 「アカウント」= アカウントの確認とエクスポート ・ 「サーバー設定」= サーバーの動作設定 ・ 「サーバーコンテンツ」= 衣装・曲のインストール、バックアップと復元 ・ 「アセット編集ツール」「3Dモデル」「3D MV」= 衣装とMVの作成。「アカウント」と「サーバー設定」はサーバーを起動しなくても使えます。\n\nゲーム画面の右上を2秒間長押しすると、ゲームの設定（FOVなど）が開きます。\n\nファイルは端末の Download/sukusta フォルダにあります: packs = 取得したゲームファイル ・ backup = バックアップ ・ logs = 実行ログ ・ suit / live / card / livetimeline = インストールするMODファイル ・ sql = データパッチ ・ extracted / modded = 編集ツールが使うファイル。\n\nインストールしたMODは、CDNキャッシュのオン・オフに関係なく Elichika がゲームに届けます。キャッシュをオフにすると、足りない元ファイルは取得するだけで新しく保存しません。取得済みのファイルはそのまま残ります。「サーバー設定」の元のCDNアドレスは変えないでください。</string>
 
     <!-- console controls -->
+    <string name="btn_copy_log">ログをコピー</string>
+    <string name="log_copied">ログをコピーしました。</string>
     <string name="btn_share_log">ログを共有</string>
     <string name="btn_clear_log">消去</string>
     <string name="toast_import_ok">取り込みました。「サーバーコンテンツ」タブでインストールしてください。</string>
 
     <!-- console action groups -->
     <string name="grp_downloads">ゲームデータ</string>
-    <string name="grp_general">一般</string>
+    <string name="grp_general">設定とヘルプ</string>
     <string name="grp_pages">MODページ</string>
 
     <!-- server offline overlay (web tabs) -->
     <string name="offline_msg">サーバーが実行されていません。このページを使うにはサーバーを開始してください。</string>
-    <string name="tools_preparing">編集ツールを準備しています…</string>
+    <string name="tools_preparing">ツールを準備しています。終わると自動で開きます…</string>
     <string name="tools_prepare_failed">ツールを準備できませんでした。もう一度お試しください。</string>
     <string name="tools_open">ツールを開く</string>
     <string name="tools_retry">再試行</string>
@@ -128,7 +141,12 @@
     <string name="log_server_starting">[server] 開始中…</string>
     <string name="log_action_stop_first">[action] 先にサーバーを停止します…</string>
     <string name="log_action_run">[action] 実行: %1$s</string>
-    <string name="log_action_done">[action] 完了 (コード %1$d)。サーバーを再起動してください。</string>
+    <string name="log_action_done">[action] 終わりました (コード %1$d)。「サーバー開始」を押してサーバーをもう一度起動してください。</string>
+    <string name="log_action_failed">[action] 失敗しました (コード %1$d)。このログを確認してください。</string>
+    <string name="log_action_stopped">[action] 終わる前に中止しました。</string>
+    <string name="toast_action_done">作業が終わりました。「サーバー開始」を押してください。</string>
+    <string name="toast_action_failed">作業に失敗しました。「実行ログを表示」で内容を確認してください。</string>
+    <string name="toast_busy">別の作業が進行中です。終わってからもう一度押してください。</string>
     <string name="log_error_missing_binary">[error] libelichika.so がありません: %1$s</string>
     <string name="log_error_exec_failed">[error] 実行失敗: %1$s</string>
     <string name="log_import_ok">[取り込み] %1$s —「サーバーコンテンツ」タブでインストールしてください。</string>
@@ -151,8 +169,9 @@
     <string name="log_reset_removing">[reset] %1$s を削除中…</string>
     <string name="log_reset_restore">[reset] 内蔵のオリジナルゲームデータを復元中…</string>
     <string name="log_reset_accounts">[reset] アカウントをリセット中…（ログインは保持）</string>
-    <string name="log_reset_done">[reset] 完了（コード %1$d）。サーバーを起動すると初期化後のデータが使われます。</string>
+    <string name="log_reset_done">[reset] 終わりました（コード %1$d）。「サーバー開始」を押すと初期化した状態で起動します。</string>
     <string name="log_reset_failed">[reset] 失敗: %1$s</string>
+    <string name="log_reset_failed_code">[reset] 失敗しました（コード %1$d）。このログを確認してください。</string>
 
     <!-- foreground controls and timer -->
     <string name="save">保存</string>
@@ -169,7 +188,7 @@
     <!-- compact console disclosures -->
     <string name="show_advanced">詳細な操作を表示</string>
     <string name="hide_advanced">詳細な操作を閉じる</string>
-    <string name="advanced_hint">サーバーデータの再構築・修復・初期化を行います。</string>
+    <string name="advanced_hint">ふだんは使いません。問題の対処で案内されたときだけ使ってください。実行するとサーバーが停止します。</string>
     <string name="show_log">実行ログを表示</string>
     <string name="hide_log">実行ログを閉じる</string>
     <string name="log_hint">処理の結果を確認したり、問題を報告するときにログを共有できます。</string>
@@ -178,7 +197,7 @@
     <string name="notif_preparing_text">サーバーファイルとツールを準備中です。停止ボタンで待機中の起動を取り消します。</string>
     <string name="log_setup_failed">[setup] サーバーの準備に失敗しました: %1$s</string>
     <string name="notif_preparing">elichika サーバーを準備中</string>
-    <string name="management_preparing">サーバー設定とユーザー管理を準備しています…</string>
+    <string name="management_preparing">サーバー設定とアカウント画面を準備しています。終わると自動で開きます…</string>
     <string name="management_prepare_failed">管理ツールを準備できませんでした。</string>
     <string name="download_region">地域</string>
     <string name="download_platform">ゲームのプラットフォーム</string>
@@ -186,18 +205,47 @@
     <string name="download_game_language">ゲーム言語</string>
     <string name="download_language_all">すべてのゲーム言語</string>
     <string name="download_scope_selection">選択範囲: %1$s · %2$s · %3$s</string>
-    <string name="download_scope_note">選択範囲に属するファイルのみ確認します。選択したファイル数と不足分の取得数はログに表示されます。ゲーム言語とアプリの言語は別です。</string>
+    <string name="download_scope_note">選択範囲に属するファイルのみ確認します。選択したファイル数と取得する数は「実行ログ」に表示されます。ゲーム言語とアプリの言語は別です。</string>
     <string name="archive_download_progress">%1$d%% · ファイル %2$d / %3$d</string>
     <string name="archive_download_bytes">%1$s / %2$s</string>
     <string name="archive_download_invalid_scope">アーカイブの取得範囲を選択してください。</string>
-    <string name="archive_download_unavailable">archive.org の公開データを検証中です。不足分を取得するには CDN を選択してください。</string>
-    <string name="sifac_stages_unavailable">このビルドにはまだSIFACステージが登録されていません。何も取得せず、サーバーも停止していません。</string>
+    <string name="archive_download_unavailable">archive.org のデータはまだ確認中で使えません。「不足ゲームファイルを取得（取得元を選択）」で CDN を選んでください。</string>
+    <string name="sifac_stages_unavailable">このアプリのバージョンには、取得できるSIFACステージがまだありません。何も取得せず、サーバーも停止していません。</string>
     <string name="archive_download_start">[archive] %1$s / %2$s / %3$s の準備中…</string>
     <string name="archive_download_done">[archive] 選択ファイルの検証が完了しました。サーバーは停止したままです。</string>
     <string name="archive_download_cancelled">[archive] キャンセルしました。検証済みファイルは次回再利用します。</string>
     <string name="archive_download_failed">[archive] %1$s</string>
     <string name="archive_download_preparing">選択したゲームファイル一覧を確認中…</string>
     <string name="download_source">ダウンロード元</string>
+    <string name="download_source_cdn">既定 (CDN) — ふつうはこちら</string>
+    <string name="download_source_archive">アーカイブ (archive.org)</string>
     <string name="archive_download_cancelling">ダウンロードをキャンセル中です。実行中の転送が終了するまでお待ちください。</string>
     <string name="log_archive_draining">[archive] 前のダウンロードをキャンセル中です。転送処理がすべて終了してから続行します。</string>
+    <string name="settings_live_costume">ゲームで衣装をプレビュー</string>
+    <string name="live_costume_about">「3Dモデル」で編集した衣装を、選択したゲームにそのまま表示します。ゲームファイルとほかの衣装は変わりません。MVでは一度出て入り直してください。 ゲームを切り替えるにはプレビューをオフにしてください。</string>
+    <string name="live_costume_switch">プレビューを許可</string>
+    <string name="live_costume_off">オフです。オンにすると、2時間後に自動でオフになります。</string>
+    <string name="live_costume_time_left">あと%1$d分でオフになります。衣装を送ると、また2時間に延びます。</string>
+    <string name="live_costume_game_missing">この端末に選択したゲームがインストールされていません。</string>
+    <string name="live_costume_game_untrusted">インストール済みのゲームは署名が異なるため接続できません。選択したゲームの配布版を入れてください。</string>
+    <string name="live_costume_self_untrusted">配布版のElichikaではないため、ゲームが受け付けません。使うには配布版のElichikaを入れてください。</string>
+    <string name="live_costume_slot">テスト用の衣装: %1$s</string>
+    <string name="live_costume_slot_none">テスト用の衣装: 未選択です。「アセット編集ツール」で選んでください。</string>
+    <string name="live_costume_file">送った衣装: %1$s</string>
+    <string name="live_costume_file_none">送った衣装: なし。ゲームには元の衣装が表示されます。</string>
+    <string name="live_costume_waiting">ゲームがまだ受け取っていません。ゲームを開くか、ゲームに戻ってください。</string>
+    <string name="live_costume_restore">元の衣装に戻す</string>
+    <string name="live_costume_report_ready">ゲームが衣装を受け取りました。次にこの衣装を読み込むときに表示されます。</string>
+    <string name="live_costume_report_shown">編集した衣装がゲームに表示されています。</string>
+    <string name="live_costume_report_restored">ゲームは元の衣装に戻りました。</string>
+    <string name="live_costume_report_rejected_transfer">ファイルが最後まで届きませんでした。もう一度送ってください。</string>
+    <string name="live_costume_report_rejected_bundle">ゲームがこのファイルを開けないため、元の衣装のままです。</string>
+    <string name="live_costume_report_rejected_model">ゲームで使える衣装がこのファイルにないため、元の衣装のままです。</string>
+    <string name="live_costume_report_reload_failed">ホーム画面でこの衣装を読み込めなかったため、元の衣装に戻しました。</string>
+    <string name="live_costume_report_crashed">前回この衣装の使用中にゲームが終了したため、プレビューをオフにしました。同じファイルはもう送れません。</string>
+    <string name="live_costume_report_crashed_earlier">前回、先に送った衣装の使用中にゲームが終了したため、プレビューをオフにしました。あとから送った衣装が原因ではありません。プレビューをオンにして、もう一度送ってください。</string>
+    <string name="live_costume_report_unsupported">このバージョンのゲームではプレビューを使えないため、オフにしました。</string>
+    <string name="act_reset_progress">全アカウントの進行状況を初期化</string>
+    <string name="reset_progress_warning">サーバーを停止し、全アカウントの進行状況を初期化します。ログインと導入済みMODは残ります。先にアカウントを保存してください。</string>
+    <string name="reset_progress_final">全アカウントの進行状況が失われます。初期化しますか？</string>
 </resources>

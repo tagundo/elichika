@@ -13,26 +13,28 @@ FRAMEWORKS=('Foundation','CoreFoundation','UIKit','AVFoundation','CoreMedia','Co
 def run(cmd, cwd=None, *, capture=False):
     return subprocess.run([str(v) for v in cmd], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE if capture else None).stdout
 
-def compile(repo, out, sdk, toolchain, source_commit=None):
+def compile(repo, out, sdk, toolchain, source_commit=None, region='GL'):
     repo, out, sdk, toolchain = map(lambda path: Path(path).resolve(), (repo, out, sdk, toolchain))
     sys.path.insert(0,str(repo/'ios/build'))
     import build_standalone_mv as official
-    from common import macho,require,sha256,write_json
+    from common import REGIONS,has_sifac_render,macho,region_lock,require,sha256,write_json
     require(not out.exists() and not out.is_relative_to(repo),'Build output must be a new path outside the source tree')
     require(run(['git','rev-parse','HEAD'],sdk.parent,capture=True).strip()==SDK_COMMIT,'SDK source commit differs')
     require(run(['git','rev-parse','HEAD:'+sdk.name],sdk.parent,capture=True).strip()==SDK_TREE,'SDK tree differs')
     require(not run(['git','status','--porcelain','--',sdk.name],sdk.parent,capture=True).strip(),'SDK contents changed')
-    if (repo/'.git').exists():
+    # The client also builds as the sifas-client folder of the full checkout.
+    if subprocess.run(['git','ls-files','--error-unmatch','ios/build/linux'],cwd=repo,capture_output=True).returncode==0:
         head=run(['git','rev-parse','HEAD'],repo,capture=True).strip()
         require(not source_commit or head==source_commit,'Source checkout HEAD differs from expected')
         source_commit=head
-        status=run(['git','status','--porcelain','--','ios/native','ios/build','ci/sifas_mv_export'],repo,capture=True)
+        status=run(['git','status','--porcelain','--','ios/native','ios/build','ci/sifas_mv_export','sifas-client/ci/sifas_mv_export/sifac'],repo,capture=True)
         require(not status.strip(),'Native source check requires a clean checkout or an immutable scratch source snapshot')
     require(source_commit and len(source_commit)==40,'Specify the source commit for a Git archive tree')
-    sources,decoder,inputs=official.source_inputs(repo)
-    proof_inputs=inputs + [repo/x for x in ('ios/build/build_standalone_mv.py','ios/build/mv_export_profile.json','ios/build/inputs.lock.json')]
+    sources,decoder,inputs=official.source_inputs(repo,region)
+    region_lock(repo,region)
+    proof_inputs=inputs + [repo/'ios/build'/x for x in ('build_standalone_mv.py',REGIONS[region]['patch_profile'],REGIONS[region]['lock'])]
     pins={p.relative_to(repo).as_posix():sha256(p) for p in proof_inputs}
-    flags=['-target','arm64-apple-ios13.0','-isysroot',str(sdk),'-O2','-fvisibility=hidden','-DSIFAS_STANDALONE=1']
+    flags=['-target','arm64-apple-ios13.0','-isysroot',str(sdk),'-O2','-fvisibility=hidden','-DSIFAS_STANDALONE=1',*REGIONS[region]['flags']]
     cxx_flags=['-isystem',str(sdk/'usr/include/c++/v1'),'-std=c++17','-fobjc-arc','-fblocks','-Wall','-Wextra','-Wno-deprecated-declarations','-Wno-nullability-completeness','-I',str(repo/'ios/native')]
     out.mkdir(parents=True)
     cmds=[]; objects=[]
@@ -47,7 +49,7 @@ def compile(repo, out, sdk, toolchain, source_commit=None):
         '-install_name',official.LOAD,'-headerpad_max_install_names','-no_adhoc_codesign','-o',dylib,*objects]
     for f in FRAMEWORKS:
         cmd.extend(('-framework',f))
-    cmd.extend(('-lSystem','-lc++'))
+    cmd.extend(('-lSystem','-lc++','-lz'))
     cmds.append(cmd); run(cmd,repo)
     image=macho(dylib,platform=2,kind=6)
     require(image['install_name']==official.LOAD,'Standalone install_name differs')
@@ -68,7 +70,7 @@ def compile(repo, out, sdk, toolchain, source_commit=None):
     background_inc='ios/native/SIFASMVMacBackground.inc'
     if (repo/background_inc).is_file():
         require(background_inc in pins and background_inc in project_dependencies,'Background helper was not pinned and compiled')
-    report=dict(source_commit=source_commit,source_sha256=pins,project_dependencies_sha256=project_dependencies,
+    report=dict(region=region,source_commit=source_commit,source_sha256=pins,sifac_render=has_sifac_render(pins),project_dependencies_sha256=project_dependencies,
         native_compilation='Linux-host LLVM with commit-pinned Theos iPhoneOS16.5 SDK; no Xcode claim',
         SDK={'path':str(sdk),'commit':SDK_COMMIT,'tree':SDK_TREE},toolchain={'compiler':run([toolchain/'clang++','--version'],capture=True).splitlines()[0],
         'linker':run([toolchain/'ld64.lld','--version'],capture=True).splitlines()[0]},MachO=image,
@@ -85,5 +87,6 @@ if __name__=='__main__':
     parser.add_argument('--sdk', required=True, type=Path, help='iPhoneOS16.5.sdk in the pinned Theos SDK checkout')
     parser.add_argument('--toolchain', required=True, type=Path, help='NDK 28.2.13676358 host LLVM bin directory')
     parser.add_argument('--source-commit')
+    parser.add_argument('--region', choices=('GL','JP'), default='GL')
     args=parser.parse_args()
-    compile(args.repo, args.out, args.sdk, args.toolchain, args.source_commit)
+    compile(args.repo, args.out, args.sdk, args.toolchain, args.source_commit, args.region)

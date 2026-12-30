@@ -107,13 +107,24 @@ assert lz4.frame.decompress(lz4.frame.compress(b'elichika-private-runtime')) == 
 assert brotli.decompress(brotli.compress(b'elichika-private-runtime')) == b'elichika-private-runtime'
 from webtools.core.tkstub import ensure_tk_stub
 ensure_tk_stub()
-modules=['sukusta_paths','adminui.server','webtools.server','webtools.tools.registry',
+modules=['sukusta_paths','addon_zip','addon_store','adminui.server','webtools.server','webtools.tools.registry',
          'mv_studio_live','mv_studio_manage','mv_studio_native_assets','webtools.core.mv_studio',
          'webtools.core.mv_studio_game','webtools.core.mv_studio_timeline','webtools.core.mv_studio_quality',
          'webtools.core.mv_studio_props','webtools.core.mv_studio_split',
          'webtools.core.mv_studio_stage_materials','webtools.core.mv_studio_stage_coloring',
          'webtools.core.mv_studio_stage_display','webtools.core.mv_studio_stage_motion','webtools.core.mv_studio_stage_nodes',
          'webtools.core.mv_studio_stage_overlay','webtools.core.mv_studio_shaft','webtools.core.mv_studio_stage_title',
+         'webtools.clipcheck', 'webtools.core.both_games', 'webtools.core.costume_pictures',
+         'webtools.core.costume_render', 'webtools.core.costume_zip', 'webtools.core.game_suits',
+         'webtools.core.input_facts', 'webtools.core.live_costume', 'webtools.core.member_names',
+         'webtools.core.mod_install', 'webtools.core.viewer_clip', 'webtools.core.viewer_clip_panel', 'webtools.core.viewer_session',
+         'webtools.i18n_tools', 'webtools.tools.both', 'webtools.tools.checks', 'webtools.tools.forms',
+         'webtools.tools.history', 'webtools.tools.installing', 'webtools.tools.live_costume',
+         'webtools.tools.packing', 'webtools.tools.results', 'webtools.tools.run_models',
+         'webtools.tools.words', 'webtools.vendor',
+
+         'webtools.core.mv_studio_presets',
+         'webtools.core.mv_studio_display_camera','webtools.core.mv_studio_member_ik',
          'webtools.core.model_accessory_unclip','webtools.core.model_edits',
          'webtools.core.viewer_texture_tools',
          'webtools.core.texture_image_io',
@@ -125,6 +136,11 @@ modules=['sukusta_paths','adminui.server','webtools.server','webtools.tools.regi
          'webtools.core.member_identity',
          'webtools.core.game_motion_audio',
          'webtools.core.viewer_physics_runtime',
+         'webtools.tools.fbx','sifas_fbx',
+         'webtools.core.costume_fbx', 'webtools.core.viewer_fbx', 'webtools.core.model_fbx', 'webtools.core.model_fbx_export',
+         'webtools.core.model_fbx_import', 'webtools.core.model_fbx_places', 'webtools.core.model_fbx_textures', 'webtools.core.fbx_format',
+         'webtools.core.fbx_scene', 'webtools.core.fbx_space', 'webtools.core.mesh_channels', 'webtools.core.mesh_rebuild',
+         'webtools.core.model_scene',
          'sifas_node_scaling','sifas_mesh_baker','sifas_breast_tuner','skirt_length_changer',
          'hips_size_changer','Upleg_SwingCollider_changer','sifas_accessory_unclip',
          'costume_transplant','costume_part_transplant','lower_body_swap','transplant_bundle_io',
@@ -132,10 +148,17 @@ modules=['sukusta_paths','adminui.server','webtools.server','webtools.tools.regi
          'graft_uv_reuse','graft_uv_upscale',
          'unity_costumemod_packer','skin_tone_changer','texture_importer',
          'assetbundle_IosApk_batch_import_plus','fix_sifas_bundle_export',
-         'database_backup','database_restore','costume_installer_defaults','costume_scene_installer','costume_face_installer','costume_scene_clones','costume_scene_sources',
+         'database_backup','database_restore','costume_installer_defaults','costume_prepare','costume_installed','unity_platforms','costume_scene_installer','costume_face_installer','costume_scene_clones','costume_scene_sources',
          'costume_cdn_catalog','costume_cdn_restore','adminui.tools.costume_cdn',
          'llas_asset_extractor','sifas_asset_crypto','payload_upgrade_progress','elichika_macos_memory','elichika_macos']
 for name in modules: importlib.import_module(name)
+# These four files depend on one another by top-level name. Resolve them
+# without polluting the server namespace, then exercise the real loader.
+for name in ('webtools.vendor.sifas_asset_crypto', 'webtools.vendor.addon_zip',
+             'webtools.vendor.sifac_ios_pack', 'webtools.vendor.unity_platforms'):
+    assert importlib.util.find_spec(name) is not None, name
+from webtools.core import both_games
+assert both_games.engine() is not None
 from webtools.core import cri_audio_decode
 hca_library=private/'bin/libelichika_hca.dylib'
 assert pathlib.Path(os.environ['ELICHIKA_HCA_LIBRARY']).resolve()==hca_library

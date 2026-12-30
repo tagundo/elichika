@@ -59,6 +59,12 @@ func ParseForm(ctx *gin.Context, defaultObjPtr any) error {
 				reflect.Indirect(ptr.Elem().Field(i)).Set(reflect.ValueOf(stringValue))
 			case reflect.TypeOf((*int32)(nil)):
 				parts := strings.Split(stringValue, ":")
+				if len(parts) == 2 {
+					parts = append(parts, "0") // a browser may leave out the seconds when they are 0
+				}
+				if len(parts) != 3 {
+					return errors.New("not a time: " + strconv.Quote(stringValue))
+				}
 				ints := []int32{}
 				for j := 0; j < 3; j++ {
 					value, err := strconv.ParseInt(parts[j], 10, 32)

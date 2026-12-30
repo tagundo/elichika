@@ -11,8 +11,9 @@ It does the two things that were proven to actually work:
   (1) SHADER: install a transparent member-body shader (Hidden/AS/Member/Main)
       so the skirt alpha-blends and you can see the legs/body behind it.
       Works per-platform (iOS = Metal, Android = GLES) because the compiled
-      shader differs; the tool installs the bundle you give it to the matching
-      platform DBs. The member shader's asset_path in elichika is an opaque
+      shader differs; the tool installs each bundle to the matching platform
+      DBs. It brings a bundle for each game, so both are always installed:
+      one you give replaces the tool's own for its game. The member shader's asset_path in elichika is an opaque
       token (e.g. a hash), so the tool finds it automatically by decrypting the
       shader packs and matching the shader name 'Hidden/AS/Member/Main'.
 
@@ -308,6 +309,33 @@ def register_pack(cur, pack_name, size, old_pack=None):
                     (fresh, str(cnt)))
 
 
+# The tool's own bundles, next to this file.
+OWN_BUNDLES = {"ios": "member_main_TRANSPARENT_iOS.unity", "android": "member_main_TRANSPARENT_Android.unity"}
+
+
+def for_both_games(bundles, log=print):
+    """The bundles to install: those given, and the tool's own one for a game that none of them is for.
+
+    A costume is seen in both games, so a shader for one of them alone would leave its skirt opaque in the other.
+    """
+    bundles = [bundle for bundle in bundles if bundle]
+    covered = set()
+    for bundle in bundles:
+        with open(bundle, "rb") as f:
+            covered.add(bundle_platform(f.read()))
+    here = os.path.dirname(os.path.abspath(__file__))
+    for platform, name in OWN_BUNDLES.items():
+        path = os.path.join(here, name)
+        if platform in covered or "unknown" in covered:
+            continue
+        if os.path.isfile(path):
+            log("[shader] %s: using %s, which comes with this tool" % (platform, name))
+            bundles.append(path)
+        else:
+            log("[shader] WARNING: no bundle for %s, so skirts stay opaque in that game (%s is missing)" % (platform, name))
+    return bundles
+
+
 def install_shader(root, bundle_path, platform="auto", make_transparent=True,
                    do_backup=True, asset_path=None, log=print):
     """Install ONE member-Main shader bundle into elichika.
@@ -320,7 +348,7 @@ def install_shader(root, bundle_path, platform="auto", make_transparent=True,
       A specific value is treated as a guard: if it contradicts the detected
       platform the install is refused, so you can never cross-install a Metal
       bundle into Android DBs (or vice versa).  There is no 'both' — a single
-      bundle is one platform; install each platform's bundle separately."""
+      bundle is one platform; for_both_games() finds the one for the other."""
     with open(bundle_path, "rb") as f:
         raw = f.read()
     if make_transparent:
@@ -606,8 +634,8 @@ def run_gui():
 
     root = tk.Tk(); root.title("elichika Costume Transparency Tool"); root.geometry("860x680")
     rootvar = tk.StringVar(value=os.getcwd())
-    iosvar = tk.StringVar()
-    androidvar = tk.StringVar()
+    iosvar, androidvar = (tk.StringVar(value=path if os.path.isfile(path) else "") for path in (
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), OWN_BUNDLES[game]) for game in ("ios", "android")))
     transpvar = tk.BooleanVar(value=True)
     livevar = tk.StringVar(value="ALL")
     allvar = tk.BooleanVar(value=True)
@@ -641,13 +669,9 @@ def run_gui():
                     variable=transpvar).grid(row=2, column=0, columnspan=3, sticky="w")
 
     def do_shader():
-        bundles = [b for b in (iosvar.get().strip(), androidvar.get().strip()) if b]
-        if not bundles:
-            messagebox.showinfo("Shader", "Pick at least one bundle (iOS and/or Android).")
-            return
         try:
             ok = 0
-            for b in bundles:
+            for b in for_both_games([iosvar.get().strip(), androidvar.get().strip()], log=L):
                 L("[shader] === %s ===" % os.path.basename(b))
                 # platform is auto-detected from each bundle; mismatches are refused
                 ok += len(install_shader(rootvar.get(), b, platform="auto",
@@ -656,8 +680,8 @@ def run_gui():
         except Exception as e:
             L("[error]", e); messagebox.showerror("Error", str(e))
     ttk.Button(f1, text="Install shader(s)", command=do_shader).grid(row=3, column=0, pady=8, sticky="w")
-    ttk.Label(f1, text="(Each bundle's platform is auto-detected and installed to its own DBs: "
-                       "iOS→asset_i, Android→asset_a. Provide the bundle(s) for the platform(s) you play.)",
+    ttk.Label(f1, text="(Both games get their shader: iOS→asset_i, Android→asset_a. The two files that come "
+                       "with this tool are filled in; pick another one only to use your own.)",
               foreground="#666").grid(row=4, column=0, columnspan=3, sticky="w")
 
     # --- per-live fix tab ---
@@ -705,14 +729,14 @@ def run_gui():
 def main():
     ap = argparse.ArgumentParser(description="elichika costume transparency tool (shader + per-live leg fix)")
     ap.add_argument("-r", "--root", default=".", help="elichika root")
-    ap.add_argument("--shader", metavar="BUNDLE", action="append",
-                    help="install transparent member shader from BUNDLE. Repeatable: "
-                         "pass it once per platform (e.g. --shader ios.unity --shader android.unity) "
-                         "and each is auto-detected and installed to its own platform's DBs.")
+    ap.add_argument("--shader", metavar="BUNDLE", action="append", nargs="?", const="",
+                    help="install the transparent member shader for both games. Without BUNDLE the two files "
+                         "that come with this tool are used; with one, it replaces the tool's own for its game. "
+                         "Repeatable (e.g. --shader ios.unity --shader android.unity); each platform is auto-detected.")
     ap.add_argument("--platform", choices=["ios", "android", "auto"], default="auto",
-                    help="platform guard for the bundle(s). 'auto' (default) detects each "
-                         "bundle's platform from its compiled programs; a specific value is "
-                         "enforced and a mismatching bundle is refused.")
+                    help="'auto' (default) installs for both games and detects each bundle's platform from its "
+                         "compiled programs; a specific value installs for that game only, and a "
+                         "mismatching bundle is refused.")
     ap.add_argument("--no-transparent", action="store_true", help="bundle is already edited; don't re-blend")
     ap.add_argument("--asset-path", default=None, help="member shader asset_path override (if auto-detect fails)")
     ap.add_argument("--fix-live", metavar="LIVES", nargs="?", const="ALL",
@@ -731,7 +755,12 @@ def main():
     did = False
     changed = False
     if a.shader:
-        for bundle in a.shader:
+        bundles = [bundle for bundle in a.shader if bundle]
+        if a.platform == "auto":
+            bundles = for_both_games(bundles)
+        elif not bundles:
+            bundles = [os.path.join(os.path.dirname(os.path.abspath(__file__)), OWN_BUNDLES[a.platform])]
+        for bundle in bundles:
             print("[shader] === %s ===" % os.path.basename(bundle))
             touched = install_shader(a.root, bundle, platform=a.platform,
                                      make_transparent=not a.no_transparent,

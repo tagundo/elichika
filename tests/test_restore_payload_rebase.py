@@ -42,7 +42,7 @@ class RestoreRebaseTests(unittest.TestCase):
         events, result = self.run_restore()
         self.assertEqual(events, ["stop server", ("rebase", "/synthetic-runtime", "database_restore"),
                                   "replace database files"])
-        self.assertIn("restore complete", result)
+        self.assertIn("Restore finished", result)
 
     def test_invalid_backup_does_not_request_rebase(self):
         with self.assertRaisesRegex(ValueError, "invalid backup selection"):

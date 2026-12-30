@@ -76,6 +76,8 @@ def fingerprint(path, cache):
 def check_marker(connection, source, cache, target):
     expected = (1, fingerprint(source, cache), ALGORITHM)
     rows = connection.execute(f"SELECT id,source_sha,algorithm_version FROM {identifier(MARKER)}").fetchall()
+    # The installers of the apps take nothing else (payload_db_upgrade._coverage). The server's note beside a database
+    # whose JP source changed without news (jp_global_sifac.go) does not count: it is for a running installation.
     assert rows == [expected], (target, "Missing or stale JP import fingerprint", rows, expected)
     return {"source_sha256": expected[1], "algorithm_version": ALGORITHM}
 

@@ -296,16 +296,45 @@ def _private_face_source(suit_ids):
     return False
 
 
+def _complete_source(costume_id, log, before):
+    """A clone has the versions of its source, so the source gets the one it lacks first. Returns notes when a game
+    cannot have one; the clone then works in the other game only, too."""
+    import costume_installed
+    import costume_prepare
+    from unity_platforms import ONLY, sentence
+    if not costume_installed.readable():
+        return []  # what is wrong with the catalogs is said below
+    with costume_installed.reading() as query:
+        suit = costume_installed.suits(query, "id=?", costume_id).get(costume_id)
+        if suit is None or not costume_installed.missing(suit, query):
+            return []
+    with costume_prepare.session() as versions:
+        added, notes = costume_installed.complete(suit, versions.original, before=before)
+    language, title = costume_prepare.language(), costume_installed.name(suit, costume_prepare.language())
+    log(sentence([{"kind": "added", "B": platform, "name": title} for platform in added] + notes, language))
+    return [note for note in notes if note["kind"] in ONLY]
+
+
 def clone_costume(src_id, costume_id, tgt_id, use_no_mask=False, log=print, do_backup=True,
-                  *, before_write=None):
+                  *, before_write=None, complete_source=True):
     """Clone one costume under the installation's cooperative mutation guard."""
     from database_maintenance import guard
     src_id = _validate_char_id("source character id", src_id)
     tgt_id = _validate_char_id("target character id", tgt_id)
     costume_id = int(str(costume_id).strip())
+    saved = []
+
+    def before():
+        if do_backup:
+            log("backing up databases before changes ...")
+            _backup()
+            saved.append(True)
     with guard("."):
+        if complete_source:
+            validate_clone_batch(src_id, costume_id, tgt_id, use_no_mask=use_no_mask)
+            _complete_source(costume_id, log, before)
         return _clone_costume(src_id, costume_id, tgt_id, use_no_mask=use_no_mask,
-            log=log, do_backup=do_backup, before_write=before_write)
+            log=log, do_backup=do_backup and not saved, before_write=before_write)
 
 
 def _clone_costume(src_id, costume_id, tgt_id, use_no_mask=False, log=print, do_backup=True,
@@ -627,6 +656,7 @@ def _clone_costumes(src_id, costume_id, target_ids, use_no_mask=False, log=print
             _backup()
             result["backup_created"] = True
 
+    result["notes"] = _complete_source(costume, log, backup_once)
     for index, target in enumerate(targets):
         if should_stop is not None and should_stop():
             result["status"] = "cancelled"
@@ -637,7 +667,7 @@ def _clone_costumes(src_id, costume_id, target_ids, use_no_mask=False, log=print
             f"({CHARACTER_NAMES[target]})")
         try:
             new_id = clone_costume(source, costume, target, use_no_mask=use_no_mask,
-                                   log=log, do_backup=False, before_write=backup_once)
+                                   log=log, do_backup=False, before_write=backup_once, complete_source=False)
         except Exception as error:
             result["status"] = "failed"
             failed = {"target_id": target, "status": "failed", "error": str(error)}

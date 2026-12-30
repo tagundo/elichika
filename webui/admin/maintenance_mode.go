@@ -9,12 +9,16 @@ import (
 	"elichika/webui/webui_utils"
 
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"os/exec"
 
 	"github.com/gin-gonic/gin"
 )
+
+// asked before the server is stopped, the switch can't be taken back
+const maintenanceQuestion = "Stop the server now and switch to maintenance mode? If the maintenance server does not start, you have to start the server again yourself."
 
 func MaintenanceMode(ctx *gin.Context) {
 	ctx.Header("Content-Type", "text/html")
@@ -26,7 +30,7 @@ func MaintenanceMode(ctx *gin.Context) {
 	<div>` + i18n.T(lang, "It might take a while for elichika to fully shut down and for the maintainence server to be up, howerver it shouldn't take longer than a few minutes.") + `</div>
 	<div>` + i18n.T(lang, "If it takes too long, then something went wrong and you'll have to restart elichika manually.") + `</div>
 	<div>` + i18n.T(lang, "Note that even if you have a clear error message, elichika will still stop.") + `</div>
-	<div><input type="button" value="` + i18n.T(lang, "Switch to maintainence mode") + `" onclick="submit_form(null, './run_alisa')"/></div>
+	<div><input type="button" value="` + i18n.T(lang, "Switch to maintainence mode") + `" data-confirm="` + html.EscapeString(i18n.T(lang, maintenanceQuestion)) + `" onclick="if (confirm(this.dataset.confirm)) submit_form(null, './run_alisa')"/></div>
 	`
 	ctx.HTML(http.StatusOK, "logged_in_admin.html", gin.H{
 		"body": body,

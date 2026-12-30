@@ -75,15 +75,19 @@ func init() {
 }
 
 func eventAutoScheduler(userdata_db *xorm.Session, task scheduled_task.ScheduledTask) {
-	// the scheduler use real time instead of scheduled time when schduling
-	// but it will use scheduled time for checking
+	// the scheduler use real time instead of scheduled time, because the task that
+	// starts a stopped chain again is scheduled at time 0
 	// the auto scheduler should be invoked by the event end task or directly
 	// trying to schedule an event while an other event hasn't ended will not work
-	if *config.Conf.EventAutoSchedulerPeriod == "disabled" {
-		log.Println("Event auto scheduler disabled")
-		return
+	period := *config.Conf.EventAutoSchedulerPeriod
+	if period == "disabled" {
+		if !isDirectEventChanging {
+			log.Println("Event auto scheduler disabled")
+			return
+		}
+		period = "7_days" // one selected event, as long as an ordinary one
 	}
-	configObj := autoSchedulerConfigs[*config.Conf.EventAutoSchedulerPeriod]
+	configObj := autoSchedulerConfigs[period]
 	now := time.Now()
 
 	year, month, day := now.Date()
@@ -98,12 +102,20 @@ func eventAutoScheduler(userdata_db *xorm.Session, task scheduled_task.Scheduled
 
 	lastEvent := gamedata.Instance.EventActive.GetEventValue()
 
-	if !isDirectEventChanging {
+	if isDirectEventChanging {
+		// counted from the last usual start, an event of one day could already be over
+		startTime = now.Unix()
+	} else {
 		// normal operation, allow for a gap period between the events
 		lastEndedAt := int64(0)
 		if lastEvent != nil {
-			if lastEvent.EndAt >= task.Time {
-				log.Println("Warning: active event hasn't ended, event auto scheduler ignored")
+			if lastEvent.EndAt >= now.Unix() {
+				log.Println("Warning: active event hasn't ended, event auto scheduler will run again after it")
+				// the end of the event adds the same task, but only if its own tasks are still there
+				scheduled_task.AddScheduledTask(serverstate.ScheduledTask{
+					Time:     lastEvent.EndAt + 1,
+					TaskName: "event_auto_scheduler",
+				})
 				return
 			}
 			lastEndedAt = lastEvent.EndAt

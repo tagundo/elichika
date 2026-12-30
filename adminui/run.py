@@ -5,6 +5,7 @@ bind to loopback, and open a browser on desktop.
 """
 import argparse
 import os
+import socket
 import threading
 import webbrowser
 
@@ -28,7 +29,10 @@ def main(argv=None):
 
     from adminui.server import serve
 
-    display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    # The panel answers under its IP address, not under a computer name, so
+    # bind and show the address that a name stands for.
+    host = socket.gethostbyname(args.host)
+    display_host = "127.0.0.1" if host == "0.0.0.0" else host
     url = f"http://{display_host}:{args.port}/"
     print("=" * 56)
     print(" elichika - database admin panel")
@@ -43,7 +47,7 @@ def main(argv=None):
     if not args.no_browser and not _is_termux():
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
-    serve(args.host, args.port)
+    serve(host, args.port)
 
 
 if __name__ == "__main__":

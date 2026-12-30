@@ -559,7 +559,7 @@ class StandardPackageSimulatorProofTests(unittest.TestCase):
             self.assertNotEqual(package_ipa.bundle_versions(now=started)['Seoul_build_date'],
                                 package_ipa.bundle_versions(now=finished)['Seoul_build_date'])
             pin = {'app':'Payload/global.app/', 'bundle_id':'fixture.game', 'executable':'global',
-                   'preserve_game_short_version':'1.0', 'sha256':'0'*64}
+                   'preserve_game_short_version':'1.0', 'sha256':'0'*64, 'main_uuid':'10dff3f5cfc33be8aaaa3c38a99d1717'}
             lock = {'game':pin, 'server_public_key_sha256':sha256(payload/'payload/publickey.pem')}
 
             def extract(_source, staging, _pin):

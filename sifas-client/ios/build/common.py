@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 import struct
 import subprocess
@@ -15,6 +16,11 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 MAX_ENTRIES = 30000
 MAX_EXPANDED = 3 * 1024**3
+
+
+# One source for two games. SIFAS_MV_JP selects the Japanese pins in ios/native/SIFASMVRegion.h.
+REGIONS = {'GL': {'lock': 'inputs.lock.json', 'patch_profile': 'mv_export_profile.json', 'suffix': '', 'flags': []},
+           'JP': {'lock': 'inputs_jp.lock.json', 'patch_profile': 'mv_export_profile_JP.json', 'suffix': 'JP', 'flags': ['-DSIFAS_MV_JP=1']}}
 
 
 def require(ok, message):
@@ -38,6 +44,22 @@ def run(command, *, cwd=None, env=None, capture=False):
                           text=True, stdout=subprocess.PIPE if capture else None).stdout
 
 
+def game_region(repo, game):
+    """GL or JP: the region whose executable ios/native/SIFASProfile.h lists under this UUID."""
+    text = (Path(repo) / 'ios/native/SIFASProfile.h').read_text()
+    for name, values in re.findall(r'\{"(\w+)", \{([^}]*)\}', text):
+        if bytes(int(value, 16) for value in values.split(',')).hex() == game['main_uuid']:
+            return {'global': 'GL', 'jp': 'JP'}[name]
+    raise ValueError('No game profile for this executable: ' + game['main_uuid'])
+
+
+def region_lock(repo, region):
+    """The pinned input of a region, once its executable is the one that region's code is written for."""
+    lock = json.loads((Path(repo) / 'ios/build' / REGIONS[region]['lock']).read_text())
+    require(game_region(repo, lock['game']) == region, 'The pinned game is of another region')
+    return lock
+
+
 def safe_name(name):
     require(isinstance(name, str) and name and '\\' not in name and '\0' not in name,
             'Unsafe archive name')
@@ -45,6 +67,48 @@ def safe_name(name):
     require(not path.is_absolute() and all(p not in ('', '.', '..') for p in name.rstrip('/').split('/')),
             'Unsafe archive path')
     return path
+
+
+def sifac_inputs(repo):
+    """Every file of the shared SIFAC cue evaluator and stage renderer that both apps compile."""
+    # The unified tree holds the client under sifas-client/; a client build starts inside it.
+    places = [Path(repo) / name / 'ci/sifas_mv_export/sifac' for name in ('sifas-client', '.')]
+    folder = next((path for path in places if path.is_dir()), places[0])
+    return [folder / 'manifest.json', *(path for pattern in ('*.cpp', '*.h', '*.inc')
+                                        for part in ('.', 'd88', 'render', 'render/d88')
+                                        for path in sorted((folder / part).glob(pattern))),
+            *sorted((folder / 'render/data').glob('*'))]
+
+
+def sifac_evaluator(repo):
+    """The evaluator's translation units, once the shared files match their manifest."""
+    pins, *paths = sifac_inputs(repo)
+    require(pins.is_file(), 'Shared SIFAC cue evaluator is missing')
+    manifest, data = json.loads(pins.read_text()), pins.parent / 'render/data'
+    actual = {path.relative_to(pins.parent).as_posix(): sha256(path) for path in paths if not path.is_symlink()}
+    # The renderer's tables come from the game, so they are built and never committed.
+    table_pins = dict(manifest['render_data'])
+    contacts = manifest.get('client_contact', {})
+    # Accept either pinned pair, never a mixture. All other renderer inputs are identical.
+    if (set(contacts) == {'mv_contact.bin','mv_contact_index.inc'} and
+            all(actual.get('render/data/' + name) == pin['sha256'] for name, pin in contacts.items())):
+        table_pins.update(contacts)
+    expected = {**manifest['files'], **{'render/data/' + name: pin['sha256']
+                                        for name, pin in table_pins.items() if data.is_dir()}}
+    changed = sorted(name for name in {*actual, *expected} if actual.get(name) != expected.get(name))
+    require(not changed, 'Shared SIFAC cue evaluator differs from its manifest: ' + ', '.join(changed))
+    if data.is_dir() and contacts and table_pins == manifest['render_data']:
+        print('WARNING: rendering with legacy D88 contact data. Prepare tables with --gl-contact DIR '
+              'for current GL motion.', file=sys.stderr)
+    if not data.is_dir():
+        print('WARNING: this build has NO SIFAC stage rendering; run ci/sifas_mv_export/sifac/render/build_data.py first',
+              file=sys.stderr)
+    return [pins.parent / name for name in manifest['sources']]
+
+
+def has_sifac_render(names):
+    """For build reports: whether the pinned source names include the renderer's tables."""
+    return any('/sifac/render/data/' in name for name in names)
 
 
 def verify_file(path, pin):

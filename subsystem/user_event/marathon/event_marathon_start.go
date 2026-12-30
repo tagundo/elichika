@@ -1,6 +1,7 @@
 package marathon
 
 import (
+	"elichika/config"
 	"elichika/enum"
 	"elichika/gamedata"
 	"elichika/log"
@@ -28,9 +29,13 @@ func StartEventMarathon(userdata_db *xorm.Session, eventId int32) {
 	_, err = userdata_db.Exec(fmt.Sprintf("DELETE FROM u_info_trigger_basic WHERE info_trigger_type = %d AND param_int = %d",
 		enum.InfoTriggerTypeEventMarathonShowResult, eventId))
 	utils.CheckErr(err)
-	_, err = userdata_db.Exec(fmt.Sprintf("DELETE FROM u_content WHERE content_type = %d AND content_id = %d",
-		enum.ContentTypeEventMarathonBooster, gamedata.Instance.EventMarathon[eventId].BoosterItemId))
-	utils.CheckErr(err)
+	if config.Conf.ResourceConfig().ConsumeMiscItems {
+		_, err = userdata_db.Exec(fmt.Sprintf("DELETE FROM u_content WHERE content_type = %d AND content_id = %d",
+			enum.ContentTypeEventMarathonBooster, gamedata.Instance.EventMarathon[eventId].BoosterItemId))
+		utils.CheckErr(err)
+	}
+	// it could have been loaded again since the last event ended, with the old points
+	ResetRanking()
 }
 
 func startEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.ScheduledTask) {
@@ -40,8 +45,7 @@ func startEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.S
 	if (activeEvent == nil) || (activeEvent.EventId != eventId) ||
 		(activeEvent.EventType != enum.EventType1Marathon) || (activeEvent.StartAt != task.Time) {
 
-		log.Println("Warning: Failed to start event: ", task)
-		log.Println((activeEvent == nil), (activeEvent.EventId != eventId), (activeEvent.EventType != enum.EventType1Marathon), (activeEvent.StartAt != task.Time))
+		log.Println("Warning: Failed to start event: ", task, activeEvent)
 		return
 	}
 	// this will be scheduled by an event scheduler, and called when the event is ready to start

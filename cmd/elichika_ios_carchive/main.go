@@ -36,6 +36,11 @@ func ElichikaServerCommand(commandJSON *C.char) *C.char {
 	return C.CString(iosbridge.CommandJSON(input))
 }
 
+//export ElichikaServerFormation
+func ElichikaServerFormation(jp, live, slot, stage, expected C.int) *C.char {
+	return C.CString(iosbridge.FormationJSON(jp != 0, int(live), int(slot), int(stage), int(expected)))
+}
+
 //export ElichikaServerFree
 func ElichikaServerFree(result *C.char) { C.free(unsafe.Pointer(result)) }
 

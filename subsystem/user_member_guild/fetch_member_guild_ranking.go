@@ -10,6 +10,10 @@ func FetchMemberGuildRanking(session *userdata.Session) response.FetchMemberGuil
 	resp := response.FetchMemberGuildRankingResponse{
 		MemberGuildRanking: FetchMemberGuildRankingYear(session, 0),
 	}
+	if !session.UserStatus.MemberGuildMemberMasterId.HasValue {
+		// no channel joined yet, so there is no ranking within the channel
+		return resp
+	}
 	// ranking within channels has current ranking and previous ranking
 	id := GetCurrentMemberGuildId(session)
 	resp.MemberGuildUserRankingList.Append(FetchMemberGuildUserRanking(session, id))

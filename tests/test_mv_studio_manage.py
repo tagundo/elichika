@@ -1007,6 +1007,20 @@ class PackSongTests(StudioCase):
         self.assertEqual([(item["liveId"], item["source"]) for item in listed], [(live_id, "pack")])
         self.assertNotIn("remove", listed[0]["actions"])
 
+    def test_a_sifac_song_is_left_to_the_sifac_tools(self):
+        live_id = self.register()["song"]["liveId"]
+        with closing_db(self.gl / "masterdata.db") as database:
+            database.execute("CREATE TABLE _elichika_sifac_song (live_id INTEGER PRIMARY KEY)")
+            database.execute("INSERT INTO _elichika_sifac_song VALUES (?)", (live_id,))
+            database.execute("CREATE TABLE _elichika_sifac_bank (id TEXT PRIMARY KEY, snapshot BLOB NOT NULL)")
+        self.assertEqual(manage.list_mv_songs(self.root, region="gl")[0]["source"], "studio")
+        with closing_db(self.gl / "masterdata.db") as database:
+            database.execute("INSERT INTO _elichika_sifac_bank VALUES ('id',x'00')")
+        described = manage.describe_mv_song(self.root, region="gl", live_id=live_id)
+        self.assertEqual((described["source"], described["actions"]), ("sifac", ["open"]))
+        with self.assertRaisesRegex(ValueError, "SIFAC tools"):
+            manage.plan_remove_mv_song(self.root, region="gl", live_id=live_id)
+
 
 class RemoveTests(StudioCase):
     def full(self):

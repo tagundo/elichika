@@ -13,12 +13,32 @@ def start_go(native, options):
     """Sample the current process headroom for each actual Go start."""
     launch_options = dict(options)
     launch_options.pop("client_db_memory_bytes", None)
+    if launch_options.get("region") == "jp":
+        # The app and its pages may be Korean or English; the Japanese game has Japanese data only.
+        launch_options["language"] = "ja"
     measure = getattr(native, "available_memory_bytes", None)
     if measure is not None:
         available = measure()
         if type(available) is int and 0 < available < (1 << 63):
             launch_options["client_db_memory_bytes"] = available
-    return native.go_start(json.dumps(launch_options))
+    result = native.go_start(json.dumps(launch_options))
+    if options.get("data_root"):
+        threading.Thread(target=_refresh_sifac, args=(native, options["data_root"]), daemon=True,
+                         name="sifac-runtime").start()
+    return result
+
+
+def _refresh_sifac(native, root):
+    """A start can change the masterdata, and the game's SIFAC cue data has to match it."""
+    import sifac_runtime_data
+    while True:
+        status = native.go_status()
+        status = json.loads(status) if isinstance(status, str) else status
+        if status.get("ready"):
+            return sifac_runtime_data.refresh(root)
+        if status.get("phase") != "starting":
+            return
+        time.sleep(0.1)
 
 
 class GoController:

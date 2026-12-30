@@ -294,6 +294,20 @@ def _ro(path):
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
 
+def _undo_unfinished_writes(root):
+    """Undo what a server that was killed while it was saving left half written.
+
+    Only a connection that may write can do that. The snapshots are read-only, so without this
+    every later update is refused, and the server that would repair the file is not started.
+    """
+    from database_backup import settle_journals
+    try:
+        settle_journals([root / name for name in ("userdata.db", "serverstate.db", "serverdata.db")
+                         if (root / (name + "-journal")).is_file()])
+    except Exception:
+        raise UpgradeError("DATABASE_SNAPSHOT_FAILED") from None
+
+
 def _snapshot(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -1081,6 +1095,7 @@ def prepare_upgrade(rootPath, stagedPayloadPath, fromVersion, toVersion, mode="u
     _require("serverdata.db" in dbs and any(name.startswith("assets/db/") for name in dbs), "INCOMING_DATABASE_SET_MISSING")
     _require(mode != "fresh" or not any(_is_database(path.relative_to(root).as_posix()) for name in MANAGED for path in _files(root / name)), "FRESH_RUNTIME_ALREADY_HAS_DATABASES")
     _progress(progress, "validating", 0, 1)
+    _undo_unfinished_writes(root)
     inputs = _inputs(root)
     if progress is None:
         source_hashes = {name: _sha(path) for name, path in incoming.items()}

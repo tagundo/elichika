@@ -18,6 +18,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func getCardPool(gamedata *gamedata.Gamedata, gacha *serverdata.ServerGacha) []serverdata.GachaCard {
+	cardPool := []serverdata.GachaCard{}
+	for _, group := range gacha.GachaGroups {
+		for _, card := range gamedata.GachaGroup[group].Cards {
+			// both regions use the same groups, but an installed card can be in the masterdata of only one
+			if gamedata.Card[card.CardMasterId] != nil {
+				cardPool = append(cardPool, card)
+			}
+		}
+		// allow 1 card to be in multiple group
+	}
+	return cardPool
+}
+
 // it's not too bad to call this function multiple time, but maybe it's better to have a function that return multiple
 func ChooseRandomCard(gamedata *gamedata.Gamedata, cards []serverdata.GachaCard) int32 {
 	if len(cards) == 0 { // no card
@@ -42,6 +56,10 @@ func ChooseRandomCard(gamedata *gamedata.Gamedata, cards []serverdata.GachaCard)
 	}
 	log.Panic("this shouldn't happen")
 	return 0
+}
+
+func isTicketPayment(gachaPaymentType int32) bool {
+	return gachaPaymentType == enum.GachaPaymentTypeGachaTicket || gachaPaymentType == enum.GachaPaymentTypePremiumGachaTicket
 }
 
 func MakeResultCard(session *userdata.Session, cardMasterId int32, isGuaranteed bool) client.AddedGachaCardResult {
@@ -73,9 +91,7 @@ func HandleGacha(ctx *gin.Context, req request.DrawGachaRequest) (client.Gacha, 
 	// payment
 	if config.Conf.ResourceConfig().ConsumeGachaCurrency {
 		contentType := enum.ContentTypeSnsCoin
-		switch draw.GachaPaymentType {
-		case enum.GachaPaymentTypeGachaTicket:
-		case enum.GachaPaymentTypePremiumGachaTicket:
+		if isTicketPayment(draw.GachaPaymentType) {
 			contentType = enum.ContentTypeGachaTicket
 		}
 		user_content.RemoveContent(session, client.Content{
@@ -86,11 +102,7 @@ func HandleGacha(ctx *gin.Context, req request.DrawGachaRequest) (client.Gacha, 
 	}
 
 	gacha := *gamedata.Gacha[req.GachaDrawMasterId/10]
-	cardPool := []serverdata.GachaCard{}
-	for _, group := range gacha.GachaGroups {
-		cardPool = append(cardPool, gamedata.GachaGroup[group].Cards...)
-		// allow 1 card to be in multiple group
-	}
+	cardPool := getCardPool(gamedata, &gacha)
 	ctx.Set("gacha_card_pool", cardPool)
 	// TODO(gacha): gacha recovery and economy
 	// for now just get this to work

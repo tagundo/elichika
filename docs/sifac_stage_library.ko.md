@@ -296,5 +296,5 @@ GitHub 환경 `sifac-stage-archive`의 비밀값에만 두므로 이 컴퓨터�
   팩 캐시 폴더의 파일 이름에는 `.bin`이 없습니다. `.bin`은 archive.org와 GitHub에 올리는 파일 이름에만 붙습니다.
 - 저장 위치는 팩 캐시 폴더입니다(Android: 공용 Download/sukusta/packs, PC: `cdn_cache_dir` 또는 `static/`).
   앱을 업데이트해도 남습니다. 파일을 지우면 필요할 때 다시 받습니다.
-- 관리 화면(adminui)의 "Clear Pack Cache"는 팩 캐시 폴더를 비우므로 받아 둔 스테이지 파일도 함께 지웁니다.
-  지운 스테이지는 게임이 요청할 때 다시 받고, 미리 받아 두려면 "SIFAC 스테이지 전체 받기"를 다시 실행합니다.
+- 관리 화면(adminui)의 "Clear Pack Cache"는 원본 게임 파일만 지웁니다. 설치한 모드와 받아 둔 스테이지 파일은 남습니다.
+  스테이지 파일을 직접 지우면 게임이 요청할 때 다시 받고, 미리 받아 두려면 "SIFAC 스테이지 전체 받기"를 다시 실행합니다.

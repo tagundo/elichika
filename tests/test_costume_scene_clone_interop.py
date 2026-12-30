@@ -26,6 +26,7 @@ class CanonicalInstallerInteropTests(unittest.TestCase):
         self.root = self.fixture.root
         for region, _, relative in self.fixture.catalogs:
             with sqlite3.connect(relative) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS texture(asset_path TEXT PRIMARY KEY,pack_name TEXT,head INTEGER,size INTEGER,key1 INTEGER,key2 INTEGER)")
                 db.execute("UPDATE member_model SET asset_path='Z$' WHERE asset_path=?", (region + "/face",))
                 db.execute("UPDATE member_model_dependency SET asset_path='Z$' WHERE asset_path=?", (region + "/face",))
                 db.execute("UPDATE member_model_dependency SET dependency='Z$' WHERE dependency=?", (region + "/face",))
@@ -89,6 +90,25 @@ class CanonicalInstallerInteropTests(unittest.TestCase):
         self.assertEqual(next_info["default_variant"], "primary")
         for path, raw in self.originals.items():
             self.assertEqual(path.read_bytes(), raw)
+
+    def test_lost_files_of_an_installed_clone_archive_come_back(self):
+        """Its models got private identities at the installation. The same ones come out of the kept or the user's archive."""
+        import json
+        _, source = self.clone_info()
+
+        def add():
+            return installer.install_package(source["archive_path"], root=self.root, do_backup=False, log=lambda _: None)
+        first = add()
+        owned = json.loads(Path(first["receipt_path"]).read_text())["owned_files"]
+        files = {Path(item["path"]): Path(item["path"]).read_bytes() for item in owned}
+        for kept in (True, False):
+            for path in files:
+                if path.suffix != ".zip" or not kept:
+                    path.unlink()
+            again = add()
+            self.assertEqual((again["suit_id"], again["notes"][0]["kind"]), (first["suit_id"], "restored"))
+            self.assertEqual({path: path.read_bytes() for path in files if path.suffix != ".zip"}, {path: data for path, data in files.items() if path.suffix != ".zip"})
+            installer.installed_scene_source(first["suit_id"], root=self.root)  # the archive and the record agree
 
     def normal_reexport(self, source):
         """Project the viewer's independently tested graph-drop regeneration."""

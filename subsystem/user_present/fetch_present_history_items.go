@@ -9,10 +9,12 @@ import (
 
 func FetchPresentHistoryItems(session *userdata.Session) generic.List[client.PresentHistoryItem] {
 	var presentHistory generic.List[client.PresentHistoryItem]
-	// TODO(database): Need to delete old items somewhere
 	err := session.Db.Table("u_present_history_item").Where("user_id = ?", session.UserId).
 		OrderBy("history_created_at DESC").Limit(PresentsPerPageCount).
 		Find(&presentHistory.Slice)
 	utils.CheckErr(err)
+	for i := range presentHistory.Slice {
+		presentHistory.Slice[i].ParamServer = resolveParamServer(session, presentHistory.Slice[i].ParamServer)
+	}
 	return presentHistory
 }

@@ -437,15 +437,17 @@ final class RuntimeContractTests: XCTestCase {
 
     func testConsoleActionsUseFixedNamesAndExplicitResetConfirmation() throws {
         let actions: [ConsoleAction] = [.downloadArchive, .downloadArchiveProfile, .downloadPacks, .cdnCacheToggle,
-                                       .rebuildAssets, .fixTrainingTrees, .resetServer]
+                                       .rebuildAssets, .fixTrainingTrees, .resetProgress, .resetServer]
         XCTAssertEqual(Set(actions.map(\.rawValue)), ["download_archive", "download_archive_profile", "download_packs", "cdn_cache_toggle",
-                                                     "rebuild_assets", "fix_training_trees", "reset_server"])
+                                                     "rebuild_assets", "fix_training_trees", "reset_progress", "reset_server"])
         for action in actions {
             let body = action.requestBody(region: .gl)
             XCTAssertEqual(body["action"], action.rawValue)
             XCTAssertEqual(body["confirmation"], "STOP_SERVER")
             if action == .resetServer {
                 XCTAssertEqual(body["reset_confirmation"], "RESET_SERVER_AND_ACCOUNTS")
+            } else if action == .resetProgress {
+                XCTAssertEqual(body["reset_confirmation"], "RESET_PROGRESS_ONLY")
             } else {
                 XCTAssertNil(body["reset_confirmation"])
             }
@@ -690,6 +692,19 @@ final class RuntimeContractTests: XCTestCase {
         XCTAssertNil(AppSection.serverSettings.assetEditorSection)
     }
 
+    func testServiceErrorCodesReadAsSentencesInEveryLanguage() {
+        for code in ["SERVER_ADDRESS_INVALID", "AUTO_STOP_INVALID", "CDN_URL_INVALID", "CONFIG_INVALID", "CONFIG_SYMLINK"] {
+            for language in ["en", "ko", "ja"] {
+                let shown = NativeText.serviceMessage(code, language: language)
+                XCTAssertNotEqual(shown, code, language)
+                XCTAssertFalse(shown.contains("_"), "\(code) \(language)")
+                XCTAssertFalse(shown.isEmpty, "\(code) \(language)")
+            }
+        }
+        XCTAssertEqual(NativeText.serviceMessage("SERVER_ADDRESS_INVALID", language: "en"), "Enter a valid server address.")
+        XCTAssertEqual(NativeText.serviceMessage("Unlisted message.", language: "en"), "Unlisted message.")
+    }
+
     func testLocalWebUICapabilityFollowsTheReadyRoleAndIsNeverAURLParameter() throws {
         let main = String(repeating: "a", count: 32), management = String(repeating: "b", count: 32)
         func state(running: Bool, ready: Bool = true) throws -> RuntimeState {
@@ -726,9 +741,8 @@ final class RuntimeContractTests: XCTestCase {
             XCTAssertNil(target.initialRequest.value(forHTTPHeaderField: "X-Elichika-Local-Access"))
         }
         for address in ["192.0.2.8", "[2001:db8::8]"] {
-            let target = try XCTUnwrap(try endpoint(url: "http://\(address):18080", token: token))
-            XCTAssertNil(target.localWebUIToken)
-            XCTAssertNil(target.initialRequest.value(forHTTPHeaderField: "X-Elichika-Local-Access"))
+            XCTAssertNil(try endpoint(url: "http://\(address):18080", token: token),
+                         "The server answers its WebUI to loopback peers only.")
         }
         let ipv6 = try XCTUnwrap(try endpoint(url: "http://[::]:18080", token: token))
         XCTAssertEqual(ipv6.url.absoluteString, "http://[::1]:18080/webui/admin/")
@@ -812,4 +826,75 @@ final class RuntimeContractTests: XCTestCase {
         }
     }
 
+    func testAccountExportsAreAttachmentsFromTheirOwnPage() throws {
+        func response(_ headers: [String: String]) -> URLResponse {
+            HTTPURLResponse(url: URL(string: "http://127.0.0.1:8080/webui/user/export_account")!, statusCode: 200,
+                            httpVersion: nil, headerFields: headers)!
+        }
+        XCTAssertTrue(BrowserDownloadSavePolicy.isAttachment(response(["Content-Disposition": "attachment; filename=login_1.json"])))
+        XCTAssertTrue(BrowserDownloadSavePolicy.isAttachment(response(["content-disposition": "Attachment"])))
+        XCTAssertFalse(BrowserDownloadSavePolicy.isAttachment(response(["Content-Disposition": "inline; filename=attachment"])))
+        XCTAssertFalse(BrowserDownloadSavePolicy.isAttachment(response([:])))
+        let blob = try XCTUnwrap(URL(string: "blob:http://127.0.0.1:8080/0b7f5f6e-1c0e-4d3c-8f3b-2f6a6f1f9f10"))
+        XCTAssertEqual(BrowserDownloadSavePolicy.blobOrigin(blob)?.port, 8080)
+        XCTAssertEqual(BrowserDownloadSavePolicy.blobOrigin(blob)?.host, "127.0.0.1")
+        XCTAssertNil(BrowserDownloadSavePolicy.blobOrigin(URL(string: "http://127.0.0.1:8080/")!))
+    }
+
+    @MainActor
+    func testServerPagesOpenInTheAppLanguage() throws {
+        _ = NSApplication.shared
+        let model = AppModel(arguments: [], resources: nil)
+        model.language = "ko"
+        let ready = try JSONDecoder().decode(RuntimeState.self, from: Data("""
+            {"phase":"ready","prepared":true,"management":{"running":true,"http_ready":true,"url":"http://127.0.0.1:43127"}}
+            """.utf8))
+        XCTAssertTrue(model.applyRuntimeState(ready, for: model.beginRuntimeStateRequest()))
+        defer { model.clearGoBrowsers() }
+        for (route, path) in [(BrowserRoute.serverSettings, "/webui/admin/"), (.accounts, "/webui/user/")] {
+            XCTAssertEqual(model.browser(route).initialRequest?.url?.absoluteString, "http://127.0.0.1:43127" + path + "?l=ko")
+        }
+    }
+
+    func testListenChoiceKeepsThePortAndCustomAddresses() {
+        for (address, scope) in [("127.0.0.1:8080", ListenScope.thisMac), ("localhost:9000", .thisMac), ("[::1]:8080", .thisMac),
+                                 ("0.0.0.0:8080", .network), (":8080", .network), ("[::]:8080", .network),
+                                 ("192.168.0.4:8080", .custom), ("", .custom), ("8080", .custom)] {
+            XCTAssertEqual(ListenScope(address: address), scope, address)
+        }
+        XCTAssertEqual(ListenScope.network.address(replacing: "127.0.0.1:9000"), "0.0.0.0:9000")
+        XCTAssertEqual(ListenScope.thisMac.address(replacing: "[::]:9000"), "127.0.0.1:9000")
+        XCTAssertEqual(ListenScope.network.address(replacing: "broken"), "0.0.0.0:8080")
+        XCTAssertEqual(ListenScope.custom.address(replacing: "192.168.0.4:8080"), "192.168.0.4:8080")
+    }
+
+    func testGameDataLanguagesAreTheConfigValuesOfThePhoneApps() throws {
+        XCTAssertEqual(GameDataLanguage.allCases.map(\.rawValue), ["ja,en,zh,ko", "ja", "en", "ko", "zh"])
+        XCTAssertEqual(GameDataLanguage.allCases.map { $0.title("ko") }, ["모든 언어", "일본어", "영어", "한국어", "중국어"])
+        let saved = try JSONDecoder().decode(RuntimeSettings.self, from: Data("""
+            {"language":"ko","auto_stop_minutes":0,"locales":"zh"}
+            """.utf8))
+        XCTAssertEqual(saved.locales.flatMap(GameDataLanguage.init), .zh)
+        XCTAssertNil(try JSONDecoder().decode(RuntimeSettings.self, from: Data("{\"locales\":null}".utf8)).locales)
+    }
+
+    func testAutomaticStopAcceptsWholeMinutesOnly() throws {
+        XCTAssertEqual(AutoStop.minutes(" 90 "), 90)
+        XCTAssertEqual(AutoStop.minutes("0"), 0)
+        XCTAssertEqual(AutoStop.minutes("10080"), 10080)
+        for value in ["", "-1", "1.5", "10081", "ten"] { XCTAssertNil(AutoStop.minutes(value), value) }
+        let state = try JSONDecoder().decode(RuntimeState.self, from: Data("""
+            {"server_running":true,"log_file":"/tmp/elichika.log","server":{"running":true,"auto_stop_minutes":30,"auto_stop_minutes_left":12}}
+            """.utf8))
+        XCTAssertEqual(state.server?.autoStopMinutes, 30)
+        XCTAssertEqual(state.server?.autoStopMinutesLeft, 12)
+        XCTAssertEqual(state.logFile, "/tmp/elichika.log")
+    }
+
+    func testClosingTheWindowKeepsOnlyARunningServerOrTaskAlive() throws {
+        for (json, expected) in [("{}", false), ("{\"busy\":true}", false), ("{\"prepared\":true}", false),
+                                 ("{\"prepared\":true,\"busy\":true}", true), ("{\"server_running\":true}", true)] {
+            XCTAssertEqual(try JSONDecoder().decode(RuntimeState.self, from: Data(json.utf8)).hasBackgroundWork, expected, json)
+        }
+    }
 }

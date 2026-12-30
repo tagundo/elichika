@@ -28,6 +28,10 @@ func FetchBootstrap(session *userdata.Session, req request.FetchBootstrapRequest
 		UserModelDiff: &session.UserModel,
 	}
 
+	// this can add presents, so it has to come before they are counted for the badge
+	user_member_guild.FetchUserInfoTriggerMemberGuildRankingShowResultRows(session,
+		&resp.UserInfoTrigger.UserInfoTriggerMemberGuildRankingShowResultRows)
+
 	for _, fetchType := range req.BootstrapFetchTypes.Slice {
 		switch fetchType {
 		case enum.BootstrapFetchTypeBanner:
@@ -60,9 +64,6 @@ func FetchBootstrap(session *userdata.Session, req request.FetchBootstrapRequest
 
 	status := user_subscription_status.GetUserSubsriptionStatus(session, 13001)
 	session.UserModel.UserSubscriptionStatusById.Set(status.SubscriptionMasterId, status)
-
-	user_member_guild.FetchUserInfoTriggerMemberGuildRankingShowResultRows(session,
-		&resp.UserInfoTrigger.UserInfoTriggerMemberGuildRankingShowResultRows)
 
 	marathon.FetchUserInfoTriggerEventMarathonShowResultRows(session,
 		&resp.UserInfoTrigger.UserInfoTriggerEventMarathonShowResultRows)

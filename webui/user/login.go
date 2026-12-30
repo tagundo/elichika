@@ -3,6 +3,7 @@ package user
 import (
 	"elichika/config"
 	"elichika/enum"
+	"elichika/i18n"
 	"elichika/nativeaccess"
 	"elichika/router"
 	"elichika/subsystem/user_authentication"
@@ -27,13 +28,13 @@ func Login(ctx *gin.Context) {
 
 	if session == nil {
 		resp.Error = &respString
-		*resp.Error = "User doesn't exist!"
+		*resp.Error = i18n.T(webui_utils.Lang(ctx), "User doesn't exist!")
 	} else if !nativeaccess.Authorized(ctx) && !user_authentication.CheckPassWord(session, userPassword) {
 		resp.Error = &respString
-		*resp.Error = "Wrong password!"
+		*resp.Error = i18n.T(webui_utils.Lang(ctx), "Wrong password!")
 	} else if !nativeaccess.Authorized(ctx) && session.UserStatus.TutorialPhase != enum.TutorialPhaseTutorialEnd {
 		resp.Error = &respString
-		*resp.Error = "Finish the tutorial (in game) first before using the WebUI!"
+		*resp.Error = i18n.T(webui_utils.Lang(ctx), "Finish the tutorial (in game) first before using the WebUI!")
 	} else {
 		// TODO: invalidating existing sessions is kinda annoying, maybe we can put it in the news instead?
 		// session.GenerateNewSessionKey()

@@ -44,6 +44,17 @@ network, configure the desired listening address and the Mac's reachable CDN
 URL. The Python editor and native control endpoints remain private loopback
 services.
 
+Settings offers this Mac only, other devices on the network, or a custom listening
+address. Devices that can reach the address can play, but the server's `/webui`
+pages (settings and accounts) answer 404 to every other device: the app starts the
+server with `ELICHIKA_WEBUI_LOCAL_ONLY=1`. While the server listens on a custom
+non-loopback address, the app opens those pages after the server is stopped.
+
+Settings also chooses which game-data languages the server loads (`locales` in
+`config.json`) while the server is stopped. It can stop the server after
+a chosen number of minutes. The session log is saved as `logs/elichika.log` in the
+data folder.
+
 The sidebar has separate, adjacent **Asset editing tools** and **3D model**
 items. They share one retained web editor, so switching keeps the loaded model,
 camera, pose, edits and file selection. The native sidebar replaces the duplicate
@@ -62,6 +73,10 @@ preview to share the width between file selection, the model and its controls.
 Both boundaries support left/right arrow keys. Home or **Default layout** in the
 file selection area restores both widths. macOS remembers the chosen widths
 across app launches independently of the private WebKit session.
+
+Closing the last window while the server or a task runs keeps the app in the Dock
+and says so once; its Dock menu can stop the server. With nothing running, closing
+the window quits the app.
 
 Quitting the app stops its owned Python runtime and Go child. It does not find
 or kill unrelated servers by executable name.
@@ -88,6 +103,9 @@ python3 macos/build/build_app.py --repo . --shared /tmp/elichika-shared \
 The source checkout must first contain initialized, ordered and deterministically
 generated game data as shown in the workflow. Build downloads are pinned by
 version and SHA-256; the packaged app performs no dependency installation.
+
+Without a Mac, [build/linux](build/linux/README.md) cross-builds the same app for review and lists what a Mac
+must still check.
 
 The workflow checks:
 

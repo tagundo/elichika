@@ -388,11 +388,12 @@ while true; do
             echo "7. Overwrite JP Client Dictionary"
             echo "8. GameBanana Modpage"
             echo "9. AyakaMods Modpage"
-            echo "10. camera live timeline replacer"
+            echo "10. camera live timeline replacer / MV timeline pack"
             echo "11. Costume clone"
             echo "12. Backup db"
             echo "13. Restore db"
             echo "14. Remove an installed MV"
+            echo "15. Make installed costumes work in both games (Android, iOS)"
                     echo "0. Back to Main Menu"
 
                 read -p "Enter your choice: " dev_option
@@ -479,6 +480,12 @@ while true; do
                         stop_server
                         python3 mv_song_remove.py
                         read -p "Press Enter to continue..." _dummy_mv_remove
+                        ;;
+                    15)
+                        clear
+                        stop_server
+                        python3 costume_installed.py
+                        read -p "Press Enter to continue..." _dummy_costume_games
                         ;;
                     0)
                         break

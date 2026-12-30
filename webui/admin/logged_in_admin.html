@@ -1,6 +1,6 @@
 <html>
 <head><meta name="viewport" content="width=device-width, initial-scale=1" charset="utf-8"/><link rel="stylesheet" href="/webui/webui.css"/></head>
-<body onload="check_login()">
+<body onload="check_login()" data-request-failed="{{ T .lang "The request failed (code %d). Check that the server is running and try again." }}">
     <div>
         <button onclick="window.location.replace('/webui/admin' + window.location.search)">{{ T .lang "Return to main menu" }}</button>
         <label>{{ T .lang "Language" }}</label>
@@ -27,12 +27,17 @@
         // if there is a session then use it
         var session = sessionStorage.getItem("admin_session_key")
         if (session == null) {
-            window.location.replace("/webui/admin/login")
+            window.location.replace("/webui/admin/login" + window.location.search)
         }
     }
 
     function clear_login_data() {
         sessionStorage.removeItem("admin_session_key")
+    }
+
+    // the text for an answer that is not a result of the server (it is stopped, restarting or failed)
+    function request_failed(status) {
+        return (document.body.dataset.requestFailed || "The request failed (code %d).").replace("%d", status)
     }
 
     // switch the WebUI language by reloading with ?l=; sub-pages and the server
@@ -69,6 +74,8 @@
         } else {
             formData = new FormData()
         }
+        // the server answers in the language of the page only if it gets the ?l= of the page
+        if (!submitTo.includes("?")) submitTo += window.location.search
         change_disable_state(true)
         formData.append("admin_session_key", sessionStorage.getItem("admin_session_key"))
         var req = new XMLHttpRequest()
@@ -84,12 +91,12 @@
                     if (resp.error != null) {
                         clear_login_data()
                         alert(resp.error)
-                        window.location.replace("/webui/admin/login")
+                        window.location.replace("/webui/admin/login" + window.location.search)
                     } else {
                         alert(resp.response)
                         if (callback != null) {
                             change_disable_state(false)
-                            callback()
+                            callback(resp)
                         } else {
                             change_disable_state(false)
                         }
@@ -97,8 +104,8 @@
                 } else {
                     // no clear response from server
                     clear_login_data()
-                    alert("unexpected error, status: " + req.status)
-                    window.location.replace("/webui/admin/login")
+                    alert(request_failed(req.status))
+                    window.location.replace("/webui/admin/login" + window.location.search)
                 }
             }
         } else { // file, use this hack so there's a save dialog
@@ -148,8 +155,8 @@
                 } else {
                     // no clear response from server
                     clear_login_data()
-                    alert("unexpected error, status: " + req.status)
-                    window.location.replace("/webui/admin/login")
+                    alert(request_failed(req.status))
+                    window.location.replace("/webui/admin/login" + window.location.search)
                 }
             }
         }

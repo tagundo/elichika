@@ -16,6 +16,23 @@ from adminui import addon_files as upload
 from adminui.tools import installers
 
 
+class ViewerLibraryTests(unittest.TestCase):
+    def test_viewer_exports_in_selected_library_keep_legacy_precedence(self):
+        with tempfile.TemporaryDirectory() as library, patch.dict(os.environ, SUKUSTA_DIR=library), \
+                patch.object(installers, "running_on_android", return_value=False):
+            saved = Path(library, "mods", "from-3d-viewer.zip")
+            previous = Path(library, "suit", saved.name)
+            saved.parent.mkdir()
+            saved.write_bytes(b"viewer")
+            self.assertEqual(installers._locate("costume", saved.name), str(saved))
+            self.assertNotIn(str(saved.parent), installers._candidate_dirs("live"))
+            previous.parent.mkdir()
+            previous.write_bytes(b"legacy")
+            self.assertEqual(installers._locate("costume", saved.name), str(previous))
+            self.assertEqual(saved.read_bytes(), b"viewer")
+            self.assertEqual(previous.read_bytes(), b"legacy")
+
+
 class Bytes(io.BytesIO):
     def __init__(self, value):
         super().__init__(value)
@@ -46,7 +63,8 @@ def request(name="chosen.zip", data=b"tiny file bytes", tool="install_live"):
         headers[key] = value
     token = upload._BATCHES.issue(tool, [(name, len(data))])
     return types.SimpleNamespace(path="/api/addon-files/" + tool + "?name=" + quote(name, safe="") + "&batch=" + token + "&index=0",
-                                 headers=headers, rfile=Bytes(data), connection=Connection(), close_connection=False)
+                                 headers=headers, rfile=Bytes(data), connection=Connection(), close_connection=False,
+                                 server=types.SimpleNamespace(server_address=("127.0.0.1", 8770)))
 
 
 def metadata(files, tool="install_live"):
@@ -56,7 +74,8 @@ def metadata(files, tool="install_live"):
                        ("Content-Type", "application/json"), ("Content-Length", str(len(data)))):
         headers[key] = value
     return types.SimpleNamespace(path="/api/addon-files/" + tool + "/batch",
-                                 headers=headers, rfile=Bytes(data), connection=Connection(), close_connection=False)
+                                 headers=headers, rfile=Bytes(data), connection=Connection(), close_connection=False,
+                                 server=types.SimpleNamespace(server_address=("127.0.0.1", 8770)))
 
 
 def rebind(handler, tool="install_live", *, name=None, size=None, token=None, index=0):
@@ -420,7 +439,7 @@ class HandlerTests(unittest.TestCase):
         chosen = request(); chosen.headers.replace_header("Origin", "http://other.example")
         handler.__dict__.update(chosen.__dict__)
         responses = []
-        handler._send_json = lambda value, status=200: responses.append((status, value))
+        handler._send_bytes = lambda data, content_type, status=200: responses.append((status, data))
         handler.do_POST()
         self.assertEqual(responses[0][0], 403)
         self.assertEqual(handler.rfile.read_sizes, [])

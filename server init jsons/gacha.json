@@ -388,5 +388,88 @@
 			}
 		],
 		"gacha_draw_stepup": null
+	},
+	{
+		"gacha_master_id": 20009,
+		"gacha_groups": [100, 200, 300, 101, 201, 301, 102, 202, 302],
+		"gacha_type": 1,
+		"gacha_draw_type": 1,
+		"title": {
+			"dot_under_text": "k.item_name_9000"
+		},
+		"banner_image_asset": {
+			"v": "lc?"
+		},
+		"is_time_limited": true,
+		"end_at": 11688108400,
+		"point_master_id": null,
+		"point_exchange_expire_at": null,
+		"appeal_at": 1924873200,
+		"notice_id": 2000900,
+		"appeal_view": 3,
+		"gacha_appeals": [
+			{
+				"card_master_id": 100013001,
+				"appearance_type": 1,
+				"main_image_asset": {
+					"v": "|<h"
+				},
+				"sub_image_asset": {
+					"v": null
+				},
+				"text_image_asset": {
+					"v": "1.|"
+				}
+			}
+		],
+		"gacha_draws": [
+			{
+				"gacha_draw_master_id": 200090,
+				"recover_type": 1,
+				"recover_at": null,
+				"draw_count": 1,
+				"gacha_payment_type": 3,
+				"gacha_payment_master_id": 9000,
+				"gacha_payment_amount": 1,
+				"gacha_point_amount": 0,
+				"description": null,
+				"is_bonus": false,
+				"bonus_appeal_text": null,
+				"retry_count": null,
+				"gacha_retry_master_rows": [],
+				"daily_limit": 0,
+				"daily_interval": 1,
+				"term_limit": 0,
+				"remain_day_count": null,
+				"remain_term_count": null,
+				"performance_id": 1,
+				"is_subscription": false,
+				"guarantees": []
+			},
+			{
+				"gacha_draw_master_id": 200091,
+				"recover_type": 1,
+				"recover_at": null,
+				"draw_count": 10,
+				"gacha_payment_type": 3,
+				"gacha_payment_master_id": 9000,
+				"gacha_payment_amount": 10,
+				"gacha_point_amount": 0,
+				"description": null,
+				"is_bonus": false,
+				"bonus_appeal_text": null,
+				"retry_count": null,
+				"gacha_retry_master_rows": [],
+				"daily_limit": 0,
+				"daily_interval": 1,
+				"term_limit": 0,
+				"remain_day_count": null,
+				"remain_term_count": null,
+				"performance_id": 1,
+				"is_subscription": false,
+				"guarantees": []
+			}
+		],
+		"gacha_draw_stepup": null
 	}
 ]

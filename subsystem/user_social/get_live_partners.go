@@ -22,8 +22,8 @@ func GetLivePartners(session *userdata.Session) response.FetchLiveParntersRespon
 
 	resp.PartnerSelectState.FriendCount = int32(len(partnerUserIds))
 	if resp.PartnerSelectState.FriendCount < LivePartnerFriendLimit {
-		// add random people if not enough friend
-		partnerUserIds = append(partnerUserIds, GetRecommendedUserIds(session)...)
+		// add random people if not enough friend, a player with an open request can be one of them
+		partnerUserIds = append(partnerUserIds, GetRecommendedUserIds(session, partnerUserIds)...)
 	}
 	for _, partnerId := range partnerUserIds {
 		resp.PartnerSelectState.LivePartners.Append(GetLivePartner(session, partnerId))

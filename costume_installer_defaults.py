@@ -3,6 +3,42 @@
 Keep lookup data independent from the interactive legacy installer. App
 runtimes may ship bytecode only, without readable Python source files.
 """
+from addon_zip import NO_SETTINGS, AddonError, checked, choice, number, text, whole
+from character_names import CHARACTERS
+
+# What the text of a costume ZIP can set, with the value of what it leaves out. The *_ios files belong to a ZIP
+# for both platforms; installers from before those ignore them.
+COSTUME_NAMES = ("costume_name_en", "costume_name_ko", "costume_name_zh", "costume_name_ja", "costume_description")
+COSTUME_FILES = ("costume_file", "costume_facedynamic_file", "rina_unmask_costume_file", "thumbnail_file",
+                 "costume_file_ios", "costume_facedynamic_file_ios", "rina_unmask_costume_file_ios")
+COSTUME_DEFAULTS = {**dict.fromkeys(COSTUME_NAMES + COSTUME_FILES, ""),
+                    **dict.fromkeys(("chara_id", "chara_id_append", "id_costume", "id_trade_product"))}
+
+
+def _member(values):
+    """The member: a number as the extension of the costume file comes before chara_id."""
+    extension = str(values["costume_file"]).rpartition(".")[2]
+    return extension if extension.isdigit() else values["chara_id"]
+
+
+def unused_costume_files(values):
+    """Only a costume for Rina has a second model, and iOS files belong to a ZIP for both platforms. Lines left in
+    from a template must not stop the installation."""
+    return [name for name in ("rina_unmask_costume_file", "rina_unmask_costume_file_ios")
+            if whole(_member(values)) != 209 or name.endswith("_ios") and not values["costume_file_ios"]]
+
+
+def costume_settings(values):
+    """The settings of a costume ZIP, checked and as they are written; a wrong one stops the server at its start."""
+    values = checked({**values, "chara_id": _member(values)}, {
+        **dict.fromkeys(COSTUME_NAMES, text), "chara_id": choice(*CHARACTERS, optional=True),
+        "chara_id_append": choice(*CHARACTERS, optional=True), "id_costume": number(1, optional=True),
+        "id_trade_product": number(optional=True)})
+    for field in ("chara_id", *(("rina_unmask_costume_file",) if values["chara_id"] == 209 else ())):
+        if not values[field]:
+            raise AddonError(NO_SETTINGS, field=field)
+    return values
+
 
 DEFAULT_THUMBNAILS = {1: 'Y0',
  2: 'y{',

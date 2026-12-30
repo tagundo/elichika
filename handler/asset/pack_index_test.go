@@ -1,8 +1,10 @@
 package asset
 
 import (
+	"elichika/assetdata"
 	"elichika/config"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,6 +96,96 @@ func TestLinkedIOSPacksServeOfflineAndMissingNameIsNotSubstituted(t *testing.T) 
 	}
 	if transport.calls != 0 {
 		t.Fatalf("offline local serving contacted upstream %d times", transport.calls)
+	}
+}
+
+// Songs, cards and tower pictures installed by earlier versions, in the layout of the apps.
+func TestPacksOfEarlierInstallersAreServed(t *testing.T) {
+	root := isolatedPackLookup(t)
+	oldRoot := config.RootPath
+	config.RootPath = t.TempDir() + "/"
+	t.Cleanup(func() { config.RootPath = oldRoot })
+	httpClient = &http.Client{Transport: &offlinePackTransport{}}
+	sources := map[string]string{
+		"song":    filepath.Join(config.StaticDataPath, "assets", "song"),
+		"0_tower": filepath.Join(config.RootPath, "encrypted_data/files/files/pkg0/0_tower"),
+		"flat":    filepath.Join(config.StaticDataPath, "flat"),
+	}
+	for name, path := range sources {
+		writePack(t, path, "mod "+name)
+	}
+	get := func(name string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest("GET", "http://127.0.0.1:8080/static/"+name, nil)
+		ctx.Params = gin.Params{{Key: "fileName", Value: "/" + name}}
+		staticWhole(ctx)
+		return response
+	}
+	for name, path := range sources {
+		for turn := 0; turn < 2; turn++ { // from its old place, then from the pack folder
+			if response := get(name); response.Code != http.StatusOK || response.Body.String() != "mod "+name {
+				t.Fatalf("%s: status=%d body=%q", name, response.Code, response.Body.String())
+			}
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) || !regularPackFile(filepath.Join(*root, name)) {
+			t.Fatalf("%s was not moved into the pack folder: %v", name, err)
+		}
+	}
+	// A pack folder that cannot be written to must not hide the file
+	writePack(t, filepath.Join(config.StaticDataPath, "assets", "late"), "mod late")
+	blocked := filepath.Join(t.TempDir(), "file")
+	writePack(t, blocked, "no folder")
+	*root = blocked
+	if response := get("late"); response.Code != http.StatusOK || response.Body.String() != "mod late" {
+		t.Fatalf("late: status=%d body=%q", response.Code, response.Body.String())
+	}
+}
+
+type answerTransport struct {
+	body   string
+	length int64
+}
+
+func (transport *answerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, ContentLength: transport.length, Header: http.Header{},
+		Body: io.NopCloser(strings.NewReader(transport.body)), Request: request}, nil
+}
+
+// A hotel network answers every address with its login page and status 200.
+func TestAnAnswerOfAnotherSizeIsNotStored(t *testing.T) {
+	root := isolatedPackLookup(t)
+	oldPack, oldMetapack := assetdata.Pack, assetdata.Metapack
+	assetdata.Pack = map[string]*assetdata.PackType{"aaaa01": {PackName: "aaaa01", FileSize: 9}}
+	assetdata.Metapack = map[string]*assetdata.MetapackType{"meta01": {MetapackName: "meta01", FileSize: 9}}
+	t.Cleanup(func() { assetdata.Pack, assetdata.Metapack = oldPack, oldMetapack })
+	page := "<html>Please log in</html>"
+	for _, name := range []string{"aaaa01", "meta01"} {
+		for _, answer := range []answerTransport{{page, int64(len(page))}, {page, -1}, {"short", 5}, {"short", -1}} {
+			httpClient = &http.Client{Transport: &answer}
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest("GET", "http://127.0.0.1:8080/static/"+name, nil)
+			ctx.Params = gin.Params{{Key: "fileName", Value: "/" + name}}
+			staticWhole(ctx)
+			ctx.Writer.WriteHeaderNow()
+			if answer.length >= 0 && response.Code != http.StatusBadGateway {
+				t.Fatalf("%s %+v: status=%d", name, answer, response.Code)
+			}
+			if err := downloadPack(name, packPath(name), nil); err == nil || !strings.Contains(err.Error(), "instead of 9") {
+				t.Fatalf("%s %+v: download: %v", name, answer, err)
+			}
+			if entries, err := os.ReadDir(*root); err != nil || len(entries) != 0 {
+				t.Fatalf("%s %+v: stored %v %v", name, answer, entries, err)
+			}
+		}
+		httpClient = &http.Client{Transport: &answerTransport{"the right", -1}}
+		if err := downloadPack(name, packPath(name), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(packPath(name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

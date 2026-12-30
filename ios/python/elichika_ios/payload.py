@@ -61,6 +61,7 @@ def _available_memory_budget(limit):
 def install_payload(resources: Path, data: Path, progress=lambda *_: None, *, reset=False, memory_budget_bytes=None, cancelled=lambda: False) -> dict:
     import payload_db_upgrade
     import payload_revision
+    import sifac_install
     from database_maintenance import guard
 
     resources, data = resources.resolve(strict=True), data.resolve(strict=True)
@@ -87,6 +88,7 @@ def install_payload(resources: Path, data: Path, progress=lambda *_: None, *, re
         assert_safe_to_start(data)
         report("recovering", 0, 1)
         payload_db_upgrade.recover_upgrade(data, progress=engine_progress)
+        sifac_install.recover(data)
         decision = payload_revision.decide(data, manifest, reset=reset)
         if decision["action"] == "skip":
             report("same_data", 1, 1)

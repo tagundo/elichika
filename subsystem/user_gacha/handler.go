@@ -1,6 +1,7 @@
 package user_gacha
 
 import (
+	"elichika/enum"
 	"elichika/gamedata"
 	"elichika/serverdata"
 	"elichika/userdata"
@@ -32,6 +33,10 @@ func GuaranteedNewCard(ctx *gin.Context, gachaGuarantee *serverdata.GachaGuarant
 		for _, id := range userCards {
 			cardSet[id] = true
 		}
+		// the cards that were drawn earlier in this request are not in the database yet
+		for _, card := range session.UserModel.UserCardByCardId.Map {
+			cardSet[card.CardMasterId] = true
+		}
 		for _, card := range cardPool {
 			_, have := cardSet[card.CardMasterId]
 			if !have {
@@ -48,6 +53,11 @@ func GuaranteedNewCard(ctx *gin.Context, gachaGuarantee *serverdata.GachaGuarant
 		for _, id := range userCards {
 			cardSet[id] = true
 		}
+		for _, card := range session.UserModel.UserCardByCardId.Map {
+			if card.Grade >= enum.CardMaxGrade {
+				cardSet[card.CardMasterId] = true
+			}
+		}
 		for _, card := range cardPool {
 			_, have := cardSet[card.CardMasterId]
 			if !have {
@@ -58,18 +68,21 @@ func GuaranteedNewCard(ctx *gin.Context, gachaGuarantee *serverdata.GachaGuarant
 	return ChooseRandomCard(gamedata, newCards)
 }
 
+func getCardsInSet(cardPool []serverdata.GachaCard, gachaGuarantee *serverdata.GachaGuarantee) []serverdata.GachaCard {
+	availableCards := []serverdata.GachaCard{}
+	for _, card := range cardPool {
+		if gachaGuarantee.GuaranteedCardSet[card.CardMasterId] {
+			availableCards = append(availableCards, card)
+		}
+	}
+	return availableCards
+}
+
 func GuaranteedCardSet(ctx *gin.Context, gachaGuarantee *serverdata.GachaGuarantee) int32 {
 	cardPool := ctx.MustGet("gacha_card_pool").([]serverdata.GachaCard)
 	// use SQL to get card from the set
 	gamedata := ctx.MustGet("gamedata").(*gamedata.Gamedata)
-	cardSet := gachaGuarantee.GuaranteedCardSet
-	availableCards := []serverdata.GachaCard{}
-	for _, card := range cardPool {
-		if cardSet[card.CardMasterId] {
-			availableCards = append(availableCards, card)
-		}
-	}
-	return ChooseRandomCard(gamedata, availableCards)
+	return ChooseRandomCard(gamedata, getCardsInSet(cardPool, gachaGuarantee))
 }
 
 func init() {

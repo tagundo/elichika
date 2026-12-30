@@ -9,6 +9,26 @@ class StorageContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = (Path(__file__).resolve().parents[1] / "ElichikaHost.mm").read_text()
 
+    def test_provider_failures_are_distinct_from_cancellation(self):
+        source = self.source
+        offer = source[source.index('- (void)offerDownload:'):source.index('- (void)download:(WKDownload *)')]
+        self.assertIn('error.code==2 && [error.domain isEqual:@"ElichikaDocument"]', offer)
+        picker = source[source.index('@implementation ELDocumentTransaction'):]
+        self.assertNotIn('documentPickerWasCancelled:nil', picker)
+        self.assertEqual(picker.count('if (_completed || _copying) return;'), 2)
+        self.assertIn('paths.count!=i+1', picker)
+        self.assertIn('error:&coordinationError byAccessor:', picker)
+        self.assertIn('replaced=[NSFileManager.defaultManager replaceItemAtURL:', picker)
+        self.assertIn('writeError ?: coordinationError', picker)
+        self.assertIn('return replaced && !failure;', picker)
+
+    def test_document_errors_use_existing_language_selection(self):
+        messages = re.findall(r'errorWithDomain:@"ElichikaDocument" code:\d+ userInfo:@\{NSLocalizedDescriptionKey:([^}]+)', self.source)
+        self.assertGreaterEqual(len(messages), 13)
+        for message in messages:
+            self.assertTrue(message.startswith("ELButtonText("), message)
+            self.assertEqual(len(re.findall(r'@"[^"]+"', message)), 4, message)
+
     def test_packs_and_imports_are_explicit_documents_configuration(self):
         self.assertRegex(self.source, r'NSString \*library=\[documentsRoot stringByAppendingPathComponent:@"Elichika"\]')
         for variable, component, key in (("packs", "packs", "packs_root"), ("imports", "imports", "imports_root")):

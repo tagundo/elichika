@@ -40,7 +40,7 @@ internal object HeaderLayoutNativeQa {
         lateinit var tabViews: List<View>
         lateinit var tabObjects: List<TabLayout.Tab>
         lateinit var labels: List<CharSequence?>
-        val labelIds = listOf(R.string.tab_console, R.string.tab_webui, R.string.tab_user,
+        val labelIds = listOf(R.string.tab_console, R.string.tab_user, R.string.tab_webui,
             R.string.tab_dev, R.string.tab_mod, R.string.tab_model, R.string.tab_mv)
         var selected = 0
         var originalWidth = 0

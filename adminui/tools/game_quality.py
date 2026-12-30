@@ -31,13 +31,13 @@ def run_game_quality(job, params):
     from adminui import serverctl
     module = _module()
     plan = module.plan_change(_root(), params)
-    if job.cancel_event.is_set():
+    if job.should_stop():
         return "Game quality changes were cancelled before saving."
     if plan["updates"]:
         # JobManager already owns the complete maintenance/lifecycle lease.
         # Restart only a server which was running; an idle server stays off.
         with installation_server(job.log, stop=True, restart=serverctl._controller is not None):
-            if job.cancel_event.is_set():
+            if job.should_stop():
                 return "Game quality changes were cancelled before saving."
             result = module.commit_change(plan)
     else:

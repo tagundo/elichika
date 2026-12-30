@@ -22,21 +22,29 @@ func FetchMemberGuildRankingYear(session *userdata.Session, viewYear int32) clie
 	memberGuildRanking := client.MemberGuildRanking{
 		ViewYear: viewYear,
 	}
+	ids := []int32{}
 	for id := int32(1); id <= lastId; id++ {
 		year := GetMemberGuildIdYear(session, id)
 		if year < viewYear {
 			memberGuildRanking.PreviousYear = generic.NewNullable(year)
 			continue
 		} else if year == viewYear {
-			ranking := FetchMemberGuildRankingOneTerm(session, id)
-			if (id != lastId) && (ranking.Channels.Size() > 10) { // if not last then truncate to 10 channels
-				ranking.Channels.Slice = ranking.Channels.Slice[0:10]
-			}
-			memberGuildRanking.MemberGuildRankingList.Append(ranking)
+			ids = append(ids, id)
 		} else {
 			memberGuildRanking.NextYear = generic.NewNullable(year)
 			break
 		}
+	}
+	if len(ids) == 0 {
+		return memberGuildRanking
+	}
+	totalPoints := getChannelTotalPoints(session, ids[0], ids[len(ids)-1])
+	for _, id := range ids {
+		ranking := getMemberGuildRankingOneTerm(session, id, totalPoints[id])
+		if (id != lastId) && (ranking.Channels.Size() > 10) { // if not last then truncate to 10 channels
+			ranking.Channels.Slice = ranking.Channels.Slice[0:10]
+		}
+		memberGuildRanking.MemberGuildRankingList.Append(ranking)
 	}
 	return memberGuildRanking
 }

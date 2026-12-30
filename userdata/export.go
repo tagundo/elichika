@@ -1,12 +1,10 @@
 package userdata
 
 import (
-	"elichika/config"
 	"elichika/subsystem/managedcredential"
 	"elichika/userdata/database"
 	"elichika/utils"
 
-	"fmt"
 	"os"
 	"reflect"
 
@@ -16,15 +14,11 @@ import (
 // export to .db one user
 
 func (session *Session) ExportDb() []byte {
-	fileName := fmt.Sprintf(config.RootPath+"backup_%d.db", session.UserId)
-	os.Remove(fileName) // remove dirty data if any
+	fileName := writeTemporaryDatabase(session.UserId, nil)
+	defer os.Remove(fileName)
 	engine, err := xorm.NewEngine("sqlite", fileName)
-	defer engine.Close()
 	utils.CheckErr(err)
-	defer func() {
-		err := os.Remove(fileName)
-		utils.CheckErr(err)
-	}()
+	defer engine.Close()
 	engine.SetMaxOpenConns(1)
 	engine.SetMaxIdleConns(1)
 	database.InitTables(engine)
@@ -34,8 +28,9 @@ func (session *Session) ExportDb() []byte {
 	err = writeSession.Begin()
 	utils.CheckErr(err)
 	for table, inter := range database.UserDataTableNameToInterface {
-		if table == "u_friend_status" || table == "u_member_guild_daily_coop_point" || table == "u_authentication" || table == managedcredential.Table {
+		if table == "u_friend_status" || table == "u_member_guild_daily_coop_point" || table == "u_authentication" || table == "u_pass_word" || table == managedcredential.Table {
 			// do not extract this info as it is server side only, and importing friend connection lead to bad data
+			// the login is not imported either, and it should not be in a file that might be shared
 			continue
 		}
 		rows := reflect.New(reflect.SliceOf(reflect.TypeOf(inter)))
@@ -48,9 +43,9 @@ func (session *Session) ExportDb() []byte {
 			utils.CheckErr(err)
 		}
 	}
-	writeSession.Commit()
-	writeSession.Close()
-	engine.Close()
+	utils.CheckErr(writeSession.Commit())
+	utils.CheckErr(writeSession.Close())
+	utils.CheckErr(engine.Close())
 	bytes, err := os.ReadFile(fileName)
 	utils.CheckErr(err)
 	return bytes

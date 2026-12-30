@@ -22,6 +22,8 @@ var (
 	// can be used if the server sided tasks are somehow in a bad state
 	// this will almost certainly disrupt on-going events
 	resetServer bool
+	// tables that a reset leaves alone
+	keptTables = map[string]bool{}
 )
 
 func addTable(tableName string, structure interface{}, initializer Initializer) {
@@ -64,7 +66,7 @@ func isTableEmpty(tableName string) bool {
 func InitTables() {
 	initializers := []Initializer{}
 	for tableName := range serverstateTableNameToInterface {
-		newOrEmpty := createTable(tableName, serverstateTableNameToInterface[tableName], resetServer)
+		newOrEmpty := createTable(tableName, serverstateTableNameToInterface[tableName], resetServer && !keptTables[tableName])
 		newOrEmpty = newOrEmpty || isTableEmpty(tableName)
 		if newOrEmpty {
 			initializers = append(initializers, serverstateTableNameToInitializer[tableName])

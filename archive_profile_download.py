@@ -49,6 +49,10 @@ class DownloadError(Exception):
     """Human-readable failure without remote response bodies or credentials."""
 
 
+class StorageError(DownloadError):
+    """Abort the job on local storage failures."""
+
+
 class RangeUnsupported(DownloadError):
     """The public host returned a whole object to a range request."""
 
@@ -136,6 +140,13 @@ class _KeptResponse:
 
     def read(self, amount=-1):
         block = self._response.read() if amount is None or amount < 0 else self._response.read(amount)
+        if not block or self._response.isclosed():
+            self._complete = True
+        return block
+
+    def read1(self, amount):
+        # Yield a small arriving block promptly so the slow-link check can run.
+        block = getattr(self._response, "read1", self._response.read)(amount)
         if not block or self._response.isclosed():
             self._complete = True
         return block
@@ -401,21 +412,46 @@ class Progress:
             time.sleep(min(.1, max(0, until - time.monotonic())))
 
 
-def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=None, label="catalog", attempts=4, compact=None):
-    """Write only validated complete responses; retries reset the private temp."""
+def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=None, label="catalog", attempts=4, compact=None, resume=False):
+    """Use a private temporary file. Only opt-in pinned whole files may retain a partial prefix."""
+    if resume:
+        require(compact is None and size == maximum and whole(size) and size > 0 and digest(sha256),
+                "A resumable object needs a pinned length and SHA-256.")
     check_public_url(url)
     for attempt in range(attempts):
         progress.check()
         pause = min(8, 2 ** attempt)
+        offset = 0
+        if resume:
+            offset = output.seek(0, os.SEEK_END)
+            if offset >= size:
+                if offset == size:
+                    output.seek(0)
+                    if hashlib.file_digest(output, "sha256").hexdigest() == sha256:
+                        progress.position(size)
+                        return size
+                output.seek(0)
+                output.truncate()
+                offset = 0
+            progress.position(offset)
         try:
-            if compact is None:
+            if offset:
+                opened = http.open_range(url, offset, size - 1)
+            elif compact is None:
                 opened = http.open(url)
             else:
                 last = compact.offset + compact.size - 1
                 opened = http.open_range(url, compact.offset, last)
             with opened as response:
                 status = response.status
-                if compact is None:
+                if offset and status == 206:
+                    expected = f"bytes {offset}-{size - 1}/{size}"
+                    if response.headers.get("Content-Range", "").strip() != expected:
+                        # Never append an ambiguous range.
+                        raise ConnectionError("unexpected resume range")
+                elif compact is None:
+                    # A 200 response ignored Range. Validate headers before replacing the prefix.
+                    offset = 0
                     require(status == 200, f"{label}: expected a complete HTTP 200 response, received {status}.")
                 else:
                     if status == 200:
@@ -427,18 +463,31 @@ def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=N
                 length = response.headers.get("Content-Length")
                 require(length is None or (length.isdigit() and int(length) <= maximum), f"{label}: response length exceeds its limit.")
                 if size is not None:
-                    require(length is None or int(length) == size, f"{label}: response length differs from the published size.")
+                    require(length is None or int(length) == size - offset, f"{label}: response length differs from the published size.")
                 sha, checksum, count = hashlib.sha256(), hashlib.md5(), 0
                 try:
                     output.seek(0)
-                    output.truncate()
+                    if offset:
+                        while count < offset:
+                            progress.check()
+                            block = output.read(min(CHUNK, offset - count))
+                            require(block, f"{label}: missing local prefix.")
+                            sha.update(block)
+                            checksum.update(block)
+                            count += len(block)
+                    else:
+                        output.truncate()
+                    if resume:
+                        progress.position(count)
                 except OSError as error:
-                    raise DownloadError(f"{label}: temporary file reset failed ({error.strerror or type(error).__name__}).") from None
+                    raise StorageError(f"{label}: temporary file reset failed ({error.strerror or type(error).__name__}).") from None
                 deadline = time.monotonic() + 1800
+                window_start, window_bytes = deadline - 1800, count
+                read_block = getattr(response, "read1", response.read) if resume else response.read
                 while True:
                     progress.check()
                     require(time.monotonic() < deadline, f"{label}: complete transfer exceeded 30 minutes.")
-                    block = response.read(min(CHUNK, maximum - count + 1))
+                    block = read_block(min(CHUNK, maximum - count + 1))
                     if not block:
                         break
                     count += len(block)
@@ -446,10 +495,25 @@ def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=N
                     try:
                         output.write(block)
                     except OSError as error:
-                        raise DownloadError(f"{label}: temporary asset write failed ({error.strerror or type(error).__name__}).") from None
+                        raise StorageError(f"{label}: temporary asset write failed ({error.strerror or type(error).__name__}).") from None
                     sha.update(block)
                     checksum.update(block)
-                    progress.update(add={"transferred_bytes": len(block)}, current=label)
+                    if resume:
+                        progress.position(count)
+                        now = time.monotonic()
+                        if now - window_start >= 45 and count < size:
+                            if count - window_bytes < 8192 * (now - window_start):
+                                raise TimeoutError("slow Archive transfer")
+                            window_start, window_bytes = now, count
+                    else:
+                        progress.update(add={"transferred_bytes": len(block)}, current=label)
+                if resume and count < size:
+                    raise ConnectionError("incomplete Archive transfer")
+                if resume and sha.hexdigest() != sha256:
+                    output.seek(0)
+                    output.truncate()
+                    progress.position(0)
+                    raise ConnectionError("SHA-256 mismatch, restarting from zero")
                 require(size is None or count == size, f"{label}: received {count} bytes; expected {size}.")
                 require(sha256 is None or sha.hexdigest() == sha256, f"{label}: SHA256 verification failed.")
                 require(md5 is None or checksum.hexdigest() == md5, f"{label}: MD5 verification failed.")
@@ -457,15 +521,22 @@ def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=N
                     output.flush()
                     os.fsync(output.fileno())
                 except OSError as error:
-                    raise DownloadError(f"{label}: temporary asset save failed ({error.strerror or type(error).__name__}).") from None
+                    raise StorageError(f"{label}: temporary asset save failed ({error.strerror or type(error).__name__}).") from None
                 return count
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504):
+            if resume and offset and error.code == 416:
+                output.seek(0)
+                output.truncate()
+                progress.position(0)
+            elif error.code not in (429, 500, 502, 503, 504):
                 raise DownloadError(f"{label}: archive.org returned HTTP {error.code}.") from None
-            retry = error.headers.get("Retry-After", "")
+            reason_text = f"HTTP {error.code}"
+            retry = (error.headers or {}).get("Retry-After", "")
+            error.close()
             if retry.isdigit():
                 pause = min(60, max(pause, int(retry)))
         except (OSError, urllib.error.URLError, TimeoutError, HTTPException) as error:
+            reason_text = type(error).__name__
             if attempt + 1 == attempts:
                 reason = getattr(error, "reason", error)
                 detail = getattr(reason, "strerror", None) or str(reason) or type(reason).__name__
@@ -473,6 +544,8 @@ def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=N
                 raise DownloadError(f"{label}: archive.org download failed after {attempts} attempts ({type(error).__name__}: {detail}).") from None
         if attempt + 1 == attempts:
             raise DownloadError(f"{label}: archive.org remained unavailable after {attempts} attempts.")
+        if resume:
+            progress.retry(attempt + 2, attempts, pause, reason_text)
         progress.wait(pause)
 
 
@@ -910,6 +983,16 @@ def save_metadata(packs, root_fd, fetched):
                 pass  # Reuse always verifies the cache again.
 
 
+def remove_stopped_downloads(packs, age=3600):
+    """Delete the working folders of downloads that were ended with the app; a running one still writes to its files."""
+    for folder in Path(packs).glob(".elichika-download-*"):
+        try:
+            if not folder.is_symlink() and max(path.stat().st_mtime for path in (folder, *folder.iterdir())) < time.time() - age:
+                shutil.rmtree(folder)
+        except OSError:
+            pass  # another download has just finished and removed it
+
+
 def _download(source, packs, *, region="gl", platform="android", language="all", workers=DEFAULT_WORKERS, progress=None, cancelled=None, http=None,
               static_packs=None, required_names=None):
     """Download selected verified originals. Valid completed files resume across calls.
@@ -932,6 +1015,7 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
         static_packs = None
     packs.mkdir(parents=True, exist_ok=True)
     with pack_destination(packs) as (packs, root_fd):
+        remove_stopped_downloads(packs)
         with tempfile.TemporaryDirectory(prefix=".elichika-download-", dir=packs) as temporary:
             work = Path(temporary)
             db = sqlite3.connect(work / "selection.sqlite3")
@@ -979,7 +1063,8 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                     canonical = name if root_fd is not None else packs / name
                     if not (served_regular(canonical, root_fd=root_fd) or
                             (alternate is not None and served_regular(alternate)) or
-                            (static_packs is not None and served_regular(static_packs / name))):
+                            (static_packs is not None and (served_regular(static_packs / name) or
+                             served_regular(static_packs / "assets" / name)))):  # songs and cards of earlier installers
                         missing.append(name)
                 for pack, parent in compact.values():
                     if parent is None and not available(pack.name, pack.size, pack.sha256) and not available(

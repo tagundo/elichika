@@ -6,11 +6,12 @@ import (
 	"elichika/utils"
 
 	"fmt"
+	"slices"
 
 	"xorm.io/xorm"
 )
 
-// only load daily theater of this locale
+// the daily theater of this locale
 type DailyTheater struct {
 	DailyTheaterId int32                `xorm:"pk" json:"daily_theater_id"`
 	Title          client.LocalizedText `xorm:"'title'"`
@@ -23,24 +24,54 @@ type DailyTheater struct {
 	IsInClient     bool                 `xorm:"-"`
 }
 
-func loadDailyTheater(gamedata *Gamedata) {
-	log.Println("Loading DailyTheater")
-	gamedata.DailyTheater = make(map[int32]*DailyTheater)
+// Only English and Japanese have episodes. The other languages have one row, and it only says that they
+// aren't supported. Existing servers keep that row in serverdata.db, so it's recognized by its title.
+const dailyTheaterPlaceholderTitle = "Feature notices"
+
+func getDailyTheaters(gamedata *Gamedata, language string) map[int32]*DailyTheater {
+	dailyTheaters := map[int32]*DailyTheater{}
+	members := []struct {
+		DailyTheaterId int32 `xorm:"'daily_theater_id'"`
+		MemberMasterId int32 `xorm:"'member_master_id'"`
+	}{}
 	var err error
 	gamedata.ServerdataDb.Do(func(session *xorm.Session) {
-		err = session.Table("s_daily_theater").Where("lang = ?", gamedata.Language).Find(&gamedata.DailyTheater)
+		err = session.Table("s_daily_theater").Where("lang = ?", language).Find(&dailyTheaters)
 	})
 	utils.CheckErr(err)
-	for _, dailyTheater := range gamedata.DailyTheater {
-		if gamedata.LastestDailyTheaterId < dailyTheater.DailyTheaterId {
-			gamedata.LastestDailyTheaterId = dailyTheater.DailyTheaterId
+	gamedata.ServerdataDb.Do(func(session *xorm.Session) {
+		err = session.Table("s_daily_theater_member").Where("lang = ?", language).
+			OrderBy("daily_theater_id, member_master_id").Find(&members)
+	})
+	utils.CheckErr(err)
+	for _, member := range members {
+		dailyTheater, exist := dailyTheaters[member.DailyTheaterId]
+		if exist {
+			dailyTheater.Members = append(dailyTheater.Members, member.MemberMasterId)
 		}
-		gamedata.ServerdataDb.Do(func(session *xorm.Session) {
-			err = session.Table("s_daily_theater_member").Where("lang = ? AND daily_theater_id = ?", gamedata.Language, dailyTheater.DailyTheaterId).Cols("member_master_id").Find(&dailyTheater.Members)
-		})
-		utils.CheckErr(err)
 	}
+	return dailyTheaters
+}
 
+func loadDailyTheater(gamedata *Gamedata) {
+	log.Println("Loading DailyTheater")
+	gamedata.DailyTheater = getDailyTheaters(gamedata, gamedata.Language)
+	if gamedata.Language == "ko" || gamedata.Language == "zh" {
+		// the English episodes are used until there is a translation
+		for id, english := range getDailyTheaters(gamedata, "en") {
+			dailyTheater, exist := gamedata.DailyTheater[id]
+			if !exist || dailyTheater.Title.DotUnderText == dailyTheaterPlaceholderTitle {
+				gamedata.DailyTheater[id] = english
+			}
+		}
+	}
+	gamedata.DailyTheaterIds = make([]int32, 0, len(gamedata.DailyTheater))
+	for id := range gamedata.DailyTheater {
+		gamedata.DailyTheaterIds = append(gamedata.DailyTheaterIds, id)
+	}
+	slices.Sort(gamedata.DailyTheaterIds)
+
+	var err error
 	type DailyTheaterArchiveClient struct {
 		Language       string `xorm:"'lang' pk"`
 		DailyTheaterId int32  `xorm:"'daily_theater_id' pk"`

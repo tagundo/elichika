@@ -98,6 +98,9 @@ class ServerProcess(private val ctx: Context) {
         else pb.environment().remove("ELICHIKA_LOCAL_WEBUI_TOKEN")
         if (readyToken != null) pb.environment()["ELICHIKA_READY_TOKEN"] = readyToken
         else pb.environment().remove("ELICHIKA_READY_TOKEN")
+        // Only the game server remembers when the game spoke to it (ConnectionCheck reads this).
+        if (args.isEmpty()) pb.environment()["ELICHIKA_GAME_CONTACT_FILE"] = File(workDir, GAME_CONTACT_FILE).absolutePath
+        else pb.environment().remove("ELICHIKA_GAME_CONTACT_FILE")
         if (args == listOf("management")) {
             pb.environment()["ELICHIKA_MANAGEMENT_PARENT_PID"] = android.os.Process.myPid().toString()
         } else pb.environment().remove("ELICHIKA_MANAGEMENT_PARENT_PID")
@@ -144,6 +147,7 @@ class ServerProcess(private val ctx: Context) {
     }
 
     companion object {
+        internal const val GAME_CONTACT_FILE = "game_contact.json"
         private val localWebuiRandom = java.security.SecureRandom()
         private fun newLocalWebuiToken(): String {
             val bytes = ByteArray(16).also(localWebuiRandom::nextBytes)

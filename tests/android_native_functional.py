@@ -506,6 +506,11 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
     assert hashlib.sha256(preview).hexdigest() == "96ada81d0b8f35573fa81e0a3830b018a1d46ff26fff778f3be0a0deed618ebe"
     preview_clips = [obj.read().m_Name for obj in UnityPy.load(preview).objects if obj.type.name == "AnimationClip"]
     assert preview_clips == ["ch0301_GEN_preview1_L"]
+    # What makes an installed costume work in the other game, too: Python's own LZMA and our reader of Unity files.
+    from unity_platforms import fit, other, platform_of
+    import costume_prepare  # noqa: F401
+    game = platform_of(preview)
+    assert platform_of(fit(preview, other(game))[0]) == other(game)
     assert waifu2x_cpu.available(), "The APK is missing its local Waifu2x model"
     with Image.new("RGB", (9, 7), (60, 100, 140)) as input_image, waifu2x_cpu.upscale(input_image) as enlarged:
         assert enlarged.size == (18, 14)

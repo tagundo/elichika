@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import http.client
 import json
 import ipaddress
+import math
 import os
 from pathlib import Path
 import signal
@@ -16,6 +17,9 @@ import time
 from urllib.parse import urlsplit
 
 from elichika_macos_memory import fresh_macos_memory_env
+
+# The choices of the phone apps; the first one is the default.
+GAME_DATA_LOCALES = ("ja,en,zh,ko", "ja", "en", "ko", "zh")
 
 
 @dataclass
@@ -31,9 +35,9 @@ class _Hold:
 class ServerController:
     """Match Android's guard ordering while never killing unrelated processes."""
 
-    def __init__(self, binary: Path, data: Path, *, log=print, ready=lambda: True):
+    def __init__(self, binary: Path, data: Path, *, log=print, ready=lambda: True, started=lambda: None):
         self.binary, self.data = Path(binary), Path(data)
-        self.log, self.ready = log, ready
+        self.log, self.ready, self.started = log, ready, started
         self._lock = threading.RLock()
         self._holds = {}
         self._console_token = None
@@ -54,6 +58,9 @@ class ServerController:
         self._management_last_exit = None
         self._management_started_at = None
         self._management_stopping = False
+        self._auto_stop_minutes = 0
+        self._auto_stop_timer = None
+        self._auto_stop_deadline = None
 
     def _hold(self):
         return self._holds.get(threading.get_native_id())
@@ -88,7 +95,44 @@ class ServerController:
                 "error": self._error,
                 "started_at": self._started_at,
                 "local_webui_token": self._local_webui_token if running and self._http_ready and not self._closed else "",
+                "auto_stop_minutes": self._auto_stop_minutes,
+                # Whole minutes: the app redraws whenever its state changes.
+                "auto_stop_minutes_left": (max(0, math.ceil((self._auto_stop_deadline - time.monotonic()) / 60))
+                                           if running and self._auto_stop_timer is not None else None),
             }
+
+    def set_auto_stop(self, minutes):
+        """0 disables the timer. A change while running starts a fresh countdown."""
+        with self._lock:
+            if minutes != self._auto_stop_minutes:
+                self._auto_stop_minutes = minutes
+                self._schedule_auto_stop_locked()
+
+    def _cancel_auto_stop_locked(self):
+        if self._auto_stop_timer is not None:
+            self._auto_stop_timer.cancel()
+        self._auto_stop_timer = self._auto_stop_deadline = None
+
+    def _schedule_auto_stop_locked(self):
+        """Count down only while the server is up and no job depends on it."""
+        self._cancel_auto_stop_locked()
+        if (not self._auto_stop_minutes or self._closed or not self._http_ready or not self._running_locked()
+                or self._holds or self._console_token is not None):
+            return
+        seconds = self._auto_stop_minutes * 60
+        timer = threading.Timer(seconds, self._auto_stop_expired)
+        timer.daemon = True
+        self._auto_stop_timer, self._auto_stop_deadline = timer, time.monotonic() + seconds
+        timer.start()
+
+    def _auto_stop_expired(self):
+        with self._lock:
+            # A cancelled or replaced timer may already be waiting for the lock.
+            if self._auto_stop_timer is not threading.current_thread():
+                return
+            self._auto_stop_timer = self._auto_stop_deadline = None
+            self.log("[server] automatic stop timer expired.")
+            self.manual_stop()
 
     def management_state(self):
         with self._lock:
@@ -348,7 +392,10 @@ class ServerController:
         ready_token = secrets.token_hex(16)
         local_webui_token = secrets.token_hex(16)
         environment["ELICHIKA_READY_TOKEN"] = ready_token
+        environment["ELICHIKA_GAME_CONTACT_FILE"] = str(self.data / "game-contact.json")
         environment["ELICHIKA_LOCAL_WEBUI_TOKEN"] = local_webui_token
+        # The listen address may admit the LAN; its management pages never do.
+        environment["ELICHIKA_WEBUI_LOCAL_ONLY"] = "1"
         try:
             process = subprocess.Popen(
                 [str(self.binary)], cwd=self.data, env=environment,
@@ -372,6 +419,7 @@ class ServerController:
             code = process.wait()
             with self._lock:
                 if self._process is process:
+                    self._cancel_auto_stop_locked()
                     self._local_webui_token = ""
                     self._http_ready = False
                     self._last_exit = code
@@ -385,7 +433,8 @@ class ServerController:
                     if self._closed or self._process is not process:
                         return
                 if self._probe_http(host, port, ready_token):
-                    self._accept_http_ready(process)
+                    if self._accept_http_ready(process):
+                        self.started()
                     return
                 time.sleep(.15)
 
@@ -471,11 +520,13 @@ class ServerController:
         with self._lock:
             if not self._closed and self._process is process and process.poll() is None:
                 self._http_ready = True
+                self._schedule_auto_stop_locked()
                 return True
         return False
 
     def _stop_locked(self):
         process = self._process
+        self._cancel_auto_stop_locked()
         self._local_webui_token = ""
         if process is None:
             return True
@@ -492,11 +543,17 @@ class ServerController:
         self.log("[server] Stopped.")
         return True
 
-    def manual_start(self):
+    def manual_start(self, *, restart=False):
         from database_maintenance import BusyError, guard
         with self._lock:
             if self._holds or self._console_token is not None or self._management_draining_locked() or not self.ready():
                 raise BusyError()
+            if restart:
+                if self._closed or not self._running_locked() or not self._http_ready:
+                    raise BusyError()
+                self._generation += 1
+                self._error = None
+                self._stop_locked()
             self._stop_management_locked()
             try:
                 with guard(self.data):
@@ -512,6 +569,45 @@ class ServerController:
             self._ensure_management_locked()
             return result
 
+    def _update_config_locked(self, value):
+        from elichika_macos_payload import atomic_json
+        path = self.data / "config.json"
+        if path.is_symlink():
+            raise ValueError("CONFIG_SYMLINK")
+        current = json.loads(path.read_text())
+        if not isinstance(current, dict):
+            raise ValueError("CONFIG_INVALID")
+        if any(current.get(key) != value[key] for key in value):
+            atomic_json(path, dict(current, **value))
+
+    def write_webui_language(self, language):
+        """The server reads this on its next start; open pages carry ?l= themselves."""
+        with self._lock:
+            self._update_config_locked({"webui_language": language})
+
+    def locales(self):
+        """Game-data languages for the next server start; None before preparation."""
+        with self._lock:
+            try:
+                return json.loads((self.data / "config.json").read_text()).get("locales", GAME_DATA_LOCALES[0])
+            except (OSError, ValueError, AttributeError):
+                return None
+
+    def write_locales(self, locales):
+        """Only while the server is stopped: its settings page would write the loaded languages back."""
+        from database_maintenance import BusyError
+        with self._lock:
+            if not self.ready() or self._holds or self._console_token is not None or self._management_draining_locked() or self._running_locked():
+                raise BusyError()
+            if locales == self.locales():
+                return
+            # Offline management would write its older copy back when it saves.
+            self._stop_management_locked()
+            try:
+                self._update_config_locked({"locales": locales})
+            finally:
+                self._ensure_management_locked()
+
     def network_config(self):
         from elichika_macos_payload import DEFAULT_CDN_SERVER
         with self._lock:
@@ -522,7 +618,7 @@ class ServerController:
 
     def update_network_config(self, value):
         from database_maintenance import BusyError, guard
-        from elichika_macos_payload import atomic_json, DEFAULT_CDN_SERVER
+        from elichika_macos_payload import DEFAULT_CDN_SERVER
         if set(value) != {"server_address", "cdn_server"}:
             raise ValueError("Expected server_address and cdn_server.")
         address, cdn = value["server_address"], value["cdn_server"]
@@ -551,14 +647,7 @@ class ServerController:
             self._stop_management_locked()
             try:
                 with guard(self.data):
-                    path = self.data / "config.json"
-                    if path.is_symlink():
-                        raise ValueError("CONFIG_SYMLINK")
-                    current = json.loads(path.read_text())
-                    if not isinstance(current, dict):
-                        raise ValueError("CONFIG_INVALID")
-                    current.update(value)
-                    atomic_json(path, current)
+                    self._update_config_locked(value)
             finally:
                 self._ensure_management_locked()
             return dict(value, default_cdn_server=DEFAULT_CDN_SERVER)
@@ -569,6 +658,7 @@ class ServerController:
             if self._closed or not self.ready() or self._holds or self._console_token is not None or self._management_draining_locked():
                 return False
             self._stop_management_locked()
+            self._cancel_auto_stop_locked()
             self._holds[owner] = _Hold(self._generation, True)
             return True
 
@@ -594,6 +684,7 @@ class ServerController:
         with self._lock:
             if self._console_token is token:
                 self._console_token = None
+                self._schedule_auto_stop_locked()
                 self._ensure_management_locked()
 
     def stop(self):
@@ -643,6 +734,7 @@ class ServerController:
             hold.depth = max(0, hold.depth - 1)
             if not hold.outer and hold.depth == 0:
                 del self._holds[owner]
+                self._schedule_auto_stop_locked()
                 self._ensure_management_locked()
 
     def finish_job(self, successful):
@@ -664,6 +756,7 @@ class ServerController:
                 return True
             finally:
                 self._holds.pop(owner, None)
+                self._schedule_auto_stop_locked()
                 self._ensure_management_locked()
 
     def close(self):

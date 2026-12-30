@@ -4,6 +4,7 @@ import (
 	"elichika/client"
 	"elichika/enum"
 	"elichika/gamedata"
+	"elichika/i18n"
 	"elichika/item"
 	"elichika/locale"
 	"elichika/router"
@@ -24,6 +25,7 @@ import (
 	"elichika/webui/webui_utils"
 
 	"fmt"
+	htmllib "html"
 	"net/http"
 	"sort"
 
@@ -33,16 +35,16 @@ import (
 // builder form is a page with features on lines and a button at the end of line to send it
 
 type BuilderFeature struct {
-	FeatureName string // used as the main label of the feature
-	FeaturePath string // the path to post request to, relative to the builder page
-	Input       string // the content of a form
-	ButtonText  string // the text on the button
+	FeatureName string              // used as the main label of the feature
+	FeaturePath string              // the path to post request to, relative to the builder page
+	Input       func(string) string // the localized content of a form
+	ButtonText  string              // the text on the button
 	Handler     func(ctx *gin.Context)
 }
 
 var builderFeatures []BuilderFeature
 
-func AddBuilderFeature(featureName, featurePath, inputHTML, buttonText string, handler func(ctx *gin.Context)) {
+func AddBuilderFeature(featureName, featurePath string, inputHTML func(string) string, buttonText string, handler func(ctx *gin.Context)) {
 	builderFeatures = append(builderFeatures,
 		BuilderFeature{
 			FeatureName: featureName,
@@ -54,31 +56,51 @@ func AddBuilderFeature(featureName, featurePath, inputHTML, buttonText string, h
 	router.AddHandler("/webui/user", "POST", "/builder/"+featurePath, handler)
 }
 
-func (bf *BuilderFeature) ToHTML() string {
+// The page renders these forms as trusted markup. Escape all display text.
+func accountText(lang, text string) string {
+	return htmllib.EscapeString(i18n.T(lang, text))
+}
+
+func builderNumber(markup string) func(string) string {
+	return func(string) string { return markup }
+}
+
+func builderConfirmation(text string) func(string) string {
+	return func(lang string) string {
+		return `<input type="checkbox" name="confirm"><label>` + accountText(lang, text) + `</label>`
+	}
+}
+
+func (bf *BuilderFeature) ToHTML(lang string) string {
+	input := ""
+	if bf.Input != nil {
+		input = bf.Input(lang)
+	}
 	html := fmt.Sprintf(`<div>
 	<form id="%s" method="POST" enctype="multipart/form-data">
 		<label>%s</label>
 		%s
 		<input type="button" onclick="submit_form('%s', './builder/%s')" value="%s">
 	</form>
-</div>`, bf.FeaturePath, bf.FeatureName, bf.Input, bf.FeaturePath, bf.FeaturePath, bf.ButtonText)
+</div>`, bf.FeaturePath, accountText(lang, bf.FeatureName), input, bf.FeaturePath, bf.FeaturePath, accountText(lang, bf.ButtonText))
 	return html
 }
 
 func builderForm(ctx *gin.Context) {
+	lang := webui_utils.Lang(ctx)
 	form :=
-		`<div><label>Perform actions in the game quickly, just like you actually did the things in the client!</label></div>
-<div><label>Note that this feature perform "simulated client actions" on your account, if you just want some help with the resource then you should use the Resource Helper instead.</label></div>
-<div><label>To use, just click on the relevant button after setting the input, if there's any.</label></div>
-<div><label>Some request will take a while to finish, be patience and wait for it.</label></div>
-<div><label>Also, don't be too greedy or your account might become unplayable due to overflow.</label></div>
-<div><label>Finally, if you just want to have a maxed out account then click the button on the right</label>
-<button onclick="if (confirm('This will DESTROY your existing progress, proceed?')) get_maxed_account()">Get Maxed out Account</button>
+		`<div><label>` + accountText(lang, "Perform actions in the game quickly, just like you actually did the things in the client!") + `</label></div>
+<div><label>` + accountText(lang, "Note that this feature perform \"simulated client actions\" on your account, if you just want some help with the resource then you should use the Resource Helper instead.") + `</label></div>
+<div><label>` + accountText(lang, "To use, just click on the relevant button after setting the input, if there's any.") + `</label></div>
+<div><label>` + accountText(lang, "Some request will take a while to finish, be patience and wait for it.") + `</label></div>
+<div><label>` + accountText(lang, "Also, don't be too greedy or your account might become unplayable due to overflow.") + `</label></div>
+<div><label>` + accountText(lang, "Finally, if you just want to have a maxed out account then click the button on the right") + `</label>
+<button data-confirm="` + accountText(lang, "This will DESTROY your existing progress, proceed?") + `" data-done="` + accountText(lang, "Done") + `" onclick="if (confirm(this.dataset.confirm)) get_maxed_account(this.dataset.done)">` + accountText(lang, "Get Maxed out Account") + `</button>
 </div>
 <br>
 
 <script>
-function get_maxed_account() {
+function get_maxed_account(done) {
 	var forms = document.getElementsByTagName("form")
 	for (let form of forms) {
 		form.reset()
@@ -97,7 +119,7 @@ function get_maxed_account() {
 	}
 	finished = function() {
 		window.alert = ogAlert
-		alert("Done")
+		alert(done)
 	}
 	var funcs = [finished]
 	for (let i = forms.length - 1; i >= 0; i--) {
@@ -112,11 +134,12 @@ function get_maxed_account() {
 </script>
 `
 	for _, feature := range builderFeatures {
-		form += feature.ToHTML()
+		form += feature.ToHTML(lang)
 		form += "\n"
 	}
 	ctx.HTML(http.StatusOK, "logged_in_user.html", gin.H{
 		"body": form,
+		"lang": lang,
 	})
 }
 
@@ -131,56 +154,58 @@ func initializeBuilder() {
 	addFeature("Account builder", "builder")
 	router.AddHandler("/webui/user", "GET", "/builder", builderForm)
 	AddBuilderFeature("Add user EXP", "add_user_exp",
-		`<input type="number" name="exp" min="1" max="10000000" value="0">`, "Add user exp",
+		builderNumber(`<input type="number" name="exp" min="1" max="10000000" value="0" required>`), "Add user exp",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			exp := webui_utils.GetFormInt32(ctx, "exp")
 			user_status.AddUserExp(session, exp)
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, fmt.Sprintf("Added user EXP: %d", exp), "")
+			webui_utils.CommonResponse(ctx, fmt.Sprintf(i18n.T(webui_utils.Lang(ctx), "Added user EXP: %d"), exp), "")
 		})
 	AddBuilderFeature("Add LP", "add_lp",
-		`<input type="number" name="lp" min="1" max="10000" value="0">`, "Add LP",
+		builderNumber(`<input type="number" name="lp" min="1" max="10000" value="0" required>`), "Add LP",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			lp := webui_utils.GetFormInt32(ctx, "lp")
 			user_status.AddUserLp(session, lp)
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, fmt.Sprintf("Added LP: %d", lp), "")
+			webui_utils.CommonResponse(ctx, fmt.Sprintf(i18n.T(webui_utils.Lang(ctx), "Added LP: %d"), lp), "")
 		})
 	AddBuilderFeature("Add Star Gem", "add_sns_coin",
-		`<input type="number" name="sns_coin" min="1" max="10000" value="0">`, "Add Star Gem",
+		builderNumber(`<input type="number" name="sns_coin" min="1" max="10000" value="0" required>`), "Add Star Gem",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			snsCoin := webui_utils.GetFormInt32(ctx, "sns_coin")
 			user_content.AddContent(session, item.StarGem.Amount(snsCoin))
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, fmt.Sprintf("Added star gem: %d", snsCoin), "")
+			webui_utils.CommonResponse(ctx, fmt.Sprintf(i18n.T(webui_utils.Lang(ctx), "Added star gem: %d"), snsCoin), "")
 		})
 	AddBuilderFeature("Add member coin", "add_subscription_coin",
-		`<input type="number" name="subscription_coin" min="1" max="10000" value="0">`, "Add member coin",
+		builderNumber(`<input type="number" name="subscription_coin" min="1" max="10000" value="0" required>`), "Add member coin",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			subscriptionCoin := webui_utils.GetFormInt32(ctx, "subscription_coin")
 			user_content.AddContent(session, item.MemberCoin.Amount(subscriptionCoin))
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, fmt.Sprintf("Added member coin: %d", subscriptionCoin), "")
+			webui_utils.CommonResponse(ctx, fmt.Sprintf(i18n.T(webui_utils.Lang(ctx), "Added member coin: %d"), subscriptionCoin), "")
 		})
 	AddBuilderFeature("Add login day", "add_login_day",
-		`<input type="number" name="login_day" min="1" max="10000" value="0">`, "Add login day",
+		builderNumber(`<input type="number" name="login_day" min="1" max="10000" value="0" required>`), "Add login day",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			loginDay := webui_utils.GetFormInt32(ctx, "login_day")
 			session.UserStatus.LoginDays += loginDay
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, fmt.Sprintf("Added login day: %d", loginDay), "")
+			webui_utils.CommonResponse(ctx, fmt.Sprintf(i18n.T(webui_utils.Lang(ctx), "Added login day: %d"), loginDay), "")
 		})
 
 	AddBuilderFeature("Add costume", "add_suit",
-		`<select name="suit_option" required>
-			<option value="all">All costumes</option>
-			<option value="paid">Paid costumes</option>
-		</select>`, "Add costume",
+		func(lang string) string {
+			return `<select name="suit_option" required>
+			<option value="all">` + accountText(lang, "All costumes") + `</option>
+			<option value="paid">` + accountText(lang, "Paid costumes") + `</option>
+		</select>`
+		}, "Add costume",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			required := webui_utils.GetFormString(ctx, "suit_option")
@@ -191,16 +216,16 @@ func initializeBuilder() {
 				}
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Added costumes", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Added costumes"), "")
 		})
 
 	AddBuilderFeature("Clear ALL missions", "clear_mission",
-		`<input type="checkbox" name="confirm"><label>I want to clear ALL missions and lose track of the current progress</label>`, "Clear all missions",
+		builderConfirmation("I want to clear ALL missions and lose track of the current progress"), "Clear all missions",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			confirm := webui_utils.GetFormBool(ctx, "confirm")
 			if !confirm {
-				webui_utils.CommonResponse(ctx, "Check the confirm box if you really want to complete all missions", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Check the confirm box if you really want to complete all missions"), "")
 				return
 			}
 			user_mission.FetchMission(session)
@@ -221,16 +246,16 @@ func initializeBuilder() {
 				user_mission.ReceiveReward(session, ids)
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Cleared all mission, all reward delivered", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Cleared all mission, all reward delivered"), "")
 		})
 
 	AddBuilderFeature("Clear ALL beginner challenge", "clear_beginner_challenge",
-		`<input type="checkbox" name="confirm"><label>I want to clear ALL  beginner challenges and lose track of the current progress</label>`, "Clear all challenges",
+		builderConfirmation("I want to clear ALL  beginner challenges and lose track of the current progress"), "Clear all challenges",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			confirm := webui_utils.GetFormBool(ctx, "confirm")
 			if !confirm {
-				webui_utils.CommonResponse(ctx, "Check the confirm box if you really want to complete all challenges", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Check the confirm box if you really want to complete all challenges"), "")
 				return
 			}
 			challengeCells := user_beginner_challenge.GetBeginnerChallengeCells(session)
@@ -243,7 +268,7 @@ func initializeBuilder() {
 				user_beginner_challenge.UpdateChallengeCell(session, *cell)
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Cleared all beginner challenges", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Cleared all beginner challenges"), "")
 		})
 
 	{
@@ -270,12 +295,11 @@ func initializeBuilder() {
 		}
 
 		// everyone
+		everyone := int32(0)
 		{
-			everyone := int32(0)
 			for _, member := range members {
 				everyone |= memberIdToBitIndex(member.Id)
 			}
-			memberOptions += fmt.Sprintf(memberPattern, everyone, "Everyone")
 		}
 		// group
 		{
@@ -284,20 +308,21 @@ func initializeBuilder() {
 				group[member.MemberGroup] |= memberIdToBitIndex(member.Id)
 			}
 			for i := int32(1); i <= 3; i++ {
-				memberOptions += fmt.Sprintf(memberPattern, group[i], gd.MemberGroup[i].GroupName)
+				memberOptions += fmt.Sprintf(memberPattern, group[i], htmllib.EscapeString(gd.MemberGroup[i].GroupName))
 			}
 		}
 		// member
 		{
 			for _, member := range members {
-				memberOptions += fmt.Sprintf(memberPattern, memberIdToBitIndex(member.Id), member.Name)
+				memberOptions += fmt.Sprintf(memberPattern, memberIdToBitIndex(member.Id), htmllib.EscapeString(member.Name))
 			}
 		}
 
-		AddBuilderFeature("Add 1 copy of all cards of ", "add_card",
-			fmt.Sprintf(`<select name="filter">
-				%s
-			</select>`, memberOptions), "Add card",
+		memberSelect := func(lang string) string {
+			return `<select name="filter">` + fmt.Sprintf(memberPattern, everyone, accountText(lang, "Everyone")) + memberOptions + `</select>`
+		}
+		AddBuilderFeature("Add 1 copy of all cards of", "add_card",
+			memberSelect, "Add card",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -308,13 +333,11 @@ func initializeBuilder() {
 					user_card.AddUserCardByCardMasterId(session, card.Id)
 				}
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Added cards", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Added cards"), "")
 			})
 
-		AddBuilderFeature("Increase to max limit break all owned cards of ", "mlb",
-			fmt.Sprintf(`<select name="filter">
-				%s
-			</select>`, memberOptions), "Increase Limit Break",
+		AddBuilderFeature("Increase to max limit break all owned cards of", "mlb",
+			memberSelect, "Increase Limit Break",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -332,13 +355,13 @@ func initializeBuilder() {
 					user_training_tree.GradeUpCard(session, cardId, 0)
 				}
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Max limit breaked cards", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Max limit breaked cards"), "")
 			})
 
 		AddBuilderFeature("Increase bond point of", "increase_love",
-			fmt.Sprintf(`<select name="filter">
-				%s
-			</select> by <input type="number" min="1" max="185162780" name="amount">`, memberOptions), "Increase Bond",
+			func(lang string) string {
+				return memberSelect(lang) + " " + accountText(lang, "by") + ` <input type="number" min="1" max="185162780" name="amount" required>`
+			}, "Increase Bond",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -350,13 +373,11 @@ func initializeBuilder() {
 					user_member.AddMemberLovePoint(session, member.Id, amount)
 				}
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Increased bond points", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Increased bond points"), "")
 			})
 
-		AddBuilderFeature("Unlock all available bond board boards of ", "unlock_love_panel",
-			fmt.Sprintf(`<select name="filter">
-				%s
-			</select>`, memberOptions), "Unlock boards",
+		AddBuilderFeature("Unlock all available bond board boards of", "unlock_love_panel",
+			memberSelect, "Unlock boards",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -386,13 +407,11 @@ func initializeBuilder() {
 					user_member.UpdateMemberLovePanel(session, userLovePanel)
 				}
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Unlocked bond board(s)", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Unlocked bond board(s)"), "")
 			})
 
 		AddBuilderFeature("Practice (tiles and level) all owned cards of", "practice_cards",
-			fmt.Sprintf(`<select name="filter">
-			%s
-		</select>`, memberOptions), "Practice",
+			memberSelect, "Practice",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -463,17 +482,18 @@ func initializeBuilder() {
 						}
 						addedCells = append(addedCells, cell.CellId)
 					}
-					if len(addedCells) > 0 {
+					// a card can have every cell without being marked as complete, because older versions counted
+					// some cells twice. The game has no cell left to press then, so it is marked here.
+					if len(addedCells) > 0 || len(hasCellId)+1 >= len(cellContents) {
 						user_training_tree.ActivateTrainingTreeCells(session, card.CardMasterId, addedCells)
 					}
 				}
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Practiced(s)", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Practiced(s)"), "")
 			})
 
 		AddBuilderFeature("Finish owned bond episodes of", "finish_member_story",
-			fmt.Sprintf(`<select name="filter">
-				%s`, memberOptions), "Finish",
+			memberSelect, "Finish",
 			func(ctx *gin.Context) {
 				session := ctx.MustGet("session").(*userdata.Session)
 				filter := webui_utils.GetFormInt32(ctx, "filter")
@@ -488,17 +508,17 @@ func initializeBuilder() {
 				}
 				session.UserModel.UserInfoTriggerBasicByTriggerId.Clear()
 				session.Finalize()
-				webui_utils.CommonResponse(ctx, "Finished bond episodes", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Finished bond episodes"), "")
 			})
 	}
 
 	AddBuilderFeature("Finish main story", "unlock_main_story",
-		`<input type="checkbox" name="confirm"><label>I want to finish the whole main stories and lose track of the current progress</label>`, "Unlock",
+		builderConfirmation("I want to finish the whole main stories and lose track of the current progress"), "Unlock",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			confirm := webui_utils.GetFormBool(ctx, "confirm")
 			if !confirm {
-				webui_utils.CommonResponse(ctx, "Check the confirm box if you really want to finish main story", "")
+				webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Check the confirm box if you really want to finish main story"), "")
 				return
 			}
 			for _, story := range session.Gamedata.StoryMainChapter {
@@ -507,10 +527,10 @@ func initializeBuilder() {
 				}
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Finish main story!", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Finish main story!"), "")
 		})
 	AddBuilderFeature("Unlock voice lines", "unlock_voice",
-		"", "Unlock",
+		nil, "Unlock",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 
@@ -521,10 +541,10 @@ func initializeBuilder() {
 				user_voice.UpdateUserVoice(session, voice.Id, false)
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Unlocked all voice lines!", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Unlocked all voice lines!"), "")
 		})
 	AddBuilderFeature("Unlock all backgrounds", "unlock_background",
-		"", "Unlock",
+		nil, "Unlock",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			for _, bg := range session.Gamedata.CustomBackground {
@@ -535,16 +555,16 @@ func initializeBuilder() {
 				})
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Unlocked all backgrounds!", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Unlocked all backgrounds!"), "")
 		})
 	AddBuilderFeature("Unlock all event stories", "unlock_event_story",
-		"", "Unlock",
+		nil, "Unlock",
 		func(ctx *gin.Context) {
 			session := ctx.MustGet("session").(*userdata.Session)
 			for _, story := range session.Gamedata.StoryEventHistory {
 				user_story_event_history.UnlockEventStory(session, story.StoryEventId)
 			}
 			session.Finalize()
-			webui_utils.CommonResponse(ctx, "Unlocked all event stories!", "")
+			webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx), "Unlocked all event stories!"), "")
 		})
 }

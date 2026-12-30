@@ -3,6 +3,7 @@ package user
 import (
 	"elichika/client/request"
 	"elichika/client/response"
+	"elichika/config"
 	"elichika/handler/common"
 	"elichika/item"
 	"elichika/router"
@@ -26,7 +27,9 @@ func addAccessoryBoxLimit(ctx *gin.Context) {
 	req.Count *= 10 // count is the amount of time it is performed, not the amount of slot / gem used
 
 	user_status.AddUserAccessoryLimit(session, req.Count)
-	user_content.RemoveContent(session, item.StarGem.Amount(req.Count))
+	if config.Conf.ResourceConfig().ConsumeMiscItems {
+		user_content.RemoveContent(session, item.StarGem.Amount(req.Count))
+	}
 
 	common.JsonResponse(ctx, response.UserModelResponse{
 		UserModel: &session.UserModel,

@@ -3,7 +3,9 @@ package common
 import (
 	"elichika/config"
 	"elichika/encrypt"
+	"elichika/gamecontact"
 	"elichika/locale"
+	"elichika/requestlog"
 	"elichika/router"
 	"elichika/shutdown"
 	"elichika/userdata"
@@ -21,6 +23,7 @@ import (
 
 func initial(ctx *gin.Context) {
 	if shutdown.IsShutdown() {
+		gamecontact.Set(ctx, gamecontact.Stopping)
 		ctx.Abort()
 		return
 	}
@@ -32,12 +35,18 @@ func initial(ctx *gin.Context) {
 	defer ctx.Request.Body.Close()
 
 	if config.NativePreview.Root == "" {
-		log.Println("Accepting: ", ctx.Request.URL.String())
+		log.Println("Accepting: ", requestlog.Address(ctx.Request.URL))
 	}
 
 	lang, _ := ctx.GetQuery("l")
 	if lang == "" {
 		lang = "ja"
+	}
+	if served := locale.Locales[lang]; served == nil {
+		gamecontact.Set(ctx, gamecontact.UnknownLanguage)
+	} else if (served.Language == "ja") != (lang == "ja") {
+		// "locales" loads only the other region, so this game gets the wrong data.
+		gamecontact.Set(ctx, gamecontact.WrongRegion)
 	}
 	ctx.Set("locale", locale.Locales[lang])
 	ctx.Set("gamedata", locale.Locales[lang].Gamedata)
@@ -70,6 +79,7 @@ func initial(ctx *gin.Context) {
 	if userIdErr == nil {
 		session = userdata.GetSession(ctx, int32(userId))
 		if session == nil {
+			gamecontact.Set(ctx, gamecontact.AccountMissing)
 			log.Panic("session is nil, use a transfer to get a proper user id")
 		}
 		ctx.Set("sign_key", session.SessionKey())
@@ -82,6 +92,7 @@ func initial(ctx *gin.Context) {
 			signAuth := encrypt.HMAC_SHA1_Encrypt([]byte(ctx.Request.URL.String()+" "+string(messages[n-2])),
 				session.AuthorizationKey())
 			if sign != signAuth { // incorrect auth key, reject
+				gamecontact.Set(ctx, gamecontact.AccountRefused)
 				log.Panic("wrong authentication key, sign-in again using password")
 			}
 			session.AuthenticationData.CommandId = int32(commandId)
@@ -89,9 +100,11 @@ func initial(ctx *gin.Context) {
 			signSession := encrypt.HMAC_SHA1_Encrypt([]byte(ctx.Request.URL.String()+" "+string(messages[n-2])),
 				session.SessionKey())
 			if sign != signSession { // incorrect auth key, reject
+				gamecontact.Set(ctx, gamecontact.SessionReplaced)
 				log.Panic("wrong session key")
 			}
 			if session.AuthenticationData.CommandId+1 != int32(commandId) {
+				gamecontact.Set(ctx, gamecontact.OutOfOrder)
 				log.Panic("wrong command id")
 			} else {
 				session.AuthenticationData.CommandId++
@@ -101,7 +114,7 @@ func initial(ctx *gin.Context) {
 		signStartUp := encrypt.HMAC_SHA1_Encrypt([]byte(ctx.Request.URL.String()+" "+string(messages[n-2])),
 			locale.Locales[lang].StartupKey)
 		if sign != signStartUp { // incorrect start up key, reject
-			log.Println("startup: ", signStartUp, "\nactual: ", sign)
+			gamecontact.Set(ctx, gamecontact.WrongGame)
 			log.Panic("wrong startup key, get the correct app version")
 		}
 	}

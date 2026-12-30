@@ -1,12 +1,16 @@
 #import "SIFASMVExportBindings.h"
-#include "SIFASMVExportPatchProfile.h"
+#include "SIFASMVRegion.h"
+#include "SIFASMVExportLanguage.hpp"
+#import <UIKit/UIKit.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #if defined(SIFAS_STANDALONE)
 #include "SIFASMVMacBackground.inc"
 #endif
+#import "SIFASMVExportLog.h"
 
 namespace {
 bool zero(const uint8_t *value, size_t size) {
@@ -41,7 +45,7 @@ bool verify(intptr_t &slide) {
             if (!std::strncmp(segment->segname,"__SIFASMVX",16) || !std::strncmp(segment->segname,"__SIFASMVD",16)) {
                 const bool executable=!std::strncmp(segment->segname,"__SIFASMVX",16);
                 const uintptr_t preferred=executable?kSIFASMVRX:kSIFASMVRW;
-                const uint64_t fileOffset=91455488+(executable?0:16384);
+                const uint64_t fileOffset=kSIFASMVFileInsertion+(executable?0:16384);
                 const vm_prot_t protections=executable?(VM_PROT_READ|VM_PROT_EXECUTE):(VM_PROT_READ|VM_PROT_WRITE);
                 if (segmentIndex!=(executable?4:5) || segment->vmaddr!=preferred ||
                     segment->vmsize!=16384 || segment->fileoff!=fileOffset || segment->filesize!=16384 ||
@@ -56,7 +60,7 @@ bool verify(intptr_t &slide) {
                 else { if(rw)return false; rw=true; }
             } else if (!std::strncmp(segment->segname,"__LINKEDIT",16)) {
                 if (segmentIndex!=6 || segment->vmaddr!=kSIFASMVRX+32768 ||
-                    segment->fileoff!=91455488+32768) return false;
+                    segment->fileoff!=kSIFASMVFileInsertion+32768) return false;
                 linkedit=true;
             }
             segmentIndex++;
@@ -82,10 +86,36 @@ template<class T> T trampoline(size_t index, intptr_t slide) {
     return reinterpret_cast<T>(kSIFASMVRX+index*64+16+slide);
 }
 
+// LiveContainer loads the game as a library, so image 0 is LiveContainer itself
+// until its option for this app hides it. SIFASFeatures.dylib reads image 0 as
+// well, so finding the game elsewhere here would not bring its FOV and server
+// settings back; the option repairs both.
+void explainLiveContainer() {
+    if (!std::getenv("LC_HOME_PATH")) return;
+    __block id observer=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+        if (!observer) return;
+        [NSNotificationCenter.defaultCenter removeObserver:observer]; observer=nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            UIViewController *presenter=UIApplication.sharedApplication.keyWindow.rootViewController;
+            while (presenter.presentedViewController) presenter=presenter.presentedViewController;
+            UIAlertController *alert=[UIAlertController
+                alertControllerWithTitle:ELMVText(@"One LiveContainer setting is needed",@"LiveContainer 설정이 하나 필요합니다",@"LiveContainerの設定が必要です")
+                message:ELMVText(@"MP4 export, FOV and SIFAC stages are off. In LiveContainer, hold this app, open its settings, turn on \"Hide LiveContainer from dyld API\" and start the app again.",
+                                 @"MP4 내보내기, FOV, SIFAC 무대가 꺼져 있습니다. LiveContainer에서 이 앱을 길게 눌러 설정을 열고 \"dyld API에서 LiveContainer 숨기기\"를 켠 뒤 앱을 다시 실행하세요.",
+                                 @"MP4書き出し、FOV、SIFACステージが無効です。LiveContainerでこのアプリを長押しして設定を開き、「Dyld ApiからLiveContainerを隠す」をオンにしてからアプリを再起動してください。")
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:ELMVText(@"OK",@"확인",@"OK") style:UIAlertActionStyleCancel handler:nil]];
+            [presenter presentViewController:alert animated:YES completion:nil];
+        });
+    }];
+}
+
 void install() {
     intptr_t slide=0;
     if (!verify(slide)) {
         NSLog(@"Elichika MV shims inactive: exact offline patch profile was not verified.");
+        explainLiveContainer();
         return;
     }
     SIFASMVBindingOriginals originals={};

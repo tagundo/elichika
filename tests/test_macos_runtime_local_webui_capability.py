@@ -64,7 +64,8 @@ class LocalWebUICapabilityTests(unittest.TestCase):
 
     def test_main_capability_is_separate_fresh_and_unavailable_until_owned_http_ready(self):
         first, second = Child(101), Child(102)
-        with patch.dict(os.environ, {"ELICHIKA_READY_TOKEN": "old-ready", "ELICHIKA_LOCAL_WEBUI_TOKEN": "old-access"}), \
+        with patch.dict(os.environ, {"ELICHIKA_READY_TOKEN": "old-ready", "ELICHIKA_LOCAL_WEBUI_TOKEN": "old-access",
+                                     "ELICHIKA_WEBUI_LOCAL_ONLY": "0"}), \
                 patch("elichika_macos_lifecycle.threading.Thread"), \
                 patch("elichika_macos_lifecycle.subprocess.Popen", side_effect=[first, second]) as spawn:
             self.controller.manual_start()
@@ -72,6 +73,7 @@ class LocalWebUICapabilityTests(unittest.TestCase):
             access_first = env_first["ELICHIKA_LOCAL_WEBUI_TOKEN"]
             self.assertRegex(access_first, r"^[0-9a-f]{32}$")
             self.assertNotEqual(access_first, env_first["ELICHIKA_READY_TOKEN"])
+            self.assertEqual(env_first["ELICHIKA_WEBUI_LOCAL_ONLY"], "1")
             self.assertEqual(self.controller.state()["local_webui_token"], "")
             self.assertTrue(self.controller._accept_http_ready(first))
             self.assertEqual(self.controller.state()["local_webui_token"], access_first)

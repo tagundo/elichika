@@ -125,7 +125,7 @@ def _localized(db, region, config, source, live_id):
     return changes
 
 
-def _publish_overrides(db, region, streams, publish):
+def _publish_overrides(db, region, streams, publish, source, *, jacket_key=None):
     changes, packs, assets = {}, {}, {}
     for role, column in (("music", "bgm_path"), ("preview", "chorus_bgm_path")):
         part = streams[role]
@@ -149,11 +149,18 @@ def _publish_overrides(db, region, streams, publish):
         catalogs._sound_rows(db, region, sheet, assets[role])
         changes[column] = sheet
     if streams["thumbnail"] is not None:
-        key = unique_key(db, catalogs._asset_schemas(region))
-        jacket = publish(encrypt_bytes(streams["thumbnail"]))
-        catalogs._jacket_rows(db, region, key, jacket)
-        assets["thumbnail"] = jacket
-        packs[jacket[0]] = jacket[1]
+        key = jacket_key or unique_key(db, catalogs._asset_schemas(region))
+        published = {data: publish(encrypt_bytes(data)) for data in dict.fromkeys(streams["thumbnail"].values())}
+        assets["thumbnail"] = {platform: published[data] for platform, data in streams["thumbnail"].items()}
+        packs.update(published.values())
+        for schema in catalogs._asset_schemas(region):
+            jacket = assets["thumbnail"].get(catalogs._platform(schema))
+            if jacket is not None:
+                catalogs._jacket_rows(db, region, key, jacket, schemas=(schema,))
+                continue
+            # Both games share the song list, so the game without a file of its own shows the jacket of the base song.
+            for row in db.execute(f"SELECT * FROM {schema}.texture WHERE asset_path=?", (source["jacket_asset_path"],)).fetchall():
+                catalogs._insert(db, f"{schema}.texture", row, asset_path=key)
         changes["jacket_asset_path"] = key
     return changes, packs, assets
 
@@ -186,9 +193,9 @@ def _packages(db, region, source, live_id, assets):
         _copy_package(db, schema, old_music, new_music, replaced, extras)
         if "preview" in assets:
             main.update({name: (size, 6) for name, size in filter(None, assets["preview"].values())})
-        if "thumbnail" in assets:
-            name, size = assets["thumbnail"]
-            main[name] = (size, 8)
+        jacket = assets.get("thumbnail", {}).get(catalogs._platform(schema))
+        if jacket is not None:
+            main[jacket[0]] = (jacket[1], 8)
         catalogs._sync_main(db, schema, main, ())
         prefix = f"live_movie:{source['live_id']}_"
         for (package,) in db.execute(f"SELECT package_key FROM {schema}.m_asset_package WHERE package_key GLOB ?",
@@ -240,6 +247,30 @@ def _clone_charts(db, root, region, live_id, source, ids, charts, config, create
     catalogs._fsync_dir(stages)
 
 
+def _write_clone(db, root, zip_path, region, parsed, source, difficulties, live_id, ids,
+                 charts, streams, publish, created, log, *, jacket_key=None):
+    """Use the same row and file generation for a real install and isolated receipt replay."""
+    base_id = parsed["base_live_id"]
+    from adminui.tools import addon_remove
+    addon_remove.track_clone(db, root)
+    changes, packs, overrides = _publish_overrides(db, region, streams, publish, source, jacket_key=jacket_key)
+    changes.update(_localized(db, region, parsed, source, live_id))
+    group = parsed.get("member_group_live", source["member_group"])
+    order, = db.execute("SELECT COALESCE(MAX(display_order),0)+1 FROM m_live").fetchone()
+    catalogs._insert(db, "m_live", source, live_id=live_id, member_group=group, display_order=order, **changes)
+    for table, column in _LIVE_CHILDREN.items():
+        if catalogs._table_exists(db, "main", table):
+            rows = db.execute(f"SELECT * FROM {table} WHERE {column}=?", (base_id,)).fetchall()
+            for row in rows:
+                catalogs._insert(db, table, row, **{column: live_id})
+    _packages(db, region, source, live_id, overrides)
+    catalogs._sync_pack_rows(db, region, packs)
+    _clone_charts(db, root, region, live_id, difficulties, ids, charts, parsed, created, log)
+    _clone_dailies(db, base_id, live_id, ids)
+    addon_remove.save_clone(db, root, live_id, base_id, zip_path, created, packs, changes)
+    catalogs._fsync_dir(root / addon_remove.HISTORY)
+
+
 def install_reused_live(root, zip_path, *, base_live_id=None, config=None, backup=True, log=print):
     """Create a separate live using its base's charts, MV slots and shared assets by default."""
     root = Path(root).resolve(strict=True)
@@ -268,24 +299,12 @@ def install_reused_live(root, zip_path, *, base_live_id=None, config=None, backu
                     name = catalogs._operation_name(root, "reuse", live_id)
                     snapshot = catalogs._backup(root, name, region, db)
                     log(f"Backup: {snapshot}")
-                changes, packs, overrides = _publish_overrides(db, region, streams, publish)
-                changes.update(_localized(db, region, parsed, source, live_id))
-                group = parsed.get("member_group_live", source["member_group"])
-                order, = db.execute("SELECT COALESCE(MAX(display_order),0)+1 FROM m_live").fetchone()
-                catalogs._insert(db, "m_live", source, live_id=live_id, member_group=group, display_order=order, **changes)
-                for table, column in _LIVE_CHILDREN.items():
-                    if catalogs._table_exists(db, "main", table):
-                        rows = db.execute(f"SELECT * FROM {table} WHERE {column}=?", (base_id,)).fetchall()
-                        for row in rows:
-                            catalogs._insert(db, table, row, **{column: live_id})
-                _packages(db, region, source, live_id, overrides)
-                catalogs._sync_pack_rows(db, region, packs)
-                _clone_charts(db, root, region, live_id, difficulties, ids, charts, parsed, created, log)
-                _clone_dailies(db, base_id, live_id, ids)
+                _write_clone(db, root, zip_path, region, parsed, source, difficulties, live_id, ids,
+                             charts, streams, publish, created, log)
         except BaseException:
             for path in created:
                 path.unlink(missing_ok=True)
             raise
     log(f"Installed {region.upper()} live {live_id}")
     return {"liveId": live_id, "baseLiveId": base_id, "region": region, "difficultyIds": list(ids.values()),
-            "backup": str(snapshot) if snapshot is not None else None}
+            "backup": str(snapshot) if snapshot is not None else None, "notes": streams.get("notes", [])}

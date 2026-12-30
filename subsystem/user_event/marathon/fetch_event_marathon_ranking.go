@@ -24,7 +24,7 @@ func FetchEventMarathonRanking(session *userdata.Session, eventId int32) (*respo
 	resp := &response.FetchEventMarathonRankingResponse{}
 
 	{
-		records := ranking.GetRange(1, 100) // confirmed from network record
+		records := ranking.GetRange(1, 101) // the last rank is not included, 100 is confirmed from network record
 		for i, record := range records {
 			if (i == 0) || (record.Score != records[i-1].Score) {
 				resp.TopRankingCells.Append(client.EventMarathonRankingCell{
@@ -51,7 +51,7 @@ func FetchEventMarathonRanking(session *userdata.Session, eventId int32) (*respo
 		if low < 1 {
 			low = 1
 		}
-		high := low + 81 - 1
+		high := low + 81 // not included
 		records := ranking.GetRange(low, high)
 		for i, record := range records {
 			if (i == 0) || (record.Score != records[i-1].Score) {
@@ -110,7 +110,7 @@ func FetchEventMarathonRanking(session *userdata.Session, eventId int32) (*respo
 	for i, upperRank := range upperRanks {
 		lowerRank := upperRanks[i+1] - 1
 		if lowerRank != -1 {
-			lastRecord := ranking.GetRange(int(lowerRank), int(lowerRank))
+			lastRecord := ranking.GetRange(int(lowerRank), int(lowerRank)+1)
 			rankingBorderPoint := int32(0)
 			if len(lastRecord) > 0 {
 				rankingBorderPoint = lastRecord[0].Score

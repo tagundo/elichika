@@ -1,4 +1,5 @@
 ﻿import os
+import re
 import sys
 import shutil
 
@@ -3440,14 +3441,8 @@ file_ignore_to_delete = '''
 60000003.json
 '''
 
-file_ignore_to_delete2 = '''
-assets
-encrypted
-'''
-
 # Split the string into a list based on newline characters
 ignore_list = file_ignore_to_delete.strip().split('\n')
-ignore_list2 = file_ignore_to_delete2.strip().split('\n')
 
 # Get a list of all files in the folder
 all_files = os.listdir(folder_path)
@@ -3466,7 +3461,8 @@ else:
 print("Removing cache database")        
 for entry in all_files2:
     entry_path2 = os.path.join(folder_path2, entry)
-    if os.path.isdir(entry_path2) and entry not in ignore_list2:
+    # static/<version> only: other folders can hold packs, and the only copy of installed mods
+    if os.path.isdir(entry_path2) and re.fullmatch("[0-9a-f]{16}", entry):
         shutil.rmtree(entry_path2)
 
 print("DONE")

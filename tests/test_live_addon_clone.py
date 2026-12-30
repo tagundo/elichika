@@ -1,5 +1,6 @@
 """Exercise Live Addon inheritance on small synthetic regional catalogs."""
 
+from contextlib import chdir
 import json
 from pathlib import Path
 import sqlite3
@@ -10,8 +11,12 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import addon_store
+from adminui.tools import addon_remove as remove
 from live_addon_clone import install_reused_live, read_reuse_config
 from live_install_core import encrypt_bytes
+import unity_platforms
+from tests.unity_bundle_fixture import model, packs
 from tests.test_mv_studio_manage import build_root, closing_db, dump, png, query, region_paths, stage_chart
 
 
@@ -58,6 +63,91 @@ class LiveAddonCloneTests(unittest.TestCase):
 
     def _install(self, addon, **kwargs):
         return install_reused_live(self.root, addon, backup=False, log=lambda _message: None, **kwargs)
+
+    def test_removing_inherited_song_keeps_all_original_rows_and_charts(self):
+        before = {path: dump(path) for region in ("gl", "jp") for path in region_paths(self.root, region)}
+        charts = {path: path.read_bytes() for path in self.stages.iterdir()}
+        source = self._addon("id_live = 94001", "music_name_ko = '별도 설치'")
+        self._install(source)
+        with chdir(self.root):
+            token = remove.options()[0]["value"]
+            self.assertEqual(remove._remove(token), remove.DONE)
+            self.assertEqual(remove.options(), [])
+        self.assertTrue(source.exists())
+        self.assertEqual(before, {path: dump(path) for path in before})
+        self.assertEqual(charts, {path: path.read_bytes() for path in self.stages.iterdir()})
+
+    def test_clone_protects_scores_changed_files_and_other_region(self):
+        result = self._install(self._addon("id_live = 94002"))
+        stage_id = result["difficultyIds"][0]
+        file = self.stages / f"{stage_id}.json"
+        original = file.read_bytes()
+        with chdir(self.root):
+            token = remove.options()[0]["value"]
+            file.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, remove.CHANGED):
+                remove._remove(token)
+            file.write_bytes(original)
+            with closing_db("userdata.db") as db:
+                db.execute("CREATE TABLE test_score (live_difficulty_master_id INTEGER)")
+                db.execute("INSERT INTO test_score VALUES (?)", (stage_id,))
+            with self.assertRaisesRegex(ValueError, remove.USED):
+                remove._remove(token)
+            with closing_db("userdata.db") as db:
+                db.execute("DROP TABLE test_score")
+            other = "assets/db/jp/masterdata.db"
+            with closing_db(other) as db:
+                db.execute("UPDATE m_live_difficulty SET live_difficulty_id=? WHERE live_difficulty_id=21101", (stage_id,))
+            with self.assertRaisesRegex(ValueError, remove.USED):
+                remove._remove(token)
+            with closing_db(other) as db:
+                db.execute("UPDATE m_live_difficulty SET live_difficulty_id=21101 WHERE live_difficulty_id=?", (stage_id,))
+            self.assertEqual(file.read_bytes(), original)
+            self.assertEqual(remove._remove(token), remove.DONE)
+            self.assertFalse(file.exists())
+
+    def test_clone_override_and_interrupted_removal(self):
+        source = self._addon("id_live = 94001", "music_sabi_file = 'preview.acb'", files={"preview.acb": b"ACB"})
+        payload = {"music": None, "preview": {"sheet": "music_94001_SABI", "acb": b"ACB", "awb": None},
+                   "thumbnail": None, "charts": {}}
+        before = dump(self.master)
+        with patch("live_addon_clone.load_reuse_payloads", return_value=payload):
+            self._install(source)
+        with chdir(self.root):
+            token = remove.options()[0]["value"]
+            pack, = Path("static").glob("mvstudio_*")
+            # A second live now references the new preview through its main audio slot.
+            with closing_db(self.master) as db:
+                db.execute("UPDATE m_live SET bgm_path='music_94001_SABI' WHERE live_id=22")
+            with self.assertRaisesRegex(ValueError, remove.USED):
+                remove._remove(token)
+            with closing_db(self.master) as db:
+                db.execute("UPDATE m_live SET bgm_path='music_0022' WHERE live_id=22")
+            original = addon_store._Database.commit
+            calls = []
+
+            def interrupted(db):
+                if len(calls) == 2:
+                    raise KeyboardInterrupt
+                calls.append(original(db))
+
+            with patch.object(addon_store._Database, "commit", interrupted), self.assertRaises(KeyboardInterrupt):
+                remove._remove(token)
+            self.assertTrue(pack.exists())
+            addon_store.recover()
+            self.assertFalse(pack.exists())
+            self.assertFalse(Path(addon_store.JOURNAL).exists())
+            self.assertEqual(remove.options(), [])
+        self.assertEqual(dump(self.master), before)
+        for catalog in self.catalogs:
+            self.assertEqual(query(catalog, "SELECT * FROM m_asset_pack WHERE pack_name=?", (pack.name,)), [])
+
+    def test_clone_record_failure_rolls_back(self):
+        before = dump(self.master)
+        with patch.object(remove, "save_clone", side_effect=OSError("full")), self.assertRaises(OSError):
+            self._install(self._addon("id_live = 94001"))
+        self.assertEqual(dump(self.master), before)
+        self.assertEqual(list(self.stages.glob("94001*.json")), [])
 
     def _difficulty_rows(self, live_id):
         # Chart IDs and constant IDs are new. All inherited difficulty and constant values still match.
@@ -227,6 +317,48 @@ class LiveAddonCloneTests(unittest.TestCase):
                 self.assertEqual(encrypt_bytes((self.root / "static" / jacket_pack).read_bytes()), thumbnail)
                 self.assertEqual(query(catalog, "SELECT category FROM m_asset_package_mapping WHERE package_key='main' AND pack_name=?",
                                        (jacket_pack,)), [(8,)])
+
+        with chdir(self.root):
+            self.assertEqual(remove._remove(remove.options()[0]["value"]), remove.DONE)
+            self.assertFalse(list(Path("static").glob("mvstudio_*")))
+        self.assertEqual((self.stages / f"{difficulty}.json").read_bytes(), source_chart)
+        for catalog in self.catalogs:
+            self.assertEqual(self._music_mappings(catalog, 21), stock[catalog])
+
+    def test_a_jacket_as_a_unity_file_is_made_for_both_games(self):
+        problem = unity_platforms.CannotFit("shader", name="Jacket", A="ios", B="android")
+        for number, convertible in enumerate((True, False)):
+            live_id, jacket_file = 94010 + number, model("jacket", packs.IOS)
+            addon = self._addon(f"id_live = {live_id}", "thumbnail_file = 'new.unity'", files={"new.unity": jacket_file})
+            viewer = {"webtools": SimpleNamespace(), "webtools.core": SimpleNamespace(),
+                      "webtools.core.model_viewer": SimpleNamespace(_preflight_bundle=lambda raw: None)}
+            with patch.dict(sys.modules, viewer), patch.object(
+                    unity_platforms, "fit", side_effect=None if convertible else self.only("ios", problem), wraps=unity_platforms.fit):
+                result = self._install(addon)
+            addon.unlink()
+            self.assertEqual([note["kind"] for note in result["notes"]], ["finished", "made"] if convertible else ["shader"])
+            (jacket, base), = query(self.master, "SELECT n.jacket_asset_path,b.jacket_asset_path FROM m_live n, m_live b "
+                                                 "WHERE n.live_id=? AND b.live_id=21", (live_id,))
+            for catalog in self.catalogs:
+                game = "ios" if catalog.name.startswith("asset_i_") else "android"
+                row, = query(catalog, "SELECT pack_name,head,size,key1,key2 FROM texture WHERE asset_path=?", (jacket,))
+                if not convertible and game == "android":  # it has the picture of the base song
+                    self.assertEqual([row], query(catalog, "SELECT pack_name,head,size,key1,key2 FROM texture WHERE asset_path=?", (base,)))
+                    continue
+                stored = encrypt_bytes((self.root / "static" / row[0]).read_bytes())
+                self.assertEqual(unity_platforms.platform_of(stored), game)
+                self.assertEqual((stored == jacket_file, len(stored)), (game == "ios", row[2]))
+                self.assertEqual(query(catalog, "SELECT category,file_size FROM m_asset_package_mapping WHERE package_key='main' AND pack_name=?",
+                                       (row[0],)), [(8, len(stored))])
+                self.assertEqual(query(catalog, "SELECT count(*) FROM m_asset_pack WHERE pack_name LIKE 'mvstudio%'"), [(number + 1,)])
+
+    @staticmethod
+    def only(game, problem):
+        def fit(data, target, **_):
+            if target != game:
+                raise problem
+            return data, []
+        return fit
 
     def test_late_failure_rolls_back_catalogs_and_published_files(self):
         live_id, sheet = 94002, "music_94002_SABI"

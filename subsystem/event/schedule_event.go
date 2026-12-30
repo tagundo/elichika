@@ -44,6 +44,12 @@ func ScheduleEvent(eventId int32) {
 		utils.CheckErr(err)
 	}
 
+	continueEventChain()
+}
+
+// add the task that picks the next event if nothing about events is scheduled anymore
+func continueEventChain() {
+	var err error
 	tasks := []serverstate.ScheduledTask{}
 	serverstate.Database.Do(func(session *xorm.Session) {
 		err = session.Table("s_scheduled_task").Find(&tasks)
@@ -54,7 +60,6 @@ func ScheduleEvent(eventId int32) {
 			return
 		}
 	}
-	// no event, so we add a new task
 	scheduled_task.AddScheduledTask(serverstate.ScheduledTask{
 		Time:     0,
 		TaskName: "event_auto_scheduler",

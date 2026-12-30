@@ -24,7 +24,9 @@ class LiveAddonReuseEntryPoints(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "song.zip"
-            source.write_bytes(b"selected archive")
+            with zipfile.ZipFile(source, "w") as archive:  # a real ZIP: a file that is none is refused before the server is stopped
+                archive.writestr("a.txt", "selected archive")
+            original = source.read_bytes()
             config = {"base_live_id": 12035}
             module = SimpleNamespace(read_reuse_config=Mock(return_value=config),
                                      install_reused_live=Mock(return_value={"liveId": 91000}))
@@ -43,7 +45,7 @@ class LiveAddonReuseEntryPoints(unittest.TestCase):
                                                                config=config, backup=False, log=job.log)
             server.assert_called_once_with(job.log, stop=True, restart=False)
             self.assertIn("installed 1/1", receipt)
-            self.assertEqual(source.read_bytes(), b"selected archive")
+            self.assertEqual(source.read_bytes(), original)
 
     def test_blank_admin_value_leaves_base_id_to_the_zip(self):
         config = {"base_live_id": 12035}
@@ -69,9 +71,10 @@ class LiveAddonReuseEntryPoints(unittest.TestCase):
                 archive.writestr("modinstall.txt", "base_live_id = 12035\n")
             config = {"base_live_id": 12035}
             module = SimpleNamespace(read_reuse_config=Mock(return_value=config),
-                                     install_reused_live=Mock(return_value={"liveId": 91000}))
+                                     install_reused_live=Mock(return_value={"liveId": 91000, "notes": [
+                                         {"kind": "unread", "name": "picture", "A": "ios", "B": "android"}]}))
             output = io.StringIO()
-            with contextlib.chdir(root), contextlib.redirect_stdout(output), \
+            with patch.dict("os.environ", {"SIFAS_LANG": "en"}), contextlib.chdir(root), contextlib.redirect_stdout(output), \
                  patch.dict(sys.modules, {"live_addon_clone": module}), \
                  patch.object(sukusta_paths, "installer_dictionary_text", return_value=""), \
                  patch.object(sukusta_paths, "installer_scan_path", return_value=str(root)), \
@@ -85,7 +88,7 @@ class LiveAddonReuseEntryPoints(unittest.TestCase):
             self.assertEqual(response.call_args_list[-1].args[0], "would you like backup database? (y/n): ")
             module.read_reuse_config.assert_called_once_with(str(source))
             module.install_reused_live.assert_called_once_with(str(root), str(source), config=config, backup=False)
-            self.assertIn("Installed live ID: 91000", output.getvalue())
+            self.assertIn("Installed live ID: 91000\nThe jacket: Works only in the iOS game", output.getvalue())
 
 
 if __name__ == "__main__":

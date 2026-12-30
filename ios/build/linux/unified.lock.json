@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "purpose": "The parts of the unified IPA that only Xcode can build, taken from the last official release; everything else is built from the checkout",
+  "release": {
+    "repository": "tagundo/elichika",
+    "tag": "v2026.12.10.1",
+    "asset_id": 859759218,
+    "name": "Elichika-SIFAS-GL-2026.12.10.1-UNTESTED-iPhone-iPad.ipa",
+    "bytes": 356063649,
+    "sha256": "957bff40242283ec559dc0f603aa21ca2893682a6dde8647cd3dc3a0bfdc6a5d",
+    "source_sha": "1aeefed75e6a895bd9f8aa48fbfe33c68247d564",
+    "source_tree": "252825db34af1cb903929c4c07819ccf63279d49"
+  },
+  "runtime_input_git_blobs": {
+    "android/ci/patch_unitypy.py": "a4ea103d216141d159b5fbc021384e887b52dd64",
+    "ios/runtime/build-requirements.txt": "baab43734574f71d7712cc3d46e71bd648a4c3d7",
+    "ios/runtime/build_codecs.py": "1903ac078d2b63ee3f006c911cf4578e9b445830",
+    "ios/runtime/build_wheels.py": "0fc5d8a27b9b05bc7394e3efc74d5c73f25a6def",
+    "ios/runtime/framework_layout.py": "874a9716d79ded3c6e90724944051dfcc5c60b0f",
+    "ios/runtime/provision.py": "49708005171e0b9f2c1d66af769c4517d77396c8",
+    "ios/runtime/runtime-lock.json": "d702f0877f6f0870f24e4dea5106ea2ca7cecaf7",
+    "ios/runtime/texture65_library.cpp": "e879f264cff5ae1216137f8e908d3930215e579c"
+  },
+  "availability_builtin": {
+    "name": "os_version_check.c",
+    "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.7/compiler-rt/lib/builtins/os_version_check.c",
+    "bytes": 11608,
+    "sha256": "bc0b9f10e8d1a1ac5905d710f1c9fead23878e31233748d580393edc4e3bfc18"
+  },
+  "go_version": "go1.22.12"
+}

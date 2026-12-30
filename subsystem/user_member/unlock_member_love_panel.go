@@ -7,21 +7,25 @@ import (
 	"elichika/generic"
 	"elichika/subsystem/user_content"
 	"elichika/subsystem/user_info_trigger"
+	"elichika/subsystem/user_mission"
 	"elichika/userdata"
 
-	"sort"
+	"slices"
 )
 
 func UnlockMemberLovePanel(session *userdata.Session, memberId, memberLovePanelId int32, lovePanelCellIds []int32) client.MemberLovePanel {
 	panel := GetMemberLovePanel(session, memberId)
+	// the client shows an old board if it was changed outside of the game, so it can ask for cells that are already open
+	newCellIds := []int32{}
 	for _, cellId := range lovePanelCellIds {
-		panel.MemberLovePanelCellIds.Append(cellId)
+		if !slices.Contains(panel.MemberLovePanelCellIds.Slice, cellId) {
+			panel.MemberLovePanelCellIds.Append(cellId)
+			newCellIds = append(newCellIds, cellId)
+		}
 	}
-	sort.Slice(panel.MemberLovePanelCellIds.Slice, func(i, j int) bool {
-		return panel.MemberLovePanelCellIds.Slice[i] < panel.MemberLovePanelCellIds.Slice[j]
-	})
+	panel.Fix()
 	// remove resource
-	for _, cellId := range lovePanelCellIds {
+	for _, cellId := range newCellIds {
 		for _, resource := range session.Gamedata.MemberLovePanelCell[cellId].Resources {
 			if config.Conf.ResourceConfig().ConsumePracticeItems {
 				user_content.RemoveContent(session, resource)
@@ -31,7 +35,7 @@ func UnlockMemberLovePanel(session *userdata.Session, memberId, memberLovePanelI
 
 	// if is full panel, then we have to send a basic info trigger to actually open up the next panel
 	unlockCount := panel.MemberLovePanelCellIds.Size()
-	if unlockCount%5 == 0 {
+	if (len(newCellIds) > 0) && (unlockCount%5 == 0) {
 		member := GetMember(session, panel.MemberId)
 		masterLovePanel := session.Gamedata.MemberLovePanel[memberLovePanelId]
 		if (masterLovePanel.NextPanel != nil) && (masterLovePanel.NextPanel.LoveLevelMasterLoveLevel <= member.LoveLevel) {
@@ -41,5 +45,7 @@ func UnlockMemberLovePanel(session *userdata.Session, memberId, memberLovePanelI
 		}
 	}
 	UpdateMemberLovePanel(session, panel)
+	user_mission.UpdateProgress(session, enum.MissionClearConditionTypeMemberLovePanelCell, &memberId, nil,
+		memberLovePanelCellProgressHandler)
 	return panel
 }

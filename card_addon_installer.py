@@ -6,17 +6,17 @@
 구조:
   1. 헬퍼 함수      - 백업, 암호화, 고유 ID 생성, 스킬 아이콘 조회
   2. 데이터 테이블  - 캐릭터 이름/의존성, 가챠 연출, 트레이닝 트리, 스킬 아이콘
-  3. 메인 흐름      - zip 선택 -> 설정 exec -> 암호화 -> DB 등록 -> 마무리
+  3. 메인 흐름      - zip 선택 -> 설정 읽기 -> 암호화 -> DB 등록 -> 마무리
 
-주의: 애드온 zip 안의 .txt 설정 파일과 dictionary_skill_en.txt 는 원본과
-동일하게 모듈 전역 네임스페이스에서 exec 되므로, 설정 변수와 스킬 문구
-사전들(effect_type_dictionary 등)은 모듈 전역 변수로 유지됩니다.
+카드는 일본판 게임에만 추가됩니다. 의상 모델은 Android용과 iOS용이 따로 있어서, 없는 쪽은
+만들어 넣습니다(costume_prepare). 그림과 소리는 두 게임이 같은 파일을 씁니다.
+
+주의: 애드온 zip 안의 .txt 설정은 실행하지 않고 값만 읽습니다(addon_zip).
+서버에 들어 있는 dictionary_skill_en.txt 는 원본과 동일하게 모듈 전역에서
+exec 되므로, 스킬 문구 사전들(effect_type_dictionary 등)은 전역 변수입니다.
 """
 
-import sqlite3
 import os
-import zipfile
-import io
 import platform
 import random
 import sys
@@ -24,7 +24,23 @@ import shutil
 import json
 import hashlib
 from datetime import datetime
+from addon_store import alone, commit_addon, database, record_inserts, resumed, store_pack
+from addon_zip import (BAD_CHOICE, LARGEST, NO_SETTINGS, SAME_NAME, AddonError, acb_sheet_name, amount, check_free,
+                       check_new_packs, checked, choice, load_addon, number, pack_name, text, whole)
+import costume_installed
+import costume_prepare
+from sifac_ios_pack import MARK, crypt
 from sukusta_paths import installer_dictionary_text, installer_scan_path
+from unity_platforms import CannotFit, platform_of
+
+from addon_store import verification
+
+review = verification.get()
+if review is not None:
+    # Use the same parsing, conversion and SQL on private copies only.
+    database, commit_addon, store_pack = review.database, review.finish, review.pack
+    input, print = review.answer, review.quiet
+    check_free, check_new_packs = review.check_free, review.check_new_packs
 
 check_json_config = "config.json"
 
@@ -33,6 +49,8 @@ if not os.path.exists(check_json_config):
     sys.exit(1)
 
 def clear_terminal():
+    if review is not None:
+        return
     system = platform.system()
     if system == 'Windows':
         os.system('cls')
@@ -67,15 +85,18 @@ def backup_operate(filelist):
 
     print("Backup completed successfully.")
 
+# 일본판의 두 게임. 카드 목록(masterdata)은 하나를 함께 쓰므로 양쪽에 모두 등록한다.
+CATALOGS = {"android": "assets/db/jp/asset_a_ja.db", "ios": "assets/db/jp/asset_i_ja.db"}
+
 filelist = [
-    "assets/db/jp/asset_a_ja.db",
+    *CATALOGS.values(),
     "assets/db/jp/dictionary_ja_k.db",
     "assets/db/jp/masterdata.db",
     "serverdata.db",
     "userdata.db"
 ]
 
-# load up dictionary (스킬 문구 사전 - 사전 DB 블록에서 exec 됨)
+# load up dictionary (스킬 문구 사전 - check_addon에서 exec 됨)
 keyload_en = installer_dictionary_text("dictionary_skill_en.txt")
 
 # category
@@ -119,40 +140,24 @@ def generate_unique_id(cursor, count_sql, upper, lower=0):
         if cursor.fetchone()[0] == 0:
             return new_id
 
-def generate_unique_hash(cursor, count_sql):
-    """해당 테이블에 없는 32비트 16진 해시를 뽑는다."""
+def generate_unique_hash(table):
+    """두 카탈로그 어디에도 없는 32비트 16진 해시를 뽑는다."""
     while True:
         new_hash = format(random.randint(0, 0xFFFFFFFF), 'x')
-        cursor.execute(count_sql, (new_hash,))
-        if cursor.fetchone()[0] == 0:
+        for path in CATALOGS.values():
+            with database(path) as catalog:
+                if catalog.execute(f"SELECT COUNT(*) FROM main.{table} WHERE asset_path = ?;", (new_hash,)).fetchone()[0]:
+                    break
+        else:
             return new_hash
 
-def read_acb_sheet_name(path):
-    """오프셋 1438부터 0x00 직전까지의 텍스트(시트 이름)를 읽는다."""
-    with open(path, 'rb') as file:
-        file.seek(1438)
-        selected_text_deretote = b''
-        while True:
-            byte = file.read(1)
-            if byte == b'\x00':
-                break
-            selected_text_deretote += byte
-        return selected_text_deretote.decode('utf-8')
-
-def encrypt_asset_if_needed(src, dst, label):
-    """key (12345, 0, 0) XOR 암호화. 이미 결과 파일이 있으면 건너뜀."""
-    if not os.path.exists(dst):
-        with open(src, "rb") as file:
-            data = bytearray(file.read())
-            key_0 = 12345
-            key_1 = 0
-            key_2 = 0
-            print(f"encrypting {label}")
-            manipulate_file(data, key_0, key_1, key_2)
-            with open(dst, "wb") as file:
-                file.write(data)
-    else:
-        print(f"{label} already encrypted")
+def encrypt_asset(src, name, label):
+    """key (12345, 0, 0) XOR 암호화 후 팩 폴더에 저장한다."""
+    with open(src, "rb") as file:
+        data = bytearray(file.read())
+    print(f"encrypting {label}")
+    manipulate_file(data, 12345, 0, 0)
+    store_pack(name, data)
 
 # ---- 스킬 아이콘 매핑 (원본 if/elif 순서 그대로, 첫 일치 우선) ----
 # 'KSLASH' 항목은 원본의 'K' + chr(left_slash_fix) 로직을 그대로 따른다:
@@ -326,18 +331,24 @@ TRAINING_TREE_PARAMS = {
     ('UR', 4): [('1', '2', 'cell1_stamina'), ('5', '2', 'cell1_stamina'), ('9', '2', 'cell1_stamina'), ('11', '2', 'cell1_stamina'), ('13', '2', 'cell1_stamina'), ('14', '2', 'cell1_stamina'), ('29', '2', 'cell1_stamina'), ('31', '2', 'cell1_stamina'), ('33', '2', 'cell1_stamina'), ('36', '2', 'cell1_stamina'), ('38', '2', 'cell1_stamina'), ('45', '2', 'cell1_stamina'), ('16', '2', 'cell2_stamina'), ('17', '2', 'cell2_stamina'), ('18', '2', 'cell2_stamina'), ('19', '2', 'cell2_stamina'), ('20', '2', 'cell2_stamina'), ('58', '2', 'cell2_stamina'), ('61', '2', 'cell2_stamina'), ('62', '2', 'cell2_stamina'), ('65', '2', 'cell2_stamina'), ('69', '2', 'cell2_stamina'), ('71', '2', 'cell2_stamina'), ('72', '2', 'cell3_stamina'), ('2', '3', 'cell1_appeal'), ('6', '3', 'cell1_appeal'), ('8', '3', 'cell1_appeal'), ('12', '3', 'cell1_appeal'), ('28', '3', 'cell1_appeal'), ('30', '3', 'cell1_appeal'), ('32', '3', 'cell1_appeal'), ('35', '3', 'cell1_appeal'), ('39', '3', 'cell1_appeal'), ('41', '3', 'cell1_appeal'), ('43', '3', 'cell1_appeal'), ('46', '3', 'cell1_appeal'), ('21', '3', 'cell2_appeal'), ('23', '3', 'cell2_appeal'), ('25', '3', 'cell2_appeal'), ('48', '3', 'cell2_appeal'), ('52', '3', 'cell2_appeal'), ('53', '3', 'cell2_appeal'), ('54', '3', 'cell2_appeal'), ('57', '3', 'cell2_appeal'), ('59', '3', 'cell2_appeal'), ('60', '3', 'cell2_appeal'), ('67', '3', 'cell2_appeal'), ('70', '3', 'cell3_appeal'), ('3', '4', 'cell1_technique'), ('4', '4', 'cell1_technique'), ('7', '4', 'cell1_technique'), ('10', '4', 'cell1_technique'), ('15', '4', 'cell1_technique'), ('27', '4', 'cell1_technique'), ('34', '4', 'cell1_technique'), ('37', '4', 'cell1_technique'), ('40', '4', 'cell1_technique'), ('42', '4', 'cell1_technique'), ('44', '4', 'cell1_technique'), ('47', '4', 'cell1_technique'), ('22', '4', 'cell2_technique'), ('24', '4', 'cell2_technique'), ('26', '4', 'cell2_technique'), ('49', '4', 'cell2_technique'), ('50', '4', 'cell2_technique'), ('51', '4', 'cell2_technique'), ('55', '4', 'cell2_technique'), ('56', '4', 'cell2_technique'), ('63', '4', 'cell2_technique'), ('64', '4', 'cell2_technique'), ('66', '4', 'cell2_technique'), ('68', '4', 'cell3_technique')],
     ('FES', 1): [('2', '2', 'cell1_stamina'), ('6', '2', 'cell1_stamina'), ('8', '2', 'cell1_stamina'), ('12', '2', 'cell1_stamina'), ('28', '2', 'cell1_stamina'), ('30', '2', 'cell1_stamina'), ('32', '2', 'cell1_stamina'), ('35', '2', 'cell1_stamina'), ('39', '2', 'cell1_stamina'), ('41', '2', 'cell1_stamina'), ('43', '2', 'cell1_stamina'), ('46', '2', 'cell1_stamina'), ('21', '2', 'cell2_stamina'), ('23', '2', 'cell2_stamina'), ('25', '2', 'cell2_stamina'), ('48', '2', 'cell2_stamina'), ('52', '2', 'cell2_stamina'), ('53', '2', 'cell2_stamina'), ('54', '2', 'cell2_stamina'), ('57', '2', 'cell2_stamina'), ('59', '2', 'cell2_stamina'), ('60', '2', 'cell2_stamina'), ('67', '2', 'cell2_stamina'), ('70', '2', 'cell3_stamina'), ('1', '3', 'cell1_appeal'), ('5', '3', 'cell1_appeal'), ('9', '3', 'cell1_appeal'), ('11', '3', 'cell1_appeal'), ('13', '3', 'cell1_appeal'), ('14', '3', 'cell1_appeal'), ('29', '3', 'cell1_appeal'), ('31', '3', 'cell1_appeal'), ('33', '3', 'cell1_appeal'), ('36', '3', 'cell1_appeal'), ('38', '3', 'cell1_appeal'), ('45', '3', 'cell1_appeal'), ('16', '3', 'cell2_appeal'), ('17', '3', 'cell2_appeal'), ('18', '3', 'cell2_appeal'), ('19', '3', 'cell2_appeal'), ('20', '3', 'cell2_appeal'), ('58', '3', 'cell2_appeal'), ('61', '3', 'cell2_appeal'), ('62', '3', 'cell2_appeal'), ('65', '3', 'cell2_appeal'), ('69', '3', 'cell2_appeal'), ('71', '3', 'cell2_appeal'), ('72', '3', 'cell3_appeal'), ('3', '4', 'cell1_technique'), ('4', '4', 'cell1_technique'), ('7', '4', 'cell1_technique'), ('10', '4', 'cell1_technique'), ('15', '4', 'cell1_technique'), ('27', '4', 'cell1_technique'), ('34', '4', 'cell1_technique'), ('37', '4', 'cell1_technique'), ('40', '4', 'cell1_technique'), ('42', '4', 'cell1_technique'), ('44', '4', 'cell1_technique'), ('47', '4', 'cell1_technique'), ('22', '4', 'cell2_technique'), ('24', '4', 'cell2_technique'), ('26', '4', 'cell2_technique'), ('49', '4', 'cell2_technique'), ('50', '4', 'cell2_technique'), ('51', '4', 'cell2_technique'), ('55', '4', 'cell2_technique'), ('56', '4', 'cell2_technique'), ('63', '4', 'cell2_technique'), ('64', '4', 'cell2_technique'), ('66', '4', 'cell2_technique'), ('68', '4', 'cell3_technique')],
     ('FES', 2): [('3', '2', 'cell1_stamina'), ('4', '2', 'cell1_stamina'), ('7', '2', 'cell1_stamina'), ('10', '2', 'cell1_stamina'), ('15', '2', 'cell1_stamina'), ('27', '2', 'cell1_stamina'), ('34', '2', 'cell1_stamina'), ('37', '2', 'cell1_stamina'), ('40', '2', 'cell1_stamina'), ('42', '2', 'cell1_stamina'), ('44', '2', 'cell1_stamina'), ('47', '2', 'cell1_stamina'), ('22', '2', 'cell2_stamina'), ('24', '2', 'cell2_stamina'), ('26', '2', 'cell2_stamina'), ('49', '2', 'cell2_stamina'), ('50', '2', 'cell2_stamina'), ('51', '2', 'cell2_stamina'), ('55', '2', 'cell2_stamina'), ('56', '2', 'cell2_stamina'), ('63', '2', 'cell2_stamina'), ('64', '2', 'cell2_stamina'), ('66', '2', 'cell2_stamina'), ('68', '2', 'cell3_stamina'), ('2', '3', 'cell1_appeal'), ('6', '3', 'cell1_appeal'), ('8', '3', 'cell1_appeal'), ('12', '3', 'cell1_appeal'), ('28', '3', 'cell1_appeal'), ('30', '3', 'cell1_appeal'), ('32', '3', 'cell1_appeal'), ('35', '3', 'cell1_appeal'), ('39', '3', 'cell1_appeal'), ('41', '3', 'cell1_appeal'), ('43', '3', 'cell1_appeal'), ('46', '3', 'cell1_appeal'), ('21', '3', 'cell2_appeal'), ('23', '3', 'cell2_appeal'), ('25', '3', 'cell2_appeal'), ('48', '3', 'cell2_appeal'), ('52', '3', 'cell2_appeal'), ('53', '3', 'cell2_appeal'), ('54', '3', 'cell2_appeal'), ('57', '3', 'cell2_appeal'), ('59', '3', 'cell2_appeal'), ('60', '3', 'cell2_appeal'), ('67', '3', 'cell2_appeal'), ('70', '3', 'cell3_appeal'), ('1', '4', 'cell1_technique'), ('5', '4', 'cell1_technique'), ('9', '4', 'cell1_technique'), ('11', '4', 'cell1_technique'), ('13', '4', 'cell1_technique'), ('14', '4', 'cell1_technique'), ('29', '4', 'cell1_technique'), ('31', '4', 'cell1_technique'), ('33', '4', 'cell1_technique'), ('36', '4', 'cell1_technique'), ('38', '4', 'cell1_technique'), ('45', '4', 'cell1_technique'), ('16', '4', 'cell2_technique'), ('17', '4', 'cell2_technique'), ('18', '4', 'cell2_technique'), ('19', '4', 'cell2_technique'), ('20', '4', 'cell2_technique'), ('58', '4', 'cell2_technique'), ('61', '4', 'cell2_technique'), ('62', '4', 'cell2_technique'), ('65', '4', 'cell2_technique'), ('69', '4', 'cell2_technique'), ('71', '4', 'cell2_technique'), ('72', '4', 'cell3_technique')],
-    ('FES', 3): [],
-    ('FES', 4): [],
     ('PARTY', 1): [('2', '2', 'cell1_stamina'), ('4', '2', 'cell1_stamina'), ('11', '2', 'cell1_stamina'), ('13', '2', 'cell1_stamina'), ('30', '2', 'cell1_stamina'), ('31', '2', 'cell1_stamina'), ('32', '2', 'cell1_stamina'), ('33', '2', 'cell1_stamina'), ('34', '2', 'cell1_stamina'), ('53', '2', 'cell1_stamina'), ('54', '2', 'cell1_stamina'), ('55', '2', 'cell1_stamina'), ('56', '2', 'cell1_stamina'), ('57', '2', 'cell1_stamina'), ('58', '2', 'cell1_stamina'), ('59', '2', 'cell1_stamina'), ('60', '2', 'cell1_stamina'), ('61', '2', 'cell1_stamina'), ('19', '2', 'cell2_stamina'), ('23', '2', 'cell2_stamina'), ('24', '2', 'cell2_stamina'), ('64', '2', 'cell2_stamina'), ('65', '2', 'cell2_stamina'), ('25', '2', 'cell3_stamina'), ('1', '3', 'cell1_appeal'), ('3', '3', 'cell1_appeal'), ('6', '3', 'cell1_appeal'), ('8', '3', 'cell1_appeal'), ('10', '3', 'cell1_appeal'), ('12', '3', 'cell1_appeal'), ('14', '3', 'cell1_appeal'), ('15', '3', 'cell1_appeal'), ('17', '3', 'cell1_appeal'), ('26', '3', 'cell1_appeal'), ('27', '3', 'cell1_appeal'), ('28', '3', 'cell1_appeal'), ('29', '3', 'cell1_appeal'), ('48', '3', 'cell1_appeal'), ('49', '3', 'cell1_appeal'), ('50', '3', 'cell1_appeal'), ('51', '3', 'cell1_appeal'), ('52', '3', 'cell1_appeal'), ('20', '3', 'cell2_appeal'), ('22', '3', 'cell2_appeal'), ('63', '3', 'cell2_appeal'), ('67', '3', 'cell2_appeal'), ('69', '3', 'cell2_appeal'), ('70', '3', 'cell3_appeal'), ('5', '4', 'cell1_technique'), ('7', '4', 'cell1_technique'), ('9', '4', 'cell1_technique'), ('16', '4', 'cell1_technique'), ('18', '4', 'cell1_technique'), ('35', '4', 'cell1_technique'), ('36', '4', 'cell1_technique'), ('37', '4', 'cell1_technique'), ('38', '4', 'cell1_technique'), ('39', '4', 'cell1_technique'), ('40', '4', 'cell1_technique'), ('41', '4', 'cell1_technique'), ('42', '4', 'cell1_technique'), ('43', '4', 'cell1_technique'), ('44', '4', 'cell1_technique'), ('45', '4', 'cell1_technique'), ('46', '4', 'cell1_technique'), ('47', '4', 'cell1_technique'), ('21', '4', 'cell2_technique'), ('62', '4', 'cell2_technique'), ('66', '4', 'cell2_technique'), ('68', '4', 'cell2_technique'), ('71', '4', 'cell2_technique'), ('72', '4', 'cell3_technique')],
-    ('PARTY', 2): [],
     ('PARTY', 3): [('63', '2', 'cell2_stamina'), ('67', '2', 'cell2_stamina'), ('69', '2', 'cell2_stamina'), ('70', '2', 'cell3_stamina'), ('15', '2', 'cell1_stamina'), ('17', '2', 'cell1_stamina'), ('20', '2', 'cell2_stamina'), ('22', '2', 'cell2_stamina'), ('10', '2', 'cell1_stamina'), ('12', '2', 'cell1_stamina'), ('14', '2', 'cell1_stamina'), ('48', '2', 'cell1_stamina'), ('49', '2', 'cell1_stamina'), ('50', '2', 'cell1_stamina'), ('51', '2', 'cell1_stamina'), ('52', '2', 'cell1_stamina'), ('6', '2', 'cell1_stamina'), ('8', '2', 'cell1_stamina'), ('26', '2', 'cell1_stamina'), ('27', '2', 'cell1_stamina'), ('28', '2', 'cell1_stamina'), ('29', '2', 'cell1_stamina'), ('1', '2', 'cell1_stamina'), ('3', '2', 'cell1_stamina'), ('40', '3', 'cell1_appeal'), ('41', '3', 'cell1_appeal'), ('42', '3', 'cell1_appeal'), ('43', '3', 'cell1_appeal'), ('62', '3', 'cell2_appeal'), ('66', '3', 'cell2_appeal'), ('68', '3', 'cell2_appeal'), ('71', '3', 'cell2_appeal'), ('72', '3', 'cell3_appeal'), ('16', '3', 'cell1_appeal'), ('18', '3', 'cell1_appeal'), ('21', '3', 'cell2_appeal'), ('35', '3', 'cell1_appeal'), ('36', '3', 'cell1_appeal'), ('37', '3', 'cell1_appeal'), ('38', '3', 'cell1_appeal'), ('39', '3', 'cell1_appeal'), ('5', '3', 'cell1_appeal'), ('7', '3', 'cell1_appeal'), ('9', '3', 'cell1_appeal'), ('44', '3', 'cell1_appeal'), ('45', '3', 'cell1_appeal'), ('46', '3', 'cell1_appeal'), ('47', '3', 'cell1_appeal'), ('24', '4', 'cell2_technique'), ('25', '4', 'cell3_technique'), ('58', '4', 'cell1_technique'), ('59', '4', 'cell1_technique'), ('60', '4', 'cell1_technique'), ('61', '4', 'cell1_technique'), ('64', '4', 'cell2_technique'), ('65', '4', 'cell2_technique'), ('19', '4', 'cell2_technique'), ('23', '4', 'cell2_technique'), ('53', '4', 'cell1_technique'), ('54', '4', 'cell1_technique'), ('55', '4', 'cell1_technique'), ('56', '4', 'cell1_technique'), ('57', '4', 'cell1_technique'), ('11', '4', 'cell1_technique'), ('13', '4', 'cell1_technique'), ('30', '4', 'cell1_technique'), ('31', '4', 'cell1_technique'), ('32', '4', 'cell1_technique'), ('33', '4', 'cell1_technique'), ('34', '4', 'cell1_technique'), ('2', '4', 'cell1_technique'), ('4', '4', 'cell1_technique')],
 }
+# 나머지 롤: FES는 UR과 같고, PARTY는 칸이 같고 능력치만 자리를 바꾼다 (게임에 있는 카드에서 확인).
+# 이 표가 비어 있으면 그 카드의 트레이닝 트리 칸을 여는 요청이 서버에서 실패한다.
+_CELL_STATS = {'2': 'stamina', '3': 'appeal', '4': 'technique'}
+TRAINING_TREE_PARAMS['FES', 3] = TRAINING_TREE_PARAMS['UR', 3]
+TRAINING_TREE_PARAMS['FES', 4] = TRAINING_TREE_PARAMS['UR', 4]
+for _role, _types in ((2, {'2': '3', '3': '4', '4': '2'}), (4, {'2': '3', '3': '2', '4': '4'})):
+    TRAINING_TREE_PARAMS['PARTY', _role] = [(no, _types[kind], cell[:6] + _CELL_STATS[_types[kind]])
+                                            for no, kind, cell in TRAINING_TREE_PARAMS['PARTY', 1]]
 
 # ============================================================
 # 메인 흐름
 # ============================================================
 
-# ---- 애드온 설정 기본값 (zip 안의 .txt가 exec로 덮어씀) ----
+# ---- 애드온 설정 기본값 (zip 안의 .txt 값으로 바뀜) ----
+_installer_names = {*globals(), "_installer_names"}
 # init code default value (do nothing)
 id_card = None
 id_active_skill = None
@@ -369,6 +380,7 @@ is_gacha1_or_event2_card = 1
 active_skill_voice_file = ""
 costume_file = ""
 costume_thumbnail_file = ""
+rina_unmask_costume_file = ""
 card_normal_file = ""
 card_normal_thumbnail_file = ""
 card_normal_still_file = ""
@@ -478,20 +490,16 @@ passive_skill_evaluation = 0
 passive_skill_evaluation_step_even_up = 0
 passive_skill_evaluation_step_odd_up = 0
 
-modding_elichika_path = installer_scan_path("card", "assets/package/card/")
+ADDON_DEFAULTS = {name: value for name, value in dict(globals()).items() if name not in _installer_names}
+
+modding_elichika_path = review.inbox if review is not None else installer_scan_path("card", "assets/package/card/")
 
 if not os.path.exists(modding_elichika_path):
     os.makedirs(modding_elichika_path)
 
-encrypted_folder = "static/assets/"
-
-if not os.path.exists(encrypted_folder):
-    os.makedirs(encrypted_folder)
-
 # ---- zip 파일 선택 ----
 clear_terminal()
-temp_directory = "assets/package/.cache/"
-shutil.rmtree(temp_directory, ignore_errors=True)
+temp_directory = review.extract if review is not None else "assets/package/.cache/"
 
 zip_files = []
 for root, dirs, files in os.walk(modding_elichika_path):
@@ -517,24 +525,102 @@ except ValueError:
     print("Invalid input. Please enter a number.")
     sys.exit(1)
 
-# ---- zip 추출 및 .txt 설정 exec (원본과 동일하게 모듈 전역에서 실행) ----
-os.makedirs(temp_directory, exist_ok=True)
-with open(zip_file_path, 'rb') as zip_file:
-    zip_data = zip_file.read()
+# ---- zip 추출 및 .txt 설정 읽기 ----
+MASTER_DB = "assets/db/jp/masterdata.db"
+CARD_PICTURES = ("card_normal_file", "card_normal_thumbnail_file", "card_normal_still_file", "card_normal_deck_file",
+                 "card_awaken_file", "card_awaken_thumbnail_file", "card_awaken_still_file", "card_awaken_deck_file")
+NEEDED_FILES = ("costume_file", "costume_thumbnail_file", "active_skill_voice_file")
 
-zip_buffer = io.BytesIO(zip_data)
 
-with zipfile.ZipFile(zip_buffer, 'r') as zip_ref:
-    zip_ref.extractall(temp_directory)
-    for file_info in zip_ref.infolist():
-        if file_info.filename.endswith('.txt'):
-            txt_file_path = os.path.join(temp_directory, file_info.filename)
-            with open(txt_file_path, 'r', encoding='utf-8') as txt_file:
-                try:
-                    file_content = txt_file.read()
-                    exec(file_content)
-                except Exception as e:
-                    print(f"Error executing file: {file_info.filename}\nError: {e}")
+def unused_files(values):
+    """가챠 음성은 UR, FES, PARTY에서만, 가면 벗은 모델은 리나에서만 쓴다."""
+    return [name for name, used in (("card_gacha_voice_file", values["rarity_card"] in ("UR", "FES", "PARTY")),
+                                    ("rina_unmask_costume_file", whole(values["chara_id"]) == 209)) if not used]
+
+
+def fixed_card_id():
+    """id_card로 정한 카드 ID: 앞 두 자리 + 캐릭터 + 레어도 + 나머지."""
+    member = {211: 212, 212: 211}.get(chara_id, chara_id)
+    return f"{int(str(id_card)[:2])}{member:03}{RARITY_CARD_CONSTANTS[rarity_card][0]}{int(str(id_card)[1:])}"
+
+
+def check_addon():
+    """아무것도 쓰기 전에 설정값과 ID를 모두 확인한다. 틀린 값이 들어가면 서버가 시작하지 못한다."""
+    exec(keyload_en, globals())  # effect_type_dictionary 등
+    pictures = [name for name in CARD_PICTURES if not globals()[name]]
+    voice = ["card_gacha_voice_file"] if rarity_card in ("UR", "FES", "PARTY") and not card_gacha_voice_file else []
+    mask = ["rina_unmask_costume_file"] if whole(chara_id) == 209 and not rina_unmask_costume_file else []
+    for field in pictures + voice + mask:
+        raise AddonError(NO_SETTINGS, field=field)
+    value = amount(0, 200000)  # 100배(%)와 10배(대상 수)를 해도 서버가 읽는 32비트를 넘지 않는다
+    globals().update(checked({name: globals()[name] for name in ADDON_DEFAULTS}, {
+        **{name: text for name in ADDON_DEFAULTS if name.startswith(("card_name_", "card_gacha_serif_", "active_skill_name_"))
+           or name == "card_description"},
+        **{name: amount(-10000, 10000) for name in ADDON_DEFAULTS if "_trimming_" in name},
+        "rarity_card": choice(*RARITY_CARD_CONSTANTS), "attribute_card": choice(1, 2, 3, 4, 5, 6, 9),
+        "role_card": choice(1, 2, 3, 4), "is_gacha1_or_event2_card": choice(1, 2), "chara_id": choice(*CHARA_NAMES),
+        **{f"card_{name}_{stat}": number(0, 900000000) for name in ("base", "training_tree_awaken")
+           for stat in ("appeal", "stamina", "technique")},
+        **{f"card_training_tree_cell_extra_{stat}": amount(-900000000, 900000000)
+           for stat in ("appeal", "stamina", "technique")},
+        "id_card": number(10, optional=True),
+        **{name: number(1, LARGEST // 100, optional=True)  # 뒤에 두 자리가 더 붙는다
+           for name in ("id_active_skill", "id_active_skill_ability", "id_passive_skill")},
+        **{name: number(0, 100000000) for name in ADDON_DEFAULTS if "_evaluation" in name},
+        **dict.fromkeys(("active_skill_effect_value", "active_skill_effect_value_step_up", "passive_skill_effect_value",
+                         "passive_skill_effect_value_step_up", "active_skill_ability_effect_value"), value),
+        "active_skill_ability_chance_percent": amount(0, 100),
+        **({} if active_skill_chance_percent is None else {"active_skill_chance_percent": amount(0, 100)}),
+        **dict.fromkeys(("active_skill_effect_type", "passive_skill_effect_type", "active_skill_ability_effect_type"),
+                        number(min(effect_type_dictionary), max(effect_type_dictionary))),
+        **dict.fromkeys(("active_skill_target_id1", "passive_skill_target_id1", "active_skill_ability_target_id1"),
+                        number(min(skill_target_dictionary), max(skill_target_dictionary))),
+        "active_skill_ability_condition_id1": number(min(skill_condition_dictionary), max(skill_condition_dictionary)),
+        **dict.fromkeys(("active_skill_effect_finish_type", "active_skill_ability_effect_finish_type", "active_skill_type",
+                         "active_skill_ability_trigger_type", "active_skill_effect_target_parameter",
+                         "active_skill_ability_effect_target_parameter"), number(1, 255)),
+        **dict.fromkeys(("active_skill_effect_finish_value", "active_skill_ability_effect_finish_value"), number())}))
+    # %가 아닌 효과값은 그대로 저장되므로 정수여야 한다
+    for kind, names in ((active_skill_effect_type, ("active_skill_effect_value", "active_skill_effect_value_step_up")),
+                        (active_skill_ability_effect_type, ("active_skill_ability_effect_value",))):
+        if kind in skill_effect_category_calculation_add:
+            globals().update({name: number()(name, globals()[name]) for name in names})
+    if (active_skill_effect_type not in skill_effect_category_immediate | skill_effect_category_immediate_remove
+            | skill_effect_category_activebasebuff and active_skill_effect_finish_type not in finish_type_dictionary):
+        raise AddonError(BAD_CHOICE, field="active_skill_effect_finish_type", value=active_skill_effect_finish_type,
+                         choices=", ".join(map(str, finish_type_dictionary)))
+    if id_card is not None:
+        new_id = number(1)("id_card", fixed_card_id())
+        for table in ("m_card", "m_suit"):
+            check_free("id_card", new_id, [MASTER_DB], table, "id")
+    skills = [(name, globals()[name], count) for name, count in
+              (("id_active_skill", 5), ("id_passive_skill", 7), ("id_active_skill_ability", 1)) if globals()[name] is not None]
+    for name, value, count in skills:
+        if [other for _, other, _ in skills].count(value) > 1:
+            raise AddonError(SAME_NAME, name=value)
+        for ending in range(1, count + 1):
+            check_free(name, value * 100 + ending, [MASTER_DB], "m_skill", "id")
+
+
+alone()
+try:
+    if review is None and resumed(zip_file_path):  # 중간에 끊긴 이 zip의 설치를 방금 마저 끝냈다
+        costume_prepare.tell(os.path.basename(zip_file_path), [{"kind": "resumed"}])
+        print("FINISHED")
+        sys.exit(0)
+    if review is None:
+        record_inserts()
+    globals().update(load_addon(zip_file_path, temp_directory, ADDON_DEFAULTS, NEEDED_FILES,
+                                (*NEEDED_FILES, *CARD_PICTURES, "card_gacha_voice_file", "rina_unmask_costume_file"),
+                                unused=unused_files))
+    check_addon()
+    card_id_fixed = fixed_card_id() if id_card is not None else None
+    # 팩 이름은 소문자와 숫자만 쓸 수 있다
+    costume_filename, thumbnail_costume_filename = map(pack_name, (costume_file, costume_thumbnail_file))
+    rina_unmask_costume_filename = pack_name(rina_unmask_costume_file) if whole(chara_id) == 209 else ""
+except AddonError as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
 
 # ---- 캐릭터 ID 보정 및 그룹 산출 ----
 # Get user inputs
@@ -552,7 +638,7 @@ elif 201 <= chara_id <= 212:
 
 # ---- 요약 출력 및 확인 ----
 clear_terminal()
-print('Name: ' + card_name_en)
+print(f'Name: {card_name_en}')
 if chara_id in CHARA_NAMES:
     print('Chara: ' + CHARA_NAMES[chara_id])
 
@@ -562,7 +648,7 @@ elif chara_id_group == 14:
     print('Group: Aqours')
 elif chara_id_group == 15:
     print('Group: Nijigasaki')
-print('Description: ' + card_description)
+print(f'Description: {card_description}')
 do_you_think_want_add_this = input("do you want add this? (y/n): ")
 
 if do_you_think_want_add_this == "y":
@@ -590,26 +676,7 @@ start_encrypt11 = temp_directory + card_awaken_thumbnail_file
 start_encrypt12 = temp_directory + card_awaken_still_file
 start_encrypt13 = temp_directory + card_awaken_deck_file
 start_encrypt2 = temp_directory + costume_thumbnail_file
-thumbnail_costume_filename = os.path.splitext(start_encrypt2.split("/")[-1])[0]
 thumbnail_costume_size = os.path.getsize(start_encrypt2)
-encrypted_thumbnail = "static/assets/" + os.path.splitext(start_encrypt2.split("/")[-1])[0]
-if not thumbnail_costume_filename.isalnum() or not thumbnail_costume_filename.islower():
-    print('Invalid Thumbnail Filename, Exiting.')
-    shutil.rmtree(temp_directory, ignore_errors=True)
-    sys.exit(1)
-
-# Extract filename and filesize from costume_file
-costume_filename = os.path.splitext(start_encrypt1.split("/")[-1])[0]
-costume_filesize = os.path.getsize(start_encrypt1)
-
-# perform check length to avoid auto delete
-if not costume_filename.isalnum() or not costume_filename.islower():
-    print('Invalid Costume Filename, Exiting.')
-    shutil.rmtree(temp_directory, ignore_errors=True)
-    sys.exit(1)
-
-encrypted_costume = "static/assets/" + os.path.splitext(start_encrypt1.split("/")[-1])[0]
-
 card_filename = os.path.splitext(start_encrypt6.split("/")[-1])[0]
 active_skill_voice_filename = os.path.splitext(start_encrypt4.split("/")[-1])[0]
 card_thumbnail_filename = os.path.splitext(start_encrypt7.split("/")[-1])[0]
@@ -630,117 +697,128 @@ card_awaken_still_filesize = os.path.getsize(start_encrypt12)
 card_awaken_deck_filesize = os.path.getsize(start_encrypt13)
 donot_insert = None
 
-encrypted_card = "static/assets/" + os.path.splitext(start_encrypt6.split("/")[-1])[0]
-encrypted_card_thumbnail = "static/assets/" + os.path.splitext(start_encrypt7.split("/")[-1])[0]
-encrypted_card_still = "static/assets/" + os.path.splitext(start_encrypt8.split("/")[-1])[0]
-encrypted_card_deck = "static/assets/" + os.path.splitext(start_encrypt9.split("/")[-1])[0]
-encrypted_card_awaken = "static/assets/" + os.path.splitext(start_encrypt10.split("/")[-1])[0]
-encrypted_card_awaken_thumbnail = "static/assets/" + os.path.splitext(start_encrypt11.split("/")[-1])[0]
-encrypted_card_awaken_still = "static/assets/" + os.path.splitext(start_encrypt12.split("/")[-1])[0]
-encrypted_card_awaken_deck = "static/assets/" + os.path.splitext(start_encrypt13.split("/")[-1])[0]
-active_skill_voice_filename_saved = "static/assets/" + os.path.splitext(start_encrypt4.split("/")[-1])[0]
 if rarity_card == "UR" or rarity_card == "FES" or rarity_card == "PARTY":
     start_encrypt5 = temp_directory + card_gacha_voice_file
     card_gacha_voice_filesize = os.path.getsize(start_encrypt5)
     card_gacha_voice_filename = os.path.splitext(start_encrypt5.split("/")[-1])[0]
-    card_gacha_voice_filename_saved = "static/assets/" + os.path.splitext(start_encrypt5.split("/")[-1])[0]
 
 if chara_id == 209:
-    # (원본 그대로: 파일명/크기 산출에 temp 경로가 아닌 설정값을 직접 사용)
     start_encrypt3 = temp_directory + rina_unmask_costume_file
-    rina_unmask_costume_filename = os.path.splitext(rina_unmask_costume_file.split("/")[-1])[0]
-    rina_unmask_costume_filesize = os.path.getsize(rina_unmask_costume_file)
-    encrypted_rina_unmask = "static/assets/" + os.path.splitext(rina_unmask_costume_file.split("/")[-1])[0]
 
-    if not rina_unmask_costume_filename.isalnum() or not rina_unmask_costume_filename.islower():
-        print('Invalid Rina Unmasked Costume Filename, Exiting.')
-        shutil.rmtree(temp_directory, ignore_errors=True)
-        sys.exit(1)
+# ---- 소리 파일과 이름 충돌 확인 (아무것도 쓰기 전에) ----
+try:
+    new_packs = [costume_filename, thumbnail_costume_filename, active_skill_voice_filename,
+                 card_filename, card_thumbnail_filename, card_still_filename, card_deck_filename,
+                 card_awaken_filename, card_awaken_thumbnail_filename, card_awaken_still_filename,
+                 card_awaken_deck_filename]
+    sheet_names = [acb_sheet_name(start_encrypt4)]
+    if rarity_card in ("UR", "FES", "PARTY"):
+        sheet_names.append(acb_sheet_name(start_encrypt5))
+        new_packs.append(card_gacha_voice_filename)
+    if chara_id == 209:
+        new_packs.append(rina_unmask_costume_filename)
+    check_new_packs(new_packs)
+    if len(set(sheet_names)) < len(sheet_names):
+        raise AddonError(SAME_NAME, name=sheet_names[0])
+    for sheet_name in sheet_names:
+        check_free("", sheet_name, CATALOGS.values(), "m_asset_sound", "sheet_name")
+    # SR 카드는 게임 데이터에도 가챠 음성, 대사, 사인 영상이 없다
+    sheet_name_file, sheet_name_file1 = sheet_names[0], sheet_names[1] if len(sheet_names) > 1 else None
 
-# ---- 에셋 암호화 (이미 있으면 건너뜀) ----
-encrypt_asset_if_needed(start_encrypt1, encrypted_costume, "costume")
-encrypt_asset_if_needed(start_encrypt2, encrypted_thumbnail, "thumbnail")
-if chara_id == 209:
-    encrypt_asset_if_needed(start_encrypt3, encrypted_rina_unmask, "rina unmask costume")
-encrypt_asset_if_needed(start_encrypt6, encrypted_card, "card")
-encrypt_asset_if_needed(start_encrypt7, encrypted_card_thumbnail, "card thumbnail")
-encrypt_asset_if_needed(start_encrypt8, encrypted_card_still, "card still")
-encrypt_asset_if_needed(start_encrypt9, encrypted_card_deck, "card deck")
-encrypt_asset_if_needed(start_encrypt10, encrypted_card_awaken, "awaken card")
-encrypt_asset_if_needed(start_encrypt11, encrypted_card_awaken_thumbnail, "awaken card thumbnail")
-encrypt_asset_if_needed(start_encrypt12, encrypted_card_awaken_still, "awaken card still")
-encrypt_asset_if_needed(start_encrypt13, encrypted_card_awaken_deck, "awaken card deck")
+    # 의상 모델: 파일이 어느 게임용인지는 이름이 아니라 헤더로 안다
+    model_sources = {"costume": (start_encrypt1, costume_filename)}
+    if chara_id == 209:
+        model_sources["rina"] = start_encrypt3, rina_unmask_costume_filename
+    with (review.models() if review is not None else costume_prepare.session()) as versions:
+        authored = {}
+        for role, (source, _) in model_sources.items():
+            with open(source, "rb") as file:
+                authored[role] = file.read()
+            if not authored[role].startswith(MARK) and crypt(authored[role][:len(MARK)]) == MARK:
+                authored[role] = bytes(crypt(authored[role]))  # 게임이 저장하는 방식으로 암호화된 파일
+        costume_models, costume_notes = versions.models(authored)
+    costume_packs = {game: {} for game in costume_models}  # 게임 -> 종류 -> (팩 이름, 크기)
+    for game, models in costume_models.items():
+        for role, data in models.items():
+            # 제작자의 파일은 팩 이름도 그대로 둔다
+            named = game == (platform_of(authored[role]) or next(iter(costume_models)))
+            models[role] = bytes(crypt(data))
+            costume_packs[game][role] = (model_sources[role][1] if named else costume_installed.pack_name(data, models[role]), len(data))
+except (AddonError, CannotFit) as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
 
+# ---- 팩 폴더에 저장 (코스튬 인스톨러와 같은 곳) ----
+for game, packs in costume_packs.items():
+    for role, (name, size) in packs.items():
+        data, there = costume_models[game].pop(role), costume_installed.find(name)
+        # 만든 버전의 이름은 내용으로 정해지므로, 같은 의상의 다른 카드나 "양쪽 게임용으로 만들기"가 이미 넣었을 수 있다
+        if review is None and name != model_sources[role][1] and there and os.path.getsize(there) == size:
+            continue
+        print(f"encrypting {role} ({game})")
+        store_pack(name, data)
+encrypt_asset(start_encrypt2, thumbnail_costume_filename, "thumbnail")
+encrypt_asset(start_encrypt6, card_filename, "card")
+encrypt_asset(start_encrypt7, card_thumbnail_filename, "card thumbnail")
+encrypt_asset(start_encrypt8, card_still_filename, "card still")
+encrypt_asset(start_encrypt9, card_deck_filename, "card deck")
+encrypt_asset(start_encrypt10, card_awaken_filename, "awaken card")
+encrypt_asset(start_encrypt11, card_awaken_thumbnail_filename, "awaken card thumbnail")
+encrypt_asset(start_encrypt12, card_awaken_still_filename, "awaken card still")
+encrypt_asset(start_encrypt13, card_awaken_deck_filename, "awaken card deck")
+
+store_pack(active_skill_voice_filename, source=start_encrypt4)
+if rarity_card in ("UR", "FES", "PARTY"):
+    store_pack(card_gacha_voice_filename, source=start_encrypt5)
 print("assets encrypted")
-shutil.copy(start_encrypt4, active_skill_voice_filename_saved)
 
-# ---- asset_a_ja: 에셋 팩/텍스처/모델/의존성 등록 ----
-with sqlite3.connect('assets/db/jp/asset_a_ja.db') as conn:
-    cursor = conn.cursor()
+# ---- asset_a_ja, asset_i_ja: 에셋 팩/텍스처/모델/의존성 등록 ----
+if review is not None:
+    review.card_choices(sheet_name_file, chara_id, id_passive_skill, id_active_skill_ability, (
+        card_filename, card_thumbnail_filename, card_still_filename, card_deck_filename, card_awaken_filename,
+        card_awaken_thumbnail_filename, card_awaken_still_filename, card_awaken_deck_filename, thumbnail_costume_filename))
+    generate_unique_id, generate_unique_hash = review.number, review.card_path
+costume_path = generate_unique_hash("member_model")
+rina_unmask_costume_path = generate_unique_hash("member_model")
+(card_path, card_thumbnail_path, card_still_path, card_deck_path, card_awaken_path, card_awaken_thumbnail_path,
+ card_awaken_still_path, card_awaken_deck_path, thumbnail_costume_path) = (generate_unique_hash("texture") for _ in range(9))
+pictures = [
+    (thumbnail_costume_path, thumbnail_costume_filename, thumbnail_costume_size),
+    (card_path, card_filename, card_filesize),
+    (card_deck_path, card_deck_filename, card_deck_filesize),
+    (card_thumbnail_path, card_thumbnail_filename, card_thumbnail_filesize),
+    (card_still_path, card_still_filename, card_still_filesize),
+    (card_awaken_path, card_awaken_filename, card_awaken_filesize),
+    (card_awaken_deck_path, card_awaken_deck_filename, card_awaken_deck_filesize),
+    (card_awaken_thumbnail_path, card_awaken_thumbnail_filename, card_awaken_thumbnail_filesize),
+    (card_awaken_still_path, card_awaken_still_filename, card_awaken_still_filesize),
+]
+sounds = [(sheet_name_file, active_skill_voice_filename, active_skill_voice_filesize)]
+if rarity_card in ("UR", "FES", "PARTY"):
+    sounds.append((sheet_name_file1, card_gacha_voice_filename, card_gacha_voice_filesize))
 
-    sheet_name_file = read_acb_sheet_name(start_encrypt4)
-    costume_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.member_model WHERE asset_path = ?;")
-    card_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_thumbnail_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_still_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_deck_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_awaken_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_awaken_thumbnail_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_awaken_still_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    card_awaken_deck_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    thumbnail_costume_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-    cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (thumbnail_costume_filename,))
-    cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
-                    (thumbnail_costume_path, thumbnail_costume_filename, thumbnail_costume_size))
-    cursor.execute("INSERT INTO main.m_asset_sound (sheet_name, acb_pack_name, awb_pack_name) VALUES (?, ?, ?);", (sheet_name_file, active_skill_voice_filename, donot_insert))
-    for pack_name_to_insert in (card_filename, active_skill_voice_filename,
-                                card_thumbnail_filename, card_still_filename,
-                                card_deck_filename, card_awaken_filename,
-                                card_awaken_thumbnail_filename, card_awaken_still_filename,
-                                card_awaken_deck_filename):
-        cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (pack_name_to_insert,))
-    for tex_path, tex_pack, tex_size in (
-            (card_path, card_filename, card_filesize),
-            (card_deck_path, card_deck_filename, card_deck_filesize),
-            (card_thumbnail_path, card_thumbnail_filename, card_thumbnail_filesize),
-            (card_still_path, card_still_filename, card_still_filesize),
-            (card_awaken_path, card_awaken_filename, card_awaken_filesize),
-            (card_awaken_deck_path, card_awaken_deck_filename, card_awaken_deck_filesize),
-            (card_awaken_thumbnail_path, card_awaken_thumbnail_filename, card_awaken_thumbnail_filesize),
-            (card_awaken_still_path, card_awaken_still_filename, card_awaken_still_filesize)):
-        cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
-                       (tex_path, tex_pack, tex_size))
-
-    if rarity_card == "UR" or rarity_card == "FES" or rarity_card == "PARTY":
-        sheet_name_file1 = read_acb_sheet_name(start_encrypt5)
-        cursor.execute("INSERT INTO main.m_asset_sound (sheet_name, acb_pack_name, awb_pack_name) VALUES (?, ?, ?);", (sheet_name_file1, card_gacha_voice_filename, donot_insert))
-        cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (card_gacha_voice_filename,))
-        shutil.copy(start_encrypt5, card_gacha_voice_filename_saved)
-
-    # (light download auto delete fix)
-    cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (costume_filename,))
-
-    if chara_id == 209:
-        cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (rina_unmask_costume_filename,))
-
-    cursor.execute("INSERT INTO main.member_model (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
-                   (costume_path, costume_filename, costume_filesize))
-
-    if chara_id == 209:
-        rina_unmask_costume_path = generate_unique_hash(cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
-        cursor.execute("INSERT INTO main.member_model (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
-                   (rina_unmask_costume_path, rina_unmask_costume_filename, rina_unmask_costume_filesize))
-
-    # 캐릭터별 모델 의존성 등록 (원본 if/elif 1행씩 -> 테이블)
-    for dep_kind, dep_value in MEMBER_MODEL_DEPENDENCIES.get(chara_id, []):
-        dep_path = rina_unmask_costume_path if dep_kind == 'rina' else costume_path
-        cursor.execute("INSERT INTO main.member_model_dependency (asset_path, dependency) VALUES (?, ?);", (dep_path, dep_value))
-
-# REST CODE TO GL CLIENT & IOS PLATFORM
-## need redone
+for game, catalog in CATALOGS.items():
+    with database(catalog) as conn:
+        cursor = conn.cursor()
+        models = costume_packs.get(game, {})
+        for name in [name for _, name, _ in pictures + sounds] + [name for name, _ in models.values()]:
+            cursor.execute("INSERT OR IGNORE INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (name,))
+        for tex_path, tex_pack, tex_size in pictures:
+            cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
+                           (tex_path, tex_pack, tex_size))
+        for sheet, name, _ in sounds:
+            cursor.execute("INSERT INTO main.m_asset_sound (sheet_name, acb_pack_name, awb_pack_name) VALUES (?, ?, ?);", (sheet, name, donot_insert))
+        model_paths = {'costume': costume_path, 'rina': rina_unmask_costume_path}
+        for role, (name, size) in models.items():
+            cursor.execute("INSERT INTO main.member_model (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
+                           (model_paths[role], name, size))
+        # 캐릭터별 모델 의존성: 두 게임이 같은 이름을 쓴다
+        for role, dep_value in MEMBER_MODEL_DEPENDENCIES.get(chara_id, []):
+            if role in models:
+                cursor.execute("INSERT INTO main.member_model_dependency (asset_path, dependency) VALUES (?, ?);", (model_paths[role], dep_value))
 
 # ---- masterdata: 카드/스킬/트레이닝 트리/스토리/의상 등록 ----
-with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
+with database('assets/db/jp/masterdata.db') as conn:
     cursor = conn.cursor()
 
     # 레어도별 카드 상수
@@ -755,14 +833,7 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
         card_id_masterdata = generate_unique_id(
             cursor, "SELECT COUNT(*) FROM main.m_card WHERE id = ?;", 999999999, 100000000)
     else:
-        id_card_str = str(id_card)
-        id_card_split1 = int(id_card_str[:2])
-        id_card_split2 = int(id_card_str[1:])
-        if 1 <= chara_id <= 9:
-            id_chara_card_id = "00" + str(chara_id)
-        else:
-            id_chara_card_id = chara_id
-        card_id_masterdata = str(id_card_split1) + str(id_chara_card_id) + str(caddon_rarity) + str(id_card_split2)
+        card_id_masterdata = card_id_fixed
     min_level_card = 1
     max_level_card = 100
 
@@ -773,10 +844,11 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
         active_skill_effect_value_step_up = int(active_skill_effect_value_step_up * 100)
         cactive_skill_calculation_type = 2
 
+    # 발동 확률은 효과가 정수든 %든 언제나 %의 100배
+    active_skill_ability_chance_logic = int(active_skill_ability_chance_percent * 100)
     if active_skill_ability_effect_type in skill_effect_category_calculation_add:
         cactive_skill_ability_calculation_type = 1
     else:
-        active_skill_ability_chance_logic = int(active_skill_ability_chance_percent * 100)
         active_skill_ability_effect_value = int(active_skill_ability_effect_value * 100)
         cactive_skill_ability_calculation_type = 2
 
@@ -809,15 +881,9 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
     cactive_skill_icon = lookup_skill_icon(active_skill_effect_type, define_slash=True)
     cactive_ability_skill_icon = lookup_skill_icon(active_skill_ability_effect_type, define_slash=False)
 
+    cactive_sp_point, cactive_chance_percent = (150, 3000) if rarity_card == "SR" else (200, 3300)
     if active_skill_chance_percent is not None:
-        zactive_logic = int(active_skill_chance_percent * 100)
-        cactive_chance_percent = zactive_logic
-    elif rarity_card == "SR":
-        cactive_sp_point = 150
-        cactive_chance_percent = 3000
-    elif rarity_card == "UR" or rarity_card == "FES" or rarity_card == "PARTY":
-        cactive_sp_point = 200
-        cactive_chance_percent = 3300
+        cactive_chance_percent = int(active_skill_chance_percent * 100)
 
     # auto settings based on skill effect type
     if active_skill_effect_type in skill_effect_category_player:
@@ -1201,9 +1267,8 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
         cursor.execute("INSERT INTO main.m_suit_view (suit_master_id, view_status, model_asset_path) VALUES (?, '2', ?);", (card_id_masterdata, rina_unmask_costume_path))
 
 # ---- dictionary_ja_k: 스킬 설명/카드 이름 사전 등록 ----
-with sqlite3.connect('assets/db/jp/dictionary_ja_k.db') as conn:
+with database('assets/db/jp/dictionary_ja_k.db') as conn:
     cursor = conn.cursor()
-    exec(keyload_en)
     # convert value for information
     if active_skill_effect_type not in skill_effect_category_calculation_add:
         active_skill_effect_value = str(active_skill_effect_value / 100) + "%"
@@ -1301,7 +1366,8 @@ with sqlite3.connect('assets/db/jp/dictionary_ja_k.db') as conn:
     cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (passive_skill_dictionary_ab1, passive_skillab1_name_text))
 
 # ---- serverdata: 가챠 배너 갱신 ----
-with sqlite3.connect('serverdata.db') as conn:
+gacha_change = None
+with database('serverdata.db') as conn:
     cursor = conn.cursor()
 
     update_query = "UPDATE s_gacha SET client_gacha = ? WHERE gacha_master_id = ?;"
@@ -1326,6 +1392,7 @@ with sqlite3.connect('serverdata.db') as conn:
         updated_client_gacha = json.dumps(client_gacha_json)
 
         cursor.execute(update_query, (updated_client_gacha, gacha_master_id))
+        gacha_change = (gacha_master_id, row[0], updated_client_gacha)
 
     # 주의: 원본의 연산자 우선순위 그대로 유지
     # (UR/FES 는 그룹과 무관하게 첫 매칭 분기로 들어감)
@@ -1344,64 +1411,31 @@ with sqlite3.connect('serverdata.db') as conn:
 
     print("added to gacha banner")
 
-# ---- asset_a_ja: 다운로드 패키지 등록 ----
-with sqlite3.connect('assets/db/jp/asset_a_ja.db') as conn:
-    cursor = conn.cursor()
-
-    donot_insert = None
-    package_key_costume = "suit:" + str(card_id_masterdata)
-    package_key_thumbnail = "main"
-    category_costume = '3'
-    category_thumbnail = '8'
-    fresh_version = hashlib.sha1(str(random.random()).encode()).hexdigest()
-    fresh_version_main = hashlib.sha1(str(random.random()).encode()).hexdigest()
-
-    cursor.execute("SELECT COUNT(*) FROM main.m_asset_package_mapping WHERE package_key = 'main';")
-    get_main_asset = cursor.fetchone()[0]
-    update_main_asset = get_main_asset + 10
-    update_main_asset_ur = get_main_asset + 11
-    if chara_id == 209:
-        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', ?);",
-                    (package_key_costume, costume_filename, costume_filesize, donot_insert, category_costume))
-        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', ?);",
-                    (package_key_costume, rina_unmask_costume_filename, rina_unmask_costume_filesize, donot_insert, category_costume))
-        cursor.execute("INSERT INTO main.m_asset_package (package_key, version, pack_num) VALUES (?, ?, '2');",
-                    (package_key_costume, fresh_version))
-    else:
-        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', ?);",
-                    (package_key_costume, costume_filename, costume_filesize, donot_insert, category_costume))
-        cursor.execute("INSERT INTO main.m_asset_package (package_key, version, pack_num) VALUES (?, ?, '1');",
-                    (package_key_costume, fresh_version))
-
-    # 썸네일/카드/보이스 매핑 (UR 계열은 가챠 보이스 1행 추가)
-    thumbnail_mappings = [
-        (thumbnail_costume_filename, thumbnail_costume_size),
-        (card_filename, card_filesize),
-        (card_thumbnail_filename, card_thumbnail_filesize),
-        (card_still_filename, card_still_filesize),
-        (card_deck_filename, card_deck_filesize),
-        (card_awaken_filename, card_awaken_filesize),
-        (card_awaken_thumbnail_filename, card_awaken_thumbnail_filesize),
-        (card_awaken_still_filename, card_awaken_still_filesize),
-        (card_awaken_deck_filename, card_awaken_deck_filesize),
-    ]
-    for pack_name_to_insert, pack_size in thumbnail_mappings:
-        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', ?);",
-                    (package_key_thumbnail, pack_name_to_insert, pack_size, donot_insert, category_thumbnail))
-    cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '6');",
-                (package_key_thumbnail, active_skill_voice_filename, active_skill_voice_filesize, donot_insert))
-    if rarity_card == "UR" or rarity_card == "FES" or rarity_card == "PARTY":
-        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '6');",
-                    (package_key_thumbnail, card_gacha_voice_filename, card_gacha_voice_filesize, donot_insert))
+# ---- asset_a_ja, asset_i_ja: 다운로드 패키지 등록 ----
+for game, catalog in CATALOGS.items():
+    with database(catalog) as conn:
+        cursor = conn.cursor()
+        package_key_costume = "suit:" + str(card_id_masterdata)
+        models = costume_packs.get(game, {})
+        mappings = ([(package_key_costume, name, size, '3') for name, size in models.values()]
+                    + [("main", name, size, '8') for _, name, size in pictures]
+                    + [("main", name, size, '6') for _, name, size in sounds])
+        for package_key, name, size, category in mappings:
+            cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', ?);",
+                           (package_key, name, size, donot_insert, category))
+        if models:
+            cursor.execute("INSERT INTO main.m_asset_package (package_key, version, pack_num) VALUES (?, ?, ?);",
+                           (package_key_costume, hashlib.sha1(str(random.random()).encode()).hexdigest(), len(models)))
+        cursor.execute("SELECT COUNT(*) FROM main.m_asset_package_mapping WHERE package_key = 'main';")
         cursor.execute("REPLACE INTO main.m_asset_package (package_key, version, pack_num) VALUES ('main', ?, ?);",
-                    (fresh_version_main, update_main_asset_ur))
-    else:
-        cursor.execute("REPLACE INTO main.m_asset_package (package_key, version, pack_num) VALUES ('main', ?, ?);",
-                    (fresh_version_main, update_main_asset))
+                       (hashlib.sha1(str(random.random()).encode()).hexdigest(), cursor.fetchone()[0]))
 
+commit_addon(zip_file_path, "card", card_name_ja, card_id_masterdata, gacha_change)  # 여기까지 오지 못하면 아무것도 바뀌지 않는다
 print("deleting temp folder")
 shutil.rmtree(temp_directory, ignore_errors=True)
 
 print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
+print(costume_prepare.card_result(costume_notes, costume_prepare.language()))
+costume_prepare.tell(os.path.basename(zip_file_path), costume_notes)
 
 print("FINISHED")

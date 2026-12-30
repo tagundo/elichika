@@ -10,6 +10,7 @@
     "Restore defaults": ["기본 설정 복원", "初期設定に戻す"], "Close": ["닫기", "閉じる"],
     "3D model": ["3D 모델", "3Dモデル"], "Tools": ["에셋 편집 도구", "アセット編集ツール"],
     "Server content": ["서버 콘텐츠", "サーバーコンテンツ"],
+    "Files": ["파일", "ファイル"],
     "Texture editor": ["텍스쳐 편집기", "テクスチャエディター"]
   };
   function language() {
@@ -27,6 +28,8 @@
     return node;
   }
   function title(node) {
+    var tool = node.matches("[data-panel-setting]") && node.querySelector(":scope > details > summary");
+    if (tool) return tool.textContent.trim();
     if (node.getAttribute("data-panel-title")) return text(node.getAttribute("data-panel-title"));
     var summary = node.querySelector(":scope > summary");
     return (summary || node).textContent.trim();
@@ -35,12 +38,12 @@
     var style = element("style");
     style.textContent = ".panel-setting-hidden{display:none!important}" +
       ".panel-settings-toolbar{display:flex;gap:6px;flex:0 0 auto;min-width:0}.panel-settings-toolbar>button{flex:1 1 0;width:auto;min-width:0;min-height:44px;padding:5px 8px;white-space:normal;border:1px solid var(--accent,#3b6fd4);border-radius:8px;background:var(--panel2,#eee);color:var(--text,#222);font:inherit;font-size:13px;line-height:1.25;cursor:pointer}.panel-settings-toolbar>button:focus-visible{outline:2px solid var(--accent,#3b6fd4);outline-offset:2px}" +
-      ".panel-settings-dialog{box-sizing:border-box;width:min(520px,calc(100vw - 24px));max-height:min(760px,calc(100dvh - 32px));overflow:auto;background:var(--panel,#fff);color:var(--text,#222);border:1px solid var(--line,#ccc);border-radius:14px;padding:18px}" +
+      ".panel-settings-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 24px));max-height:calc(100vh - 32px);max-height:min(960px,calc(100dvh - 32px));overflow:auto;background:var(--panel,#fff);color:var(--text,#222);border:1px solid var(--line,#ccc);border-radius:14px;padding:18px}" +
       ".panel-settings-dialog::backdrop{background:rgba(0,0,0,.5)}.panel-settings-dialog h2{font-size:18px;margin:0 0 10px}.panel-settings-dialog p{font-size:14px;line-height:1.5;margin:8px 0;color:var(--muted,#666)}" +
       ".panel-settings-dialog h3{font-size:13px;margin:18px 0 6px;color:var(--muted,#666)}.panel-settings-dialog ul{list-style:none;padding:0;margin:0}" +
       ".panel-settings-dialog li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line,#ccc);min-height:50px}.panel-settings-dialog label{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:44px;cursor:pointer;font-size:14px;overflow-wrap:anywhere}" +
       ".panel-settings-dialog input{width:18px;height:18px;flex:0 0 auto;accent-color:var(--accent,#3b6fd4)}.panel-settings-dialog button{background:var(--panel2,#eee);color:var(--text,#222);border:1px solid var(--line,#ccc);border-radius:8px;min-width:44px;min-height:44px;padding:7px 10px;cursor:pointer;font:inherit}" +
-      ".panel-settings-dialog button:disabled{opacity:.35;cursor:default}.panel-settings-actions{display:flex;gap:10px;justify-content:space-between;margin-top:16px;flex-wrap:wrap}.panel-settings-save-error{color:var(--err,#a00)!important}";
+      ".panel-settings-dialog button:disabled{opacity:.35;cursor:default}.panel-settings-actions{display:flex;gap:10px;justify-content:space-between;margin:0 -18px;flex-wrap:wrap;position:sticky;top:-18px;z-index:1;padding:10px 18px;background:var(--panel,#fff);border-bottom:1px solid var(--line,#ccc)}.panel-settings-actions button:last-child{min-width:72px}.panel-settings-dialog{scroll-padding-top:68px}.panel-settings-actions button{width:auto;max-width:100%;overflow-wrap:anywhere}.panel-settings-save-error{color:var(--err,#a00)!important}";
     document.head.appendChild(style);
   }
   var nativeSequence = 0;
@@ -63,9 +66,18 @@
         });
       });
   }
+  function documentOrder(a, b) {
+    var position = a.compareDocumentPosition(b);
+    return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : position & Node.DOCUMENT_POSITION_PRECEDING ? 1 : 0;
+  }
   function attach(options) {
     var scope = options.key.split(".")[2], native = nativeHost();
-    var saved = { hidden: [], order: [] }, defaults = new Map(), nextDefault = 0, refreshing = false;
+    var viewer = scope === "viewer";
+    function initialSettings() {
+      // Explicit choices, including showing both tools, win over fresh defaults.
+      return { hidden: scope === "content" ? ["costume_clone", "clone_delete"] : [], order: [] };
+    }
+    var saved = initialSettings(), defaults = new Map(), nextDefault = 0, refreshing = false;
     var items = [], groups = [], dialog = null, opener = null, observer, saveFailed = false;
     var raw = null;
     function observe() {
@@ -95,6 +107,20 @@
         } catch (_) { saveFailed = true; }
       }
     }
+    // Panels can move inside the viewer itself. Only compare surviving siblings:
+    // adding a tool or moving an editor to another tab is not a manual reorder.
+    function reordered(group, previous) {
+      var old = previous.find(function (entry) { return entry.parent === group.parent; });
+      if (!old) return false;
+      var order = old.items.map(function (entry) { return entry.node; }), last = -1;
+      return group.items.some(function (entry) {
+        var index = order.indexOf(entry.node);
+        if (index < 0) return false;
+        if (index < last) return true;
+        last = index;
+        return false;
+      });
+    }
     function collect() {
       items = options.items(); groups = [];
       items.forEach(function (item, index) {
@@ -112,9 +138,15 @@
         group.items.push(item);
       });
     }
-    function apply() {
+    function apply(previous) {
+      var changed = false;
       groups.forEach(function (group) {
-        var ordered = group.items.slice().sort(function (a, b) {
+        var moved = viewer && reordered(group, previous);
+        if (moved) changed = true;
+        // Earlier Mac settings could contain just one sidebar card. Keep the
+        // layout order until both positions are known.
+        var partial = group.items.some(function (item) { return item.panel && saved.order.indexOf(item.id) < 0; });
+        var ordered = moved || partial && saved.order.length ? group.items : group.items.slice().sort(function (a, b) {
           var first = saved.order.indexOf(a.id), second = saved.order.indexOf(b.id);
           return (first < 0 ? saved.order.length + defaults.get(a.id) : first) -
             (second < 0 ? saved.order.length + defaults.get(b.id) : second);
@@ -128,23 +160,35 @@
           ordered.forEach(function (item, index) { group.parent.replaceChild(item.node, slots[index]); });
           group.items = ordered;
         }
-        group.items.forEach(function (item) { item.node.classList.toggle("panel-setting-hidden", saved.hidden.indexOf(item.id) !== -1); });
+        group.items.forEach(function (item) { (item.panel || item.node).classList.toggle("panel-setting-hidden", saved.hidden.indexOf(item.id) !== -1); });
       });
+      if (changed) saveOrder();
+    }
+    // Move only siblings. Display and persist the resulting tree in menu order,
+    // including children of collapsed panels and the two Mac sidebar slots.
+    function menuRows() {
+      var rows = [];
+      groups.forEach(function (group) {
+        group.items.forEach(function (item, index) { rows.push({ group: group, item: item, index: index }); });
+      });
+      if (viewer) rows.sort(function (a, b) { return documentOrder(a.item.node, b.item.node); });
+      return rows;
     }
     function saveOrder() {
-      var current = [].concat.apply([], groups.map(function (group) { return group.items.map(function (item) { return item.id; }); }));
+      var current = menuRows().map(function (row) { return row.item.id; });
       saved.order = current.concat(saved.order.filter(function (id) { return current.indexOf(id) < 0; }));
       persist();
     }
-    function refresh() {
+    function refresh(focusId, direction) {
       if (refreshing) return;
       refreshing = true;
       if (observer) observer.disconnect();
       if (options.toolbar && !options.toolbar.isConnected) options.toolbarHome.insertBefore(options.toolbar, options.toolbarHome.firstChild);
-      collect(); apply();
+      var previous = groups;
+      collect(); apply(previous);
       options.button.textContent = text("Panel settings");
       options.button.setAttribute("aria-label", text("Panel settings") + " · " + text(options.label));
-      if (dialog && dialog.open) render();
+      if (dialog && dialog.open) render(focusId, direction);
       if (observer) observe();
       refreshing = false;
     }
@@ -154,42 +198,57 @@
       var heading = element("h2", "", text("Panel settings") + " · " + text(options.label));
       heading.id = options.dialogId + "-title"; dialog.appendChild(heading);
       dialog.appendChild(element("p", "", text("Choose visible panels and their order.")));
-      groups.forEach(function (group, groupIndex) {
-        if (groups.length > 1) dialog.appendChild(element("h3", "", group.label));
-        var list = element("ul");
-        group.items.forEach(function (item, index) {
-          var row = element("li"), label = element("label"), checkbox = element("input");
-          row.dataset.panelId = item.id;
-          checkbox.type = "checkbox"; checkbox.checked = saved.hidden.indexOf(item.id) < 0;
-          checkbox.addEventListener("change", function () {
-            saved.hidden = saved.hidden.filter(function (id) { return id !== item.id; });
-            if (!checkbox.checked) saved.hidden.push(item.id);
-            item.node.classList.toggle("panel-setting-hidden", !checkbox.checked); persist();
-            updateStatus();
-          });
-          label.appendChild(checkbox); label.appendChild(element("span", "", item.label)); row.appendChild(label);
-          ["up", "down"].forEach(function (direction) {
-            var move = element("button", "", direction === "up" ? "↑" : "↓");
-            move.type = "button"; move.dataset.move = direction;
-            move.setAttribute("aria-label", text(direction === "up" ? "Move up" : "Move down") + " · " + item.label);
-            move.disabled = direction === "up" ? index === 0 : index === group.items.length - 1;
-            move.addEventListener("click", function () {
-              var target = index + (direction === "up" ? -1 : 1);
-              var swapped = group.items[target]; group.items[target] = item; group.items[index] = swapped;
-              saveOrder(); refresh(); render(item.id, direction);
-            });
-            row.appendChild(move);
-          });
-          list.appendChild(row);
+      var list, lastGroup, lastSection;
+      menuRows().forEach(function (entry) {
+        var group = entry.group, item = entry.item, index = entry.index;
+        if (group !== lastGroup) {
+          var nested = viewer && options.root.contains(group.parent) && group.parent !== options.root;
+          var section = group.label;
+          if (viewer && !nested) section = group.parent === options.root ? text(options.label) : text("Files");
+          if (section && groups.length > 1 && (!viewer || section !== lastSection)) {
+            dialog.appendChild(element("h3", nested ? "panel-settings-child" : "", section));
+          }
+          list = element("ul", nested ? "panel-settings-child" : "");
+          dialog.appendChild(list);
+          lastGroup = group; lastSection = section;
+        }
+        var row = element("li"), label = element("label"), checkbox = element("input");
+        row.dataset.panelId = item.id;
+        checkbox.type = "checkbox"; checkbox.checked = saved.hidden.indexOf(item.id) < 0;
+        checkbox.addEventListener("change", function () {
+          saved.hidden = saved.hidden.filter(function (id) { return id !== item.id; });
+          if (!checkbox.checked) saved.hidden.push(item.id);
+          (item.panel || item.node).classList.toggle("panel-setting-hidden", !checkbox.checked); persist();
+          updateStatus();
         });
-        dialog.appendChild(list);
+        label.appendChild(checkbox); label.appendChild(element("span", "", item.label)); row.appendChild(label);
+        ["up", "down"].forEach(function (direction) {
+          var move = element("button", "", direction === "up" ? "↑" : "↓");
+          move.type = "button"; move.dataset.move = direction;
+          move.setAttribute("aria-label", text(direction === "up" ? "Move up" : "Move down") + " · " + item.label);
+          move.disabled = direction === "up" ? index === 0 : index === group.items.length - 1;
+          move.addEventListener("click", function () {
+            var target = index + (direction === "up" ? -1 : 1);
+            var swapped = group.items[target];
+            // Reuse the actual elements so the whole subtree and its state follow the parent.
+            var slot = document.createComment("panel position");
+            group.parent.replaceChild(slot, item.node);
+            group.parent.replaceChild(item.node, swapped.node);
+            group.parent.replaceChild(swapped.node, slot);
+            group.items[target] = item; group.items[index] = swapped;
+            saveOrder(); refresh(item.id, direction);
+          });
+          row.appendChild(move);
+        });
+        list.appendChild(row);
       });
       dialog.appendChild(element("p", "panel-settings-save-status")); updateStatus();
       var actions = element("div", "panel-settings-actions"), reset = element("button", "", text("Restore defaults")), close = element("button", "", text("Close"));
       reset.type = close.type = "button";
-      reset.addEventListener("click", function () { saved = { hidden: [], order: [] }; persist(); refresh(); });
+      reset.addEventListener("click", function () { saved = initialSettings(); persist(); refresh(); dialog.scrollTop = 0; dialog.querySelector(".panel-settings-actions button").focus({ preventScroll: true }); });
       close.addEventListener("click", function () { dialog.close(); });
-      actions.appendChild(reset); actions.appendChild(close); dialog.appendChild(actions);
+      actions.appendChild(reset); actions.appendChild(close);
+      close.autofocus = true; heading.after(actions);
       if (focusId) {
         var row = Array.prototype.find.call(dialog.querySelectorAll("li"), function (candidate) { return candidate.dataset.panelId === focusId; });
         var control = row && row.querySelector("button[data-move='" + moveDirection + "']");
@@ -197,6 +256,7 @@
         if (control) control.focus({ preventScroll: true });
       }
       dialog.scrollTop = scrollTop;
+      if (focusId && control) control.scrollIntoView({ block: "nearest" });
     }
     function updateStatus() {
       var status = dialog && dialog.querySelector(".panel-settings-save-status");
@@ -214,6 +274,7 @@
         (options.dialogHome || document.body).appendChild(dialog);
       }
       render(); dialog.showModal();
+      dialog.scrollTop = 0;
     });
     refresh();
     var pending = false;
@@ -230,12 +291,12 @@
     });
     observe();
     function isPanelTree(node) {
-      return node.nodeType === 1 && (node.matches("details[id],[data-panel-setting][id],button[data-id]") ||
+      return node.nodeType === 1 && (node.matches("details[id],#viewer-shared-bone-editor,[data-panel-setting][id],button[data-id]") ||
         !!node.querySelector(".viewer-body-card[id],#viewer-shared-bone-editor,[data-panel-setting][id]"));
     }
     var lang = document.getElementById("lang-select");
     if (lang) lang.addEventListener("change", function () { setTimeout(refresh, 0); });
-    new MutationObserver(refresh).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    new MutationObserver(function () { refresh(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
     return { refresh: refresh };
   }
   function init() {
@@ -243,16 +304,23 @@
     var viewer = document.getElementById("viewer-control-panel"), viewerButton = document.getElementById("viewer-panel-settings");
     var sidebarSlots = ["viewer-macos-display-slot", "viewer-macos-save-slot"].map(function (id) { return document.getElementById(id); }).filter(Boolean);
     if (viewer && viewerButton) attach({
-      key: "elichika.panels.viewer.v1", label: "3D model", root: viewer, extraRoots: sidebarSlots, button: viewerButton,
+      key: "elichika.panels.viewer.v1", label: "3D model", root: viewer,
+      extraRoots: sidebarSlots.length ? [sidebarSlots[0].parentNode] : [], button: viewerButton,
       dialogId: "viewer-panel-settings-dialog", dialogHome: document.getElementById("tab-viewer"),
       items: function () {
         var nodes = Array.prototype.slice.call(viewer.querySelectorAll(":scope > details[id],.viewer-body-card[id],#viewer-shared-bone-editor > details[id],[data-panel-setting][id]"));
-        sidebarSlots.forEach(function (slot) { nodes = nodes.concat(Array.prototype.slice.call(slot.querySelectorAll(":scope > details[id]"))); });
-        return nodes.map(function (node) {
+        var cards = nodes.map(function (node) {
           var section = node.closest("[role='tabpanel']"), label = section && document.getElementById(section.getAttribute("aria-labelledby"));
           var parentPanel = node.parentNode.closest("details"), group = label && label.querySelector("span");
           return { id: node.id, node: node, label: title(node), group: group ? group.textContent : parentPanel ? title(parentPanel) : text("3D model") };
         });
+        // Move the two Mac slots as siblings, leaving the file controls in
+        // place. Show/hide the real card so the viewer keeps its native state.
+        sidebarSlots.forEach(function (slot) {
+          var panel = slot.querySelector(":scope > details[id]");
+          if (panel) cards.push({ id: panel.id, node: slot, panel: panel, label: title(panel) });
+        });
+        return cards.sort(function (a, b) { return documentOrder(a.node, b.node); });
       }
     });
     var list = document.getElementById("tool-list");
@@ -275,8 +343,10 @@
       attach({ key: "elichika.panels." + (content ? "content" : "tools") + ".v1", label: content ? "Server content" : "Tools",
         root: list, button: button, toolbar: toolbar, toolbarHome: navigation, dialogId: "tools-panel-settings-dialog",
         items: function () {
-          return Array.prototype.map.call(list.querySelectorAll(":scope > button[data-id]"), function (node) {
-            return { id: node.dataset.id, node: node, label: node.textContent.trim() };
+          // The asset tools stand in groups by what one wants to do; each group is ordered on its own.
+          return Array.prototype.map.call(list.querySelectorAll(":scope > button[data-id], .easy-group > button[data-id], .easy-joined > button[data-id]"), function (node) {
+            var name = node.querySelector("span"), heading = node.parentNode !== list && node.parentNode.querySelector(":scope > summary, :scope > span");
+            return { id: node.dataset.id, node: node, label: (name || node).textContent.trim(), group: heading ? heading.textContent.trim() : undefined };
           });
         }
       });

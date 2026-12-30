@@ -6,17 +6,16 @@
 구조:
   1. 데이터 테이블  - DB 경로, 그룹/속성 이름, 드롭 아이템 규칙, SQL 모음
   2. 헬퍼 함수      - 백업, 암호화, 고유 ID 생성, 비트맵 편집, DB 삽입
-  3. 메인 흐름      - zip 선택 -> 설정 exec -> 암호화 -> DB 등록 -> 마무리
+  3. 메인 흐름      - zip 선택 -> 설정 읽기 -> 암호화 -> DB 등록 -> 마무리
 
-주의: 애드온 zip 안의 .txt 설정 파일과 dictionary_live_en.txt 는 원본과
-동일하게 모듈 전역 네임스페이스에서 exec 되므로, 설정 변수(music_file 등)와
-mission_type_name_dictionary 는 모듈 전역 변수로 유지됩니다.
+주의: 애드온 zip 안의 .txt 설정은 실행하지 않고 값만 읽습니다(addon_zip).
+설정 변수(music_file 등)는 모듈 전역 변수입니다. 서버에 들어 있는
+dictionary_live_en.txt 는 원본과 동일하게 모듈 전역에서 exec 됩니다.
 """
 
 import sqlite3
 import os
 import zipfile
-import io
 import json
 import platform
 import random
@@ -24,7 +23,24 @@ import sys
 import shutil
 import hashlib
 from datetime import datetime
+import costume_installed
+import costume_prepare
+from addon_store import alone, commit_addon, database, record_inserts, resumed, store_file, store_pack
+from addon_zip import (SAME_NAME, AddonError, acb_sheet_name, check_free, check_known, check_new_packs, checked, choice,
+                       entries, load_addon, number, numbers, pack_name, read_chart, text)
+from sifac_ios_pack import MARK
 from sukusta_paths import installer_dictionary_text, installer_scan_path, termux_storage_missing
+from unity_platforms import NUMBERS, CannotFit, both, platform_of
+
+from addon_store import verification
+
+review = verification.get()
+if review is not None:
+    # Use the same parsing, conversion and SQL on private copies only.
+    database, commit_addon, store_pack = review.database, review.finish, review.pack
+    input, print = review.answer, review.quiet
+    check_free, check_new_packs = review.check_free, review.check_new_packs
+    store_file, check_known = review.chart, review.check_known
 
 # ============================================================
 # 1. 데이터 테이블
@@ -64,6 +80,8 @@ ASSET_DB_PATHS = [
 
 # 다운로드 패키지 등록 순서 (원본과 동일)
 PACKAGE_DB_PATHS = list(ASSET_DB_PATHS)
+
+MASTER_DBS = ("assets/db/gl/masterdata.db", "assets/db/jp/masterdata.db")
 
 GROUP_NAMES = {1: 'Myuzu', 2: 'Aqours', 3: 'Nijigasaki', 4: 'Liella'}
 
@@ -176,6 +194,8 @@ def is_termux():
 
 
 def clear_terminal():
+    if review is not None:
+        return
     system = platform.system()
     if system == 'Windows':
         os.system('cls')
@@ -219,31 +239,32 @@ def generate_unique_hash(cursor, count_sql):
             return new_hash
 
 
-def read_acb_sheet_name(path):
-    """오프셋 1438부터 0x00 직전까지의 텍스트(시트 이름)를 읽는다.
-    (원본 read_file_and_select_text / read_file_and_select_text1 통합)"""
-    with open(path, 'rb') as file:
-        file.seek(1438)
-        selected_text_deretote = b''
-        while True:
-            byte = file.read(1)
-            if byte == b'\x00':
-                break
-            selected_text_deretote += byte
-        return selected_text_deretote.decode('utf-8')
+def game_of(db_path):
+    """에셋 DB를 읽는 게임."""
+    return "ios" if "/asset_i_" in db_path else "android"
 
 
-def encrypt_asset(src, dst, label):
-    """jacket/emblem 암호화: key (12345, 0, 0) 으로 XOR 후 저장."""
+def for_both_games(src, name):
+    """재킷/엠블럼의 게임별 파일: ({게임: (팩 이름, 암호화한 데이터)}, 안내). PNG는 두 게임이 같은 파일을 쓰고, Unity 파일은
+    게임마다 하나씩 필요하다."""
     with open(src, "rb") as file:
-        data = bytearray(file.read())
-        key_0 = 12345
-        key_1 = 0
-        key_2 = 0
-        print(f"encrypting {label}")
-        manipulate_file(data, key_0, key_1, key_2)
-        with open(dst, "wb") as file:
-            file.write(data)
+        data = file.read()
+    versions, notes = both(data) if data.startswith(MARK) else (dict.fromkeys(NUMBERS, data), [])
+    result = {}
+    for game, version in versions.items():
+        stored = bytearray(version)
+        manipulate_file(stored, 12345, 0, 0)
+        own = version is data or game == platform_of(data) or platform_of(data) is None and game == next(iter(versions))
+        result[game] = name if own else costume_installed.pack_name(version, bytes(stored)), bytes(stored)
+    return result, notes
+
+
+def stock_picture(cursor, table, column):
+    """게임의 첫 번째 그림의 texture 행. 한쪽 게임용 파일을 만들 수 없을 때 그 게임에는 이 그림이 나온다."""
+    for path in STOCK_PICTURES[table, column]:
+        for row in cursor.execute("SELECT pack_name, head, size, key1, key2 FROM main.texture WHERE asset_path = ?;", (path,)).fetchall():
+            return row
+    return None
 
 
 def compute_drop_items(member_group, attribute):
@@ -259,6 +280,58 @@ def compute_drop_items(member_group, attribute):
             drops[d_key] = [int(f"10{p}{attribute}00{g}{d_idx}0")
                             for p in DROP_ITEM_PREFIX]
     return drops
+
+
+def check_addon():
+    """아무것도 쓰기 전에 설정값, ID, 기믹, 채보를 모두 확인한다. 틀린 값이 들어가면 서버가 시작하지 못한다."""
+    exec(keyload, globals())  # mission_type_name_dictionary
+    globals().update(checked({name: globals()[name] for name in ADDON_DEFAULTS}, {
+        **{name: text for name in ADDON_DEFAULTS if name.startswith(("music_name_", "music_copyright_", "music_description"))},
+        "member_group_live": choice(*GROUP_NAMES), "attribute_live": choice(*ATTRIBUTE_NAMES),
+        "id_live": number(10, 2147483, optional=True),  # 난이도 ID는 뒤에 세 자리가 더 붙는다
+        **dict.fromkeys(("id_emblem", "id_mission1", "id_mission2", "id_mission3"), number(1, optional=True)),
+        **{f"note_emit_msec_{key}": number(1) for key in DIFF_KEYS},
+        **{f"note_stamina_damage_{key}": number(0, 100000) for key in DIFF_KEYS},
+        **{f"evaluation_score_{key}": number(1, optional=True) for key in DIFF_KEYS},
+        **{f"note_gimmick_{key}": entries({"note_id": numbers, "skill_description_id": number()}) for key in DIFF_KEYS},
+        **{f"stage_gimmick_{key}": entries({"id": number(1), "skill_id": number()}) for key in DIFF_KEYS},
+        **{f"appeal_chance_{key}": entries({
+            "note_start": number(), "note_end": number(), "wave_damage": number(), "mission_value": number(),
+            "mission_type": choice(*mission_type_name_dictionary), "reward_voltage": number(), "skill_id": number(),
+            "time": number()}) for key in DIFF_KEYS}}))
+    if id_live is not None:
+        check_free("id_live", id_live, MASTER_DBS, "m_live", "live_id")
+        check_free("", f"song_name_so{int(str(id_live)[1:])}", [path for path, _ in DICTIONARY_K_DBS], "m_dictionary", "id")
+        for ending in ("101", "201", "301"):
+            check_free("id_live", int(str(id_live) + ending), MASTER_DBS, "m_live_difficulty", "live_difficulty_id")
+    check_free("id_emblem", id_emblem, MASTER_DBS, "m_emblem", "id")
+    missions = {"id_mission1": id_mission1, "id_mission2": id_mission2, "id_mission3": id_mission3}
+    for name, value in missions.items():
+        check_free(name, value, MASTER_DBS, "m_mission", "id")
+        if value is not None and list(missions.values()).count(value) > 1:
+            raise AddonError(SAME_NAME, name=value)
+    gimmicks = []
+    for key in DIFF_KEYS:
+        for entry in globals()[f"note_gimmick_{key}"] or ():
+            for path in MASTER_DBS:
+                check_known(f"note_gimmick_{key}", f"k.live_detail_notes_desc_{entry['skill_description_id']}", [path],
+                            "m_live_difficulty_note_gimmick", "description",
+                            f"skill_description_id {entry['skill_description_id']}")
+        for entry in globals()[f"appeal_chance_{key}"] or ():
+            for path in MASTER_DBS:
+                check_known(f"appeal_chance_{key}", f"{entry['skill_id']} {entry['time']}", [path],
+                            "m_live_note_wave_gimmick_group", "skill_id || ' ' || state",
+                            f"skill_id {entry['skill_id']} with time {entry['time']}")
+        for entry in globals()[f"stage_gimmick_{key}"] or ():
+            for path in MASTER_DBS:
+                check_known(f"stage_gimmick_{key}", entry["skill_id"], [path], "m_live_difficulty_gimmick", "skill_master_id",
+                            f"skill_id {entry['skill_id']}")
+            check_free(f"stage_gimmick_{key} id", entry["id"], MASTER_DBS, "m_live_difficulty_gimmick", "id")
+            gimmicks.append(entry["id"])
+        read_chart(temp_directory + globals()[f"{key}_difficulty_file"])
+    for gimmick in gimmicks:
+        if gimmicks.count(gimmick) > 1:
+            raise AddonError(SAME_NAME, name=gimmick)
 
 
 def lookup_note_gimmick_info(cursor, description):
@@ -310,8 +383,10 @@ def process_beatmap(cursor, in_path, out_path, diff_id,
     """비트맵 JSON 을 편집해 out_path 에 저장하고 노트 수를 반환한다.
     (GL masterdata 의 easy/normal/hard 3중 복붙 블록 통합)
     DB 기믹 등록은 원본처럼 같은 cursor(GL masterdata)로 수행한다."""
-    with open(in_path, 'r', encoding='utf-8') as difficult_file:
+    with open(in_path, 'r', encoding='utf-8-sig') as difficult_file:
         data = json.load(difficult_file)
+        data.setdefault('note_gimmicks', [])
+        data.setdefault('live_wave_settings', [])
 
         data["live_difficulty_id"] = diff_id
         id_count = 0
@@ -430,26 +505,31 @@ def process_beatmap(cursor, in_path, out_path, diff_id,
         for idx_finalize, item_finalize in enumerate(live_notes_fixup):
             item_finalize['id'] = idx_finalize + 1
 
-        with open(out_path, 'w', encoding='utf-8') as difficult_file:
-            json.dump(data, difficult_file, indent=2)
+        store_file(out_path, json.dumps(data, indent=2).encode())
 
     return id_count
 
-def insert_asset_rows(cursor):
-    """8개 에셋 DB 공통: m_movie / m_asset_pack / m_asset_sound / texture 등록."""
+def insert_asset_rows(cursor, game):
+    """8개 에셋 DB 공통: m_movie / m_asset_pack / m_asset_sound / texture 등록. game은 그 DB를 읽는 게임."""
     if videoprime_file != "":
         cursor.execute("INSERT INTO main.m_movie (pavement, pack_name) VALUES (?, ?);", (movie_genpath, movie_filename))
         cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (movie_filename,))
 
     # (light download auto delete fix)
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (music_filename,))
-    cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (thumbnail_music_filename,))
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (music_sabi_filename,))
-    cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (emblem_filename,))
     cursor.execute("INSERT INTO main.m_asset_sound (sheet_name, acb_pack_name, awb_pack_name) VALUES (?, ?, ?);", (sheet_name_file, music_filename, donot_insert))
     cursor.execute("INSERT INTO main.m_asset_sound (sheet_name, acb_pack_name, awb_pack_name) VALUES (?, ?, ?);", (sheet_name_file1, music_sabi_filename, donot_insert))
-    cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');", (thumbnail_music_path, thumbnail_music_filename, thumbnail_music_size))
-    cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');", (emblem_path, emblem_filename, thumbnail_emblem_size))
+    for path, versions, stock in ((thumbnail_music_path, jacket_packs, ("m_live", "jacket_asset_path")),
+                                  (emblem_path, emblem_packs, ("m_emblem", "emblem_asset_path"))):
+        if game in versions:
+            name, data = versions[game]
+            row = name, 0, len(data), 0, 0
+            cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (name,))
+        else:
+            row = stock_picture(cursor, *stock)
+        if row:
+            cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, ?, ?, ?, ?);", (path, *row))
 
 
 def insert_live_difficulty_block(cursor):
@@ -563,22 +643,22 @@ def insert_appeal_chance_dictionary(cursor, diff_id, appeal_chance):
         cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (wave_id_naming, appeal_chance_text))
 
 
-def insert_package_rows(cursor):
+def insert_package_rows(cursor, game):
     """8개 에셋 DB 공통: 다운로드 패키지 매핑/버전 등록."""
     fresh_version = hashlib.sha1(str(random.random()).encode()).hexdigest()
     fresh_version_main = hashlib.sha1(str(random.random()).encode()).hexdigest()
 
     cursor.execute("SELECT COUNT(*) FROM main.m_asset_package_mapping WHERE package_key = 'main';")
     get_main_asset = cursor.fetchone()[0]
-    update_main_asset = get_main_asset + 3
     cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '0');",
                    (package_key_live, music_filename, music_live_size, donot_insert))
     cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '6');",
                    (package_key_common, music_sabi_filename, music_live_sabi_size, donot_insert))
-    cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '8');",
-                   (package_key_common, thumbnail_music_filename, thumbnail_music_size, donot_insert))
-    cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '8');",
-                   (package_key_common, emblem_filename, thumbnail_emblem_size, donot_insert))
+    pictures = [versions[game] for versions in (jacket_packs, emblem_packs) if game in versions]
+    for name, data in pictures:
+        cursor.execute("INSERT INTO main.m_asset_package_mapping (package_key, pack_name, file_size, metapack_name, metapack_offset, category) VALUES (?, ?, ?, ?, '0', '8');",
+                       (package_key_common, name, len(data), donot_insert))
+    update_main_asset = get_main_asset + 1 + len(pictures)
     cursor.execute("REPLACE INTO main.m_asset_package (package_key, version, pack_num) VALUES ('main', ?, ?);",
                    (fresh_version_main, update_main_asset))
     cursor.execute("INSERT INTO main.m_asset_package (package_key, version, pack_num) VALUES (?, ?, '1');",
@@ -595,10 +675,11 @@ def insert_package_rows(cursor):
 # 3. 메인 흐름
 # ============================================================
 
-# ---- 어필 찬스 미션 문구 사전 (4개 사전 DB에서 exec 됨) ----
+# ---- 어필 찬스 미션 문구 사전 (check_addon에서 exec 됨) ----
 keyload = installer_dictionary_text("dictionary_live_en.txt")
 
-# ---- 애드온 설정 기본값 (zip 안의 .txt가 exec로 덮어씀) ----
+# ---- 애드온 설정 기본값 (zip 안의 .txt 값으로 바뀜) ----
+_installer_names = {*globals(), "_installer_names"}
 appeal_chance_easy = None
 appeal_chance_normal = None
 appeal_chance_hard = None
@@ -661,13 +742,15 @@ evaluation_score_hard = None
 # mission_type / gimmick / appeal_chance 설정 형식 예시는
 # 원본 live_addon_installer.py 상단 주석을 참고하세요.
 
+ADDON_DEFAULTS = {name: value for name, value in dict(globals()).items() if name not in _installer_names}
+
 check_json_config = "config.json"
 
 if not os.path.exists(check_json_config):
     print('Config file is missing, Exiting...')
     sys.exit(1)
 
-modding_elichika_path = installer_scan_path("live", "assets/package/live/")
+modding_elichika_path = review.inbox if review is not None else installer_scan_path("live", "assets/package/live/")
 if termux_storage_missing():
     print('Path is missing, please execute termux-setup-storage command and allow it')
     sys.exit(1)
@@ -704,6 +787,7 @@ except ValueError:
 
 from live_addon_clone import install_reused_live, read_reuse_config
 
+alone()
 try:
     reuse_config = read_reuse_config(zip_file_path)
 except (OSError, ValueError, zipfile.BadZipFile) as exc:
@@ -711,6 +795,8 @@ except (OSError, ValueError, zipfile.BadZipFile) as exc:
     sys.exit(1)
 
 if reuse_config is not None:
+    if review is not None:
+        raise ValueError("Use the copied-song recovery tool.")
     print(f"Base live ID: {reuse_config['base_live_id']}")
     print("The add-on inherits settings from the base song and applies the overrides in this ZIP.")
     if input("do you want add this? (y/n): ").strip().lower() != "y":
@@ -722,51 +808,52 @@ if reuse_config is not None:
         print(f"Live Addon: {exc}", file=sys.stderr)
         sys.exit(1)
     print(f"Installed live ID: {result['liveId']}")
+    print(costume_prepare.part_result("jacket", result.get("notes", ()), costume_prepare.language()))
     print("FINISHED")
     sys.exit(0)
 
-# ---- zip 추출 및 .txt 설정 exec (원본과 동일하게 모듈 전역에서 실행) ----
-temp_directory = "assets/package/.cache/"
-shutil.rmtree(temp_directory, ignore_errors=True)
-os.makedirs(temp_directory, exist_ok=True)
-with open(zip_file_path, 'rb') as zip_file:
-    zip_data = zip_file.read()
-
-zip_buffer = io.BytesIO(zip_data)
-
-with zipfile.ZipFile(zip_buffer, 'r') as zip_ref:
-    zip_ref.extractall(temp_directory)
-    for file_info in zip_ref.infolist():
-        if file_info.filename.endswith('.txt'):
-            txt_file_path = os.path.join(temp_directory, file_info.filename)
-            with open(txt_file_path, 'r', encoding='utf-8') as txt_file:
-                try:
-                    file_content = txt_file.read()
-                    exec(file_content)
-                except Exception as e:
-                    print(f"Error executing file: {file_info.filename}\nError: {e}")
+# ---- zip 추출 및 .txt 설정 읽기 ----
+temp_directory = review.extract if review is not None else "assets/package/.cache/"
+ADDON_FILES = ("music_file", "music_sabi_file", "thumbnail_file", "emblem_file",
+               "easy_difficulty_file", "normal_difficulty_file", "hard_difficulty_file")
+try:
+    if review is None and resumed(zip_file_path):  # 중간에 끊긴 이 zip의 설치를 방금 마저 끝냈다
+        costume_prepare.tell(os.path.basename(zip_file_path), [{"kind": "resumed"}])
+        print("FINISHED")
+        sys.exit(0)
+    if review is None:
+        record_inserts()
+    globals().update(load_addon(zip_file_path, temp_directory, ADDON_DEFAULTS, ADDON_FILES,
+                                (*ADDON_FILES, "videoprime_file"), shared=ADDON_FILES[4:]))  # one chart can serve twice
+    check_addon()
+    # 팩 이름은 소문자와 숫자만 쓸 수 있고, 게임이나 다른 모드가 쓰지 않는 이름이어야 한다
+    music_filename, music_sabi_filename, thumbnail_music_filename, emblem_filename = map(
+        pack_name, (music_file, music_sabi_file, thumbnail_file, emblem_file))
+    movie_filename = os.path.splitext(os.path.basename(videoprime_file))[0]
+    check_new_packs([music_filename, music_sabi_filename, thumbnail_music_filename, emblem_filename]
+                    + ([movie_filename] if videoprime_file != "" else []))
+    sheet_name_file = acb_sheet_name(temp_directory + music_file)
+    sheet_name_file1 = acb_sheet_name(temp_directory + music_sabi_file)
+    if sheet_name_file == sheet_name_file1:
+        raise AddonError(SAME_NAME, name=sheet_name_file)
+    for sheet_name in (sheet_name_file, sheet_name_file1):
+        check_free("", sheet_name, ASSET_DB_PATHS, "m_asset_sound", "sheet_name")
+except AddonError as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
 
 # ---- 요약 출력 및 확인 ----
 clear_terminal()
-print('Name: ' + music_name_en)
-print('Copyright: ' + music_copyright_name_en)
-if member_group_live in GROUP_NAMES:
-    print('Group: ' + GROUP_NAMES[member_group_live])
-else:
-    print('Please enter correct member_group_live value')
-    sys.exit(1)
-
-if attribute_live in ATTRIBUTE_NAMES:
-    print('Attribute: ' + ATTRIBUTE_NAMES[attribute_live])
-else:
-    print('Please enter correct attribute value')
-    sys.exit(1)
+print(f'Name: {music_name_en}')
+print(f'Copyright: {music_copyright_name_en}')
+print('Group: ' + GROUP_NAMES[member_group_live])
+print('Attribute: ' + ATTRIBUTE_NAMES[attribute_live])
 
 if videoprime_file != "":
     print('MV Video: yes')
 else:
     print('MV Video: no')
-print('Description: ' + music_description)
+print(f'Description: {music_description}')
 do_you_think_want_add_this = input("do you want add this? (y/n): ")
 
 if do_you_think_want_add_this != "n":
@@ -790,59 +877,36 @@ start_encrypt4 = temp_directory + emblem_file
 if videoprime_file != "":
     start_encrypt5 = temp_directory + videoprime_file
 
-music_filename = os.path.splitext(start_encrypt1.split("/")[-1])[0]
-music_sabi_filename = os.path.splitext(start_encrypt2.split("/")[-1])[0]
-thumbnail_music_filename = os.path.splitext(start_encrypt3.split("/")[-1])[0]
-emblem_filename = os.path.splitext(start_encrypt4.split("/")[-1])[0]
-
-thumbnail_music_size = os.path.getsize(start_encrypt3)
-thumbnail_emblem_size = os.path.getsize(start_encrypt4)
+try:
+    jacket_packs, jacket_notes = for_both_games(start_encrypt3, thumbnail_music_filename)
+    emblem_packs, emblem_notes = for_both_games(start_encrypt4, emblem_filename)
+except CannotFit as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
+picture_notes = [{**note, "part": part} for part, notes in (("jacket", jacket_notes), ("emblem", emblem_notes)) for note in notes]
+with (review.reading() if review is not None else costume_installed.reading()) as query:
+    STOCK_PICTURES = {(table, column): [path for path, in query(MASTER_DBS[0], f"SELECT {column} FROM {table} ORDER BY display_order LIMIT 20") if path]
+                      for table, column in (("m_live", "jacket_asset_path"), ("m_emblem", "emblem_asset_path"))}
 music_live_size = os.path.getsize(start_encrypt1)
 music_live_sabi_size = os.path.getsize(start_encrypt2)
+
+# ---- 팩 폴더에 저장 (코스튬 인스톨러와 같은 곳) ----
+for name, data in dict([*jacket_packs.values(), *emblem_packs.values()]).items():
+    store_pack(name, data)
+store_pack(music_filename, source=start_encrypt1)
+store_pack(music_sabi_filename, source=start_encrypt2)
 if videoprime_file != "":
-    mv_filesize = os.path.getsize(start_encrypt5)
-
-# ---- 파일명 검증 (소문자 영숫자만 허용) ----
-for check_name, check_label in [(music_filename, 'Music'),
-                                (music_sabi_filename, 'Music SABI'),
-                                (thumbnail_music_filename, 'Thumbnail'),
-                                (emblem_filename, 'Emblem')]:
-    if not check_name.isalnum() or not check_name.islower():
-        print(f'Invalid {check_label} Filename, Exiting.')
-        shutil.rmtree(temp_directory, ignore_errors=True)
-        sys.exit(1)
-
-encrypted_emblem = "static/assets/" + os.path.splitext(start_encrypt4.split("/")[-1])[0]
-encrypted_thumbnail = "static/assets/" + os.path.splitext(start_encrypt3.split("/")[-1])[0]
-music_filename_saved = "static/assets/" + os.path.splitext(start_encrypt1.split("/")[-1])[0]
-music_sabi_filename_saved = "static/assets/" + os.path.splitext(start_encrypt2.split("/")[-1])[0]
-if videoprime_file != "":
-    movie_filename_saved = "static/assets/" + os.path.splitext(start_encrypt5.split("/")[-1])[0]
-
-# ---- static/assets 암호화 ----
-encrypted_folder = "static/assets/"
-if not os.path.exists(encrypted_folder):
-    os.makedirs(encrypted_folder)
-
-encrypt_asset(start_encrypt3, encrypted_thumbnail, "jacket")
-encrypt_asset(start_encrypt4, encrypted_emblem, "emblem")
+    movie_filesize = os.path.getsize(start_encrypt5)
+    store_pack(movie_filename, source=start_encrypt5)
 print("assets encrypted")
 
-# ---- 8개 에셋 DB 등록 (첫 DB에서 중복 검사/시트명 추출/파일 이동) ----
-with sqlite3.connect(ASSET_DB_PATHS[0]) as conn:
+# ---- 8개 에셋 DB 등록 ----
+if review is not None:
+    review.live_choices(sheet_name_file, sheet_name_file1, videoprime_file, (id_mission1, id_mission2, id_mission3))
+    generate_unique_id, generate_unique_hash = review.number, review.live_path
+with database(ASSET_DB_PATHS[0]) as conn:
     cursor = conn.cursor()
 
-    cursor.execute("SELECT COUNT(*) FROM m_asset_pack WHERE pack_name = ?", (music_filename,))
-    result_chcc = cursor.fetchone()
-    if result_chcc[0] > 0:
-        print(f"This live already exists in the database")
-        shutil.rmtree(temp_directory, ignore_errors=True)
-        sys.exit(1)
-
-    sheet_name_file = read_acb_sheet_name(start_encrypt1)
-    sheet_name_file1 = read_acb_sheet_name(start_encrypt2)
-    shutil.move(start_encrypt1, music_filename_saved)
-    shutil.move(start_encrypt2, music_sabi_filename_saved)
     thumbnail_music_path = generate_unique_hash(
         cursor, "SELECT COUNT(*) FROM main.texture WHERE asset_path = ?;")
     emblem_path = generate_unique_hash(
@@ -851,20 +915,17 @@ with sqlite3.connect(ASSET_DB_PATHS[0]) as conn:
     if videoprime_file != "":
         movie_genpath = generate_unique_hash(
             cursor, "SELECT COUNT(*) FROM main.m_movie WHERE pavement = ?;")
-        movie_filename = os.path.splitext(start_encrypt5.split("/")[-1])[0]
-        movie_filesize = os.path.getsize(start_encrypt5)
-        shutil.move(start_encrypt5, movie_filename_saved)
         # 첫 DB의 m_movie/m_asset_pack 등록은 insert_asset_rows 가 수행
 
-    insert_asset_rows(cursor)
+    insert_asset_rows(cursor, game_of(ASSET_DB_PATHS[0]))
 
 for asset_db_path in ASSET_DB_PATHS[1:]:
-    with sqlite3.connect(asset_db_path) as conn:
+    with database(asset_db_path) as conn:
         cursor = conn.cursor()
-        insert_asset_rows(cursor)
+        insert_asset_rows(cursor, game_of(asset_db_path))
 
 # ---- masterdata (GL): ID 생성, m_live, 비트맵 편집, 난이도/미션/엠블럼 ----
-with sqlite3.connect('assets/db/gl/masterdata.db') as conn:
+with database('assets/db/gl/masterdata.db') as conn:
     cursor = conn.cursor()
 
     if id_live is None:
@@ -979,7 +1040,7 @@ with sqlite3.connect('assets/db/gl/masterdata.db') as conn:
         cursor.execute("INSERT INTO main.m_live_movie (live_id, codec, movie_asset_path, stage_background_asset_path) VALUES (?, 'prime', ?, 'Bl7');", (live_id_masterdata, movie_genpath))
 
 # ---- masterdata (JP): GL과 동일 내용을 JP DB에 등록 ----
-with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
+with database('assets/db/jp/masterdata.db') as conn:
     cursor = conn.cursor()
 
     cursor.execute("SELECT MAX(display_order) FROM main.m_live WHERE member_group=?;", (member_group_live,))
@@ -1041,9 +1102,8 @@ copyright_names = {"en": music_copyright_name_en, "ko": music_copyright_name_ko,
                    "zh": music_copyright_name_zh, "ja": music_copyright_name_ja}
 
 for dict_db, lang in DICTIONARY_K_DBS:
-    with sqlite3.connect(dict_db) as conn:
+    with database(dict_db) as conn:
         cursor = conn.cursor()
-        exec(keyload)  # mission_type_name_dictionary 정의 (원본과 동일하게 매번 exec)
         message_title = EMBLEM_TITLE_TEMPLATES[lang].format(name=str(music_names[lang]))
         cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (music_name_dictionary_dic, music_names[lang]))
         cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (music_id_copyright_dic, copyright_names[lang]))
@@ -1058,7 +1118,7 @@ for dict_db, lang in DICTIONARY_K_DBS:
 # ---- 사전(_m) DB: 미션 설명 (10/50/100회) ----
 mission_desc_keys = [mission_desc_dictionary_dic1, mission_desc_dictionary_dic2, mission_desc_dictionary_dic3]
 for dict_db, lang in DICTIONARY_M_DBS:
-    with sqlite3.connect(dict_db) as conn:
+    with database(dict_db) as conn:
         cursor = conn.cursor()
         for n in range(3):
             message_mission = MISSION_TITLE_TEMPLATES[lang][n].format(name=str(music_names[lang]))
@@ -1071,15 +1131,17 @@ if videoprime_file != "":
     package_key_movie = "live_movie:" + str(live_id_masterdata) + "_prime"
 
 for package_db_path in PACKAGE_DB_PATHS:
-    with sqlite3.connect(package_db_path) as conn:
+    with database(package_db_path) as conn:
         cursor = conn.cursor()
-        insert_package_rows(cursor)
+        insert_package_rows(cursor, game_of(package_db_path))
 
 # ---- 마무리 ----
+commit_addon(zip_file_path, "live", music_name_en or music_name_ja, live_id_masterdata)  # 여기까지 오지 못하면 아무것도 바뀌지 않는다
 print("deleting temp folder")
 shutil.rmtree(temp_directory, ignore_errors=True)
 
 print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
+print(costume_prepare.part_result("jacket", picture_notes, costume_prepare.language()))
+costume_prepare.tell(os.path.basename(zip_file_path), picture_notes)
 
 print("FINISHED")
-sys.exit(1)

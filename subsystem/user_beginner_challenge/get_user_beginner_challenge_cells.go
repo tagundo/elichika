@@ -25,7 +25,7 @@ func GetBeginnerChallengeCells(session *userdata.Session) map[int32]*client.Chal
 		if result[cell.Id].IsRewardReceived {
 			continue
 		}
-		changed := true
+		progress := result[cell.Id].Progress
 		switch cell.MissionClearConditionType {
 		case enum.MissionClearConditionTypeClearedStoryMainChapter:
 			chapterId := cell.MissionClearConditionCount
@@ -45,7 +45,7 @@ func GetBeginnerChallengeCells(session *userdata.Session) map[int32]*client.Chal
 			utils.CheckErr(err)
 			result[cell.Id].Progress = int32(count)
 		case enum.MissionClearConditionTypeClearedEpisode:
-			count, err := session.Db.Table("u_story_member").Where("user_id = ?", session.UserId).Count()
+			count, err := session.Db.Table("u_story_member").Where("user_id = ? AND is_new = 0", session.UserId).Count()
 			utils.CheckErr(err)
 			result[cell.Id].Progress = int32(count)
 		case enum.MissionClearConditionTypeMemberLovePanelCell:
@@ -61,11 +61,8 @@ func GetBeginnerChallengeCells(session *userdata.Session) map[int32]*client.Chal
 			count, err := session.Db.Table("u_story_side").Where("user_id = ? AND is_new = 0", session.UserId).Count()
 			utils.CheckErr(err)
 			result[cell.Id].Progress = int32(count)
-		default:
-			changed = false
-			// log.Println("default type: ", cell.MissionClearConditionType)
 		}
-		if changed || (!exist) {
+		if (result[cell.Id].Progress != progress) || (!exist) {
 			UpdateChallengeCell(session, *result[cell.Id])
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"elichika/subsystem/user_card"
 	"elichika/subsystem/user_content"
 	"elichika/subsystem/user_live_deck"
+	"elichika/subsystem/user_live_difficulty"
 	"elichika/subsystem/user_member"
 	"elichika/subsystem/user_member_guild"
 	"elichika/subsystem/user_mission"
@@ -171,9 +172,17 @@ func SkipLive(session *userdata.Session, req request.SkipLiveRequest) response.S
 		}
 	}
 
-	// if liveDifficulty.IsCountTarget { // counted toward target and profiles
-	// 	// TODO(behavior): Check if this is counted toward card / clear usage and update that
-	// }
+	// Skipped lives count as clears, like played ones. The score, the combo and the goals stay:
+	// only a played live can improve them, so a goal that is still open keeps its reward.
+	userLiveDifficulty := user_live_difficulty.GetUserLiveDifficulty(session, req.LiveDifficultyMasterId)
+	userLiveDifficulty.PlayCount += req.TicketUseCount
+	userLiveDifficulty.ClearCount += req.TicketUseCount
+	user_live_difficulty.UpdateLiveDifficulty(session, userLiveDifficulty)
+	for _, cardMasterId := range cardMasterIds {
+		userCardPlayCountStat := user_card.GetUserCardPlayCountStat(session, cardMasterId)
+		userCardPlayCountStat.LiveJoinCount += req.TicketUseCount
+		user_card.UpdateUserCardPlayCountStat(session, userCardPlayCountStat)
+	}
 
 	// mission stuff
 	user_mission.UpdateProgress(session, enum.MissionClearConditionTypeCountClearedLive,

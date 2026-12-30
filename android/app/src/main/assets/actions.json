@@ -2,6 +2,20 @@
   "_comment": "Declarative console actions. Native handlers collect download scopes and dispatch CLI or managed Python work while preserving the stop-server lifecycle.",
   "actions": [
     {
+      "id": "connection_help",
+      "label_id": "act_connection_help",
+      "label": "Find connection problems",
+      "group": "grp_connection",
+      "type": "connection_help"
+    },
+    {
+      "id": "setup_steps",
+      "label_id": "act_setup_steps",
+      "label": "First-time setup steps",
+      "group": "grp_connection",
+      "type": "setup_steps"
+    },
+    {
       "id": "download_archive",
       "label_id": "act_download_archive",
       "label": "Download missing game files (archive.org)",
@@ -19,7 +33,7 @@
     {
       "id": "download_packs",
       "label_id": "act_download_packs",
-      "label": "Download missing…",
+      "label": "Download missing game files (choose source)…",
       "group": "grp_downloads",
       "type": "binary",
       "args": [
@@ -67,7 +81,7 @@
     {
       "id": "settings",
       "label_id": "act_settings",
-      "label": "Settings",
+      "label": "App settings",
       "group": "grp_general",
       "type": "settings"
     },
@@ -79,20 +93,20 @@
       "type": "about"
     },
     {
-      "id": "gamebanana",
-      "label_id": "act_gamebanana",
-      "label": "GameBanana mod page",
-      "group": "grp_pages",
-      "type": "url",
-      "url": "https://gamebanana.com/games/20519"
-    },
-    {
       "id": "ayakamods",
       "label_id": "act_ayakamods",
       "label": "AyakaMods mod page",
       "group": "grp_pages",
       "type": "url",
       "url": "https://ayakamods.com/games/love-live-school-idol-festival-all-stars.217/"
+    },
+    {
+      "id": "gamebanana",
+      "label_id": "act_gamebanana",
+      "label": "GameBanana mod page",
+      "group": "grp_pages",
+      "type": "url",
+      "url": "https://gamebanana.com/games/20519"
     },
     {
       "id": "rebuild_assets",
@@ -117,9 +131,16 @@
       "advanced": true
     },
     {
+      "id": "reset_progress",
+      "label_id": "act_reset_progress",
+      "label": "Reset all account progress",
+      "type": "reset_progress",
+      "advanced": true
+    },
+    {
       "id": "reset_server",
       "label_id": "act_reset_server",
-      "label": "Reset server (remove installed mods)",
+      "label": "Reset server and accounts",
       "type": "reset_server",
       "advanced": true
     }

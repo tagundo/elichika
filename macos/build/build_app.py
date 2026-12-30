@@ -173,9 +173,35 @@ def build_texture65(repo, output):
                           "launcher_sha256": launcher_sha}}
 
 
-def build(repo, shared, output, cache, version):
-    repo, shared, output, cache = (Path(path).resolve() for path in (repo, shared, output, cache))
+def check_host():
     require(sys.platform == "darwin" and platform.machine() == "arm64", "Build on an Apple Silicon macOS runner")
+
+
+def build_host(repo, contents, cache):
+    """Compile the Swift app and place it in Contents/MacOS."""
+    scratch = cache / "swift-build"
+    run(["swift", "build", "--package-path", repo / "macos", "--scratch-path", scratch,
+         "--configuration", "release", "--product", "Elichika"])
+    bin_dir = run(["swift", "build", "--package-path", repo / "macos", "--scratch-path", scratch,
+                   "--configuration", "release", "--show-bin-path"], capture=True).strip()
+    shutil.copy2(Path(bin_dir) / "Elichika", contents / "MacOS/Elichika")
+    framework_dir = contents / "Frameworks"
+    framework_dir.mkdir()
+    # Embed any back-deployment Swift libraries requested by the actual host.
+    run(["xcrun", "swift-stdlib-tool", "--copy", "--platform", "macosx", "--scan-executable",
+         contents / "MacOS/Elichika", "--destination", framework_dir])
+
+
+def build_notes():
+    """What a build on another host adds to the provenance."""
+    return {}
+
+
+def build(repo, shared, output, cache, version, sifac=None, steps=None):
+    """steps replaces the functions of this module that need macOS: see macos/build/linux."""
+    steps = steps or sys.modules[__name__]
+    repo, shared, output, cache = (Path(path).resolve() for path in (repo, shared, output, cache))
+    steps.check_host()
     require(not output.exists(), "App output already exists")
     require(not output.is_relative_to(repo) and not cache.is_relative_to(output), "Build outputs must be outside source/app")
     lock = json.loads((BUILD_ROOT / "dependencies.lock.json").read_text())
@@ -192,6 +218,9 @@ def build(repo, shared, output, cache, version):
     for name in ("payload", "tool-data"):
         copy_tree(shared / name, resources / name)
     shutil.copy2(shared / "payload_revision.json", resources / "payload_revision.json")
+    sys.path.insert(0, str(repo / "ci"))
+    from prepare_sifac import add_to_app
+    sifac = add_to_app(sifac, resources)
     source_files = copy_python_sources(repo, resources / "python-app")
     for name in ("neutral65.crn", "neutral65.json"):
         fixture = resources / "python-app/webtools/core/resources/texture65_decoder/fixtures" / name
@@ -209,24 +238,14 @@ def build(repo, shared, output, cache, version):
                  "viewer_thumbnail_member_6.zip", "viewer_thumbnail_member_201.zip",
                  "viewer_thumbnail_updater_qa.js", "viewer_thumbnail_updater_oracle.py"):
         shutil.copy2(repo / "android/app/src/androidTest/assets" / name, qa / name)
-    dependencies = vendor_python(lock["architectures"]["arm64"], private, cache, repo)
+    dependencies = steps.vendor_python(lock["architectures"]["arm64"], private, cache, repo)
     environment = dict(os.environ, CGO_ENABLED="0", GOOS="darwin", GOARCH="arm64",
                        MACOSX_DEPLOYMENT_TARGET="13.0")
     run(["go", "build", "-trimpath", "-o", binaries / "elichika", "."], cwd=repo, env=environment)
-    build_astc(lock["astc_commit"], binaries / "astcenc", cache)
-    dependencies["hca"] = build_hca(repo, binaries / "libelichika_hca.dylib")
-    dependencies["texture65"] = build_texture65(repo, binaries / "texture65")
-    scratch = cache / "swift-build"
-    run(["swift", "build", "--package-path", repo / "macos", "--scratch-path", scratch,
-         "--configuration", "release", "--product", "Elichika"])
-    bin_dir = run(["swift", "build", "--package-path", repo / "macos", "--scratch-path", scratch,
-                   "--configuration", "release", "--show-bin-path"], capture=True).strip()
-    shutil.copy2(Path(bin_dir) / "Elichika", contents / "MacOS/Elichika")
-    framework_dir = contents / "Frameworks"
-    framework_dir.mkdir()
-    # Embed any back-deployment Swift libraries requested by the actual host.
-    run(["xcrun", "swift-stdlib-tool", "--copy", "--platform", "macosx", "--scan-executable",
-         contents / "MacOS/Elichika", "--destination", framework_dir])
+    steps.build_astc(lock["astc_commit"], binaries / "astcenc", cache)
+    dependencies["hca"] = steps.build_hca(repo, binaries / "libelichika_hca.dylib")
+    dependencies["texture65"] = steps.build_texture65(repo, binaries / "texture65")
+    steps.build_host(repo, contents, cache)
     info_source = repo / "macos/Resources/Info.plist"
     require(info_source.is_file(), "Native app Info.plist is missing")
     info = plistlib.loads(info_source.read_bytes())
@@ -242,17 +261,19 @@ def build(repo, shared, output, cache, version):
         if path.name == "Info.plist":
             continue
         copy_tree(path, resources / path.name) if path.is_dir() else shutil.copy2(path, resources / path.name)
-    runpath_changes = prune_external_runpaths(output)
+    runpath_changes = steps.prune_external_runpaths(output)
     provenance = {"schema": 1, "version": version, "source": identity, "architectures": ["arm64"],
                   "python_version": lock["python_version"], "dependencies_lock_sha256": sha256(BUILD_ROOT / "dependencies.lock.json"),
                   "shared_source_files": source_files, "shared_payload": payload_build,
+                  "SIFAC": sifac,
                   "native_runpath_sanitization": runpath_changes,
                   "qa_files": {path.name: sha256(path) for path in sorted(qa.iterdir())},
-                  "signature": "ad-hoc; Developer ID notarization is not part of this review build"}
+                  "signature": "ad-hoc; Developer ID notarization is not part of this review build",
+                  **steps.build_notes()}
     write_json(resources / "bundle-provenance.json", provenance)
     write_json(private / "dependency-inputs.json", dependencies)
     clean_python_bytecode(output)
-    sign_bundle(output)
+    steps.sign_bundle(output)
     readonly_tree(output, movable_app_container=True)
     return {"app": str(output), "source": identity, "version": version, "architecture": "arm64"}
 
@@ -265,5 +286,6 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--sifac", type=Path, help="Folder written by ci/prepare_sifac.py --output")
     args = parser.parse_args()
-    write_json(args.report, build(args.repo, args.shared, args.output, args.cache, args.version))
+    write_json(args.report, build(args.repo, args.shared, args.output, args.cache, args.version, args.sifac))

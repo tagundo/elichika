@@ -23,7 +23,7 @@ import stat
 import zipfile
 from zoneinfo import ZoneInfo
 
-from common import (MAX_ENTRIES, MAX_EXPANDED, ROOT, codesign, inventory, macho, require,
+from common import (MAX_ENTRIES, MAX_EXPANDED, REGIONS, ROOT, codesign, game_region, inventory, macho, require,
                     require_full_archive, run, safe_name, sha256, source_identity, stream_copy, verify_file, write_json)
 from patch_load import HOST_LOAD
 from mv_export_patch import patch_main
@@ -42,14 +42,28 @@ def bundle_versions(value=None, *, now=None):
             'Seoul_build_date': actual_day}
 
 
-def intended_app_info(original, versions):
+# iOS shows this only when the player turns on saving finished MP4s to Photos.
+PHOTOS = {'GL': 'When you turn on saving to Photos, finished MV videos are added to your library.',
+          'JP': '「写真」への保存をオンにすると、完成したMVの動画がライブラリに追加されます。'}
+
+
+NETWORK = {'GL': 'When you enable LAN access, Elichika lets your other devices connect to the local game server and installed game assets.',
+           'JP': 'LANアクセスを有効にすると、ほかのデバイスからこのゲームサーバーとインストール済みのゲームデータに接続できます。'}
+# The Global app keeps the game's identifier, and with it the data of existing installs. The Japanese standalone client
+# keeps the Japanese one, so the unified app needs its own. The game's llas-patcher.dylib takes every identifier that
+# does not start with that of the Global game for the Japanese one; it may only be extended.
+IDENTITY = {'GL': {}, 'JP': {'CFBundleIdentifier': 'com.klab.lovelive.allstars.elichika', 'CFBundleDisplayName': 'スクスタ Elichika'}}
+
+
+def intended_app_info(original, versions, region='GL'):
     """Keep game metadata and add only reviewed host/version/document access."""
     info = copy.deepcopy(original)
     info.update(CFBundleVersion=versions['CFBundleVersion'], SIFASBuildVersion=versions['canonical'],
                 ElichikaUnifiedBuildVersion=versions['canonical'], ElichikaUnifiedHostEnabled=True,
                 ElichikaUnifiedCandidateStatus='UNTESTED_PHYSICAL_IPHONE_IPAD_REQUIRES_USER_SIGNING',
                 UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
-                NSLocalNetworkUsageDescription='When you enable LAN access, Elichika lets your other devices connect to the local game server and installed game assets.')
+                NSLocalNetworkUsageDescription=NETWORK[region],
+                NSPhotoLibraryAddUsageDescription=PHOTOS[region], **IDENTITY[region])
     info.setdefault('NSAppTransportSecurity', {})['NSAllowsLocalNetworking'] = True
     require(float(info['MinimumOSVersion']) <= 13.0, 'Original minimum iOS version changed unexpectedly')
     info['MinimumOSVersion'] = '13.0'
@@ -236,7 +250,7 @@ def archive_stage(stage, source, output):
 
 
 def package(source, runtime, native, payload, output, work, report, *, lock, version=None, repo=ROOT,
-            simulator_report=None, build_started_utc=None):
+            simulator_report=None, build_started_utc=None, sifac=None, cross_build=None):
     source, runtime, native, payload, output, work = map(Path, (source, runtime, native, payload, output, work))
     verify_file(source, lock['game'])
     archive_config_sha256 = require_full_archive(repo)
@@ -244,7 +258,8 @@ def package(source, runtime, native, payload, output, work, report, *, lock, ver
     runtime_report = validate_runtime(runtime, 'device', full=True)
     versions = bundle_versions(version, now=build_started_utc)
     identity = source_identity(repo)
-    simulator = {}
+    require(cross_build is None or simulator_report is None, 'A cross build has no simulator gate')
+    simulator = {**(cross_build or {})}
     if simulator_report is not None:
         from package_experimental_ipa import simulator_gates
         simulator = {'fresh_simulator_execution_claimed': True,
@@ -287,18 +302,21 @@ def package(source, runtime, native, payload, output, work, report, *, lock, ver
         require(not (resources / name).exists(), 'Payload destination overlaps runtime')
         shutil.copytree(payload / name, resources / name)
     shutil.copy2(payload / 'payload_revision.json', resources / 'payload_revision.json')
+    sys.path.insert(0, str(Path(repo) / 'ci'))
+    from prepare_sifac import add_to_app
+    sifac = add_to_app(sifac, resources)
     original_info = plistlib.loads((app / 'Info.plist').read_bytes())
     require(original_info['CFBundleIdentifier'] == lock['game']['bundle_id']
             and original_info['CFBundleShortVersionString'] == lock['game']['preserve_game_short_version']
             and original_info['UIDeviceFamily'] == [1, 2], 'Original iPhone/iPad game metadata differs')
-    info = intended_app_info(original_info, versions)
+    info = intended_app_info(original_info, versions, game_region(repo, lock['game']))
     (app / 'Info.plist').write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY, sort_keys=False))
     provenance = {'schema': 1, 'status': 'UNVALIDATED_PHYSICAL_DEVICE_CANDIDATE', 'source': identity,
                   'version': versions, 'game_input': lock, 'Python_runtime_receipt': runtime_report,
                   'native_framework_sha256': sha256(native / 'ElichikaHost'),
                   'physical_iPhone_iPad_gameplay_tested': False, 'SideStore_user_resigning_required': True,
                   'simulator_probe_included': False, 'server_runs_in_process': True,
-                  'archive_catalog_publication_claimed': False, **simulator}
+                  'archive_catalog_publication_claimed': False, 'SIFAC': sifac, **simulator}
     provenance['validated_archive_config_sha256'] = archive_config_sha256
     if build_started_utc is not None:
         provenance['build_started_utc'] = build_started_utc.isoformat()
@@ -324,10 +342,13 @@ def main():
         parser.add_argument('--'+name, type=Path, required=True)
     parser.add_argument('--repo', type=Path, default=ROOT)
     parser.add_argument('--version')
-    parser.add_argument('--lock', type=Path, default=Path(__file__).with_name('inputs.lock.json'))
+    parser.add_argument('--sifac', type=Path, help='Folder written by ci/prepare_sifac.py --output')
+    parser.add_argument('--region', choices=REGIONS, default='GL')
+    parser.add_argument('--lock', type=Path)
     args = parser.parse_args()
     package(args.source, args.runtime, args.native, args.payload, args.output, args.work, args.report,
-            lock=json.loads(args.lock.read_text()), version=args.version, repo=args.repo)
+            lock=json.loads((args.lock or Path(__file__).with_name(REGIONS[args.region]['lock'])).read_text()), version=args.version, repo=args.repo,
+            sifac=args.sifac)
 
 
 if __name__ == '__main__':

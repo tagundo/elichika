@@ -27,15 +27,11 @@ package gamedata
 
 import (
 	"elichika/client"
-	"elichika/config"
 	"elichika/db"
 	"elichika/dictionary"
 	"elichika/generic/drop"
-	"elichika/utils"
 
 	"reflect"
-
-	"xorm.io/xorm"
 )
 
 type loadFunc = func(*Gamedata)
@@ -164,6 +160,7 @@ type Gamedata struct {
 	StoryMember       map[int32]*StoryMember
 	StoryMainChapter  map[int32]*StoryMainChapter
 	StoryEventHistory map[int32]*StoryEventHistory
+	StoryLinkageCell  map[int32]*StoryLinkageCell
 
 	Gacha              map[int32]*Gacha
 	GachaList          []*Gacha
@@ -183,8 +180,8 @@ type Gamedata struct {
 	UserRank    map[int32]*UserRank
 	UserRankMax int32
 
-	DailyTheater          map[int32]*DailyTheater
-	LastestDailyTheaterId int32
+	DailyTheater    map[int32]*DailyTheater
+	DailyTheaterIds []int32 // all of the ids in increasing order
 }
 
 // for convinience of access, these are provided
@@ -214,11 +211,6 @@ func (gamedata *Gamedata) Init(language string, masterdata *db.DatabaseSync, ser
 
 	for _, loadFunc := range loadOrder {
 		loadFunc(gamedata)
-	}
-	if config.NativePreview.Root != "" {
-		// The installed database stays open read-only for later queries. End
-		// its startup snapshot so the ordinary app can still acquire a write lock.
-		masterdata.Do(func(session *xorm.Session) { utils.CheckErr(session.Rollback()) })
 	}
 	syncChannel <- struct{}{}
 }

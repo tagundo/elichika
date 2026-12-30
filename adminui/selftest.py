@@ -184,7 +184,7 @@ def test_http():
     try:
         with urllib.request.urlopen(base + "/", timeout=5) as r:
             body = r.read()
-        check("GET / 200 + html", r.status == 200 and b"Database Admin" in body)
+        check("GET / 200 + html", r.status == 200 and "Elichika · Server content".encode("utf-8") in body)
         with urllib.request.urlopen(base + "/ui/app.js", timeout=5) as r:
             js = r.read()
         check("GET /ui/app.js 200", r.status == 200 and b"EventSource" in js)
@@ -194,7 +194,7 @@ def test_http():
             tools = json.loads(r.read())["tools"]
         ids = {t["id"] for t in tools}
         expected = {"backup", "restore", "costume_clone", "install_costume", "install_live",
-                    "install_card", "install_tower", "install_camera", "install_db",
+                    "install_card", "install_tower", "install_mv_timeline_pack", "install_db",
                     "dictionary_swap"}
         check("GET /api/tools has all tools", expected <= ids, str(sorted(ids)))
         # localised labels: ?lang=ko should translate the English source labels

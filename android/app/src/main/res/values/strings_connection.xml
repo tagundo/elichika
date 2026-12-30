@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Find connection problems". One plain sentence per cause; technical words belong in conn_d_* only. -->
+<resources>
+    <string name="grp_connection">Game connection</string>
+    <string name="act_connection_help">Find connection problems (when the game shows “Transmission Error”)</string>
+    <string name="act_setup_steps">First-time setup steps</string>
+    <string name="conn_title">Find connection problems</string>
+    <string name="conn_checking">Checking…</string>
+    <string name="conn_last_contact">Game last connected: %1$s</string>
+    <string name="conn_never">not yet</string>
+    <string name="conn_just_now">just now</string>
+    <string name="conn_minutes_ago">%1$d min ago</string>
+    <string name="conn_hours_ago">%1$d h ago</string>
+    <string name="conn_show_details">Show details</string>
+    <string name="conn_hide_details">Hide details</string>
+    <string name="conn_show_setup">Show first-time setup steps</string>
+    <string name="conn_show_check">Find connection problems</string>
+    <string name="conn_choose_game">Which game should open?</string>
+    <string name="conn_game_gl">Global version</string>
+    <string name="conn_game_jp">Japanese version</string>
+    <string name="conn_cannot_open">That screen could not be opened. Please open it from the phone\'s settings.</string>
+    <string name="conn_fix_failed">That could not be fixed. Please check the details.</string>
+
+    <!-- causes -->
+    <string name="conn_preparing">The server files are being prepared, so please wait until that finishes.</string>
+    <string name="conn_loading">The server is starting, so please wait a moment.</string>
+    <string name="conn_task_running">The server is paused while another job runs, so please wait until it finishes.</string>
+    <string name="conn_not_started">The server is off.</string>
+    <string name="conn_phone_stopped_it">The phone turned the server off.</string>
+    <string name="conn_timer_stopped_it">The server turned off because the auto-stop time you set was reached.</string>
+    <string name="conn_task_stopped_it">The server was stopped for a download or data job and is still off.</string>
+    <string name="conn_crashed">The server stopped unexpectedly.</string>
+    <string name="conn_took_too_long">The server took too long to start, so it was stopped.</string>
+    <string name="conn_prepare_failed">The server files could not be prepared.</string>
+    <string name="conn_costume_recovery">A costume installation stopped halfway and has to be recovered first.</string>
+    <string name="conn_config_broken">The server cannot start because its settings file is damaged.</string>
+    <string name="conn_data_broken">The game cannot continue because the server data is damaged.</string>
+    <string name="conn_other_elichika">Another Elichika server (for example in Termux) is already running.</string>
+    <string name="conn_other_app">Another app is using the connection the server needs.</string>
+    <string name="conn_disk_full">The phone is out of storage space.</string>
+    <string name="conn_address_changed">The game cannot find the server because the server address setting was changed.</string>
+    <string name="conn_global_game_japanese_data">The game is the Global version, but the server has only Japanese data turned on.</string>
+    <string name="conn_japanese_game_global_data">The game is the Japanese version, but the server has only Global data turned on.</string>
+    <string name="conn_game_language">This server does not support the language chosen in the game.</string>
+    <string name="conn_wrong_game">The installed game app does not match this server.</string>
+    <string name="conn_account_missing">The account saved in the game is not on this server.</string>
+    <string name="conn_account_refused">The login saved in the game does not match this server.</string>
+    <string name="conn_login_again">The game session is out of date, so please enter again from the title screen.</string>
+    <string name="conn_too_slow">The phone was busy and the server could not answer in time.</string>
+    <string name="conn_server_error">The server failed while handling a request from the game.</string>
+    <string name="conn_feature_missing">The game opened a feature this server does not support yet.</string>
+    <string name="conn_storage_denied">The game files cannot be read without the storage permission.</string>
+    <string name="conn_offline">The game files cannot be downloaded because the phone is offline.</string>
+    <string name="conn_files_missing">Files the game needs are missing.</string>
+    <string name="conn_file_source_down">The place the game files are downloaded from is not responding.</string>
+    <string name="conn_files_broken">Some game files were only partly downloaded.</string>
+    <string name="conn_game_missing">The game app was not found.</string>
+    <string name="conn_game_elsewhere">The server is on but the game never arrived, so the game app is probably looking for a different server.</string>
+    <string name="conn_game_silent">The server is on, but the game has not connected yet.</string>
+    <string name="conn_ready">The server is ready, so you can open the game now.</string>
+    <string name="conn_all_good">The game is connected to the server and no problem was found.</string>
+
+    <!-- one extra line where the button alone is not enough -->
+    <string name="conn_hint_phone_stopped_it">If this happens often, set elichika\'s battery use to “Unrestricted” in the phone settings.</string>
+    <string name="conn_hint_costume_recovery">Recover it in the “Server content” tab, then start the server.</string>
+    <string name="conn_hint_config_broken">Only the server settings return to their defaults. Your game accounts stay.</string>
+    <string name="conn_hint_data_broken">Restore a backup in the “Server content” tab, then start the server.</string>
+    <string name="conn_hint_close_other">Force-stop that app, then start the server.</string>
+    <string name="conn_hint_game_language">Set the game language to English, Korean or Chinese.</string>
+    <string name="conn_hint_account">Check the account number and transfer password in the “Accounts” tab, then enter them in the game\'s title menu under “Transfer with password”.</string>
+    <string name="conn_hint_game_silent">Close the game completely, open it again and tap the title screen.</string>
+    <string name="conn_hint_ready">If the game is showing an error, tap “Retry” there.</string>
+    <string name="conn_hint_all_good">If the error still appears, close the game completely and open it again.</string>
+
+    <!-- fix buttons -->
+    <string name="conn_fix_check_again">Check again</string>
+    <string name="conn_fix_start_server">Start server</string>
+    <string name="conn_fix_restart_server">Restart server</string>
+    <string name="conn_fix_grant_storage">Allow storage access</string>
+    <string name="conn_fix_free_space">Free up space</string>
+    <string name="conn_fix_open_internet">Connect to the internet</string>
+    <string name="conn_fix_get_files">Download missing game files</string>
+    <string name="conn_fix_repair_files">Check and re-download game files</string>
+    <string name="conn_fix_load_all_languages">Turn on both games and restart</string>
+    <string name="conn_fix_reset_address">Reset the address and restart</string>
+    <string name="conn_fix_repair_config">Create new settings and start</string>
+    <string name="conn_fix_close_other">Go and stop the other app</string>
+    <string name="conn_fix_open_accounts">Look up my account</string>
+    <string name="conn_fix_open_content">Open Server content</string>
+    <string name="conn_fix_open_game">Open the game</string>
+    <string name="conn_fix_get_game">Open the game download page</string>
+
+    <!-- first installation -->
+    <string name="setup_step_of">Step %1$d of %2$d</string>
+    <string name="setup_finished">All done</string>
+    <string name="setup_wait">Do not open the game yet.</string>
+    <string name="setup_go">You can open the game now.</string>
+    <string name="setup_storage">Allow storage access</string>
+    <string name="setup_game">Install the game app</string>
+    <string name="setup_server">Start the server</string>
+    <string name="setup_internet">Connect to the internet (game files download by themselves)</string>
+    <string name="setup_connect">Open the game and check the connection</string>
+    <string name="setup_state_done">done</string>
+    <string name="setup_state_now">do this now</string>
+    <string name="setup_state_later">later</string>
+    <string name="setup_do_storage">Please allow storage access so the game files can be kept.</string>
+    <string name="setup_do_game">Please install a game app made for Elichika (Global or Japanese). The button below opens the page with the game app\'s install file; install it, then come back here and the next step appears.</string>
+    <string name="setup_do_internet">Please connect to the internet so the game files can be downloaded.</string>
+    <string name="setup_do_connect">Please open the game and tap the title screen to check the connection.</string>
+    <string name="setup_all_done">The game has connected to the server. Costumes, songs and backups are under the “Server content” tab.</string>
+
+    <!-- details -->
+    <string name="conn_d_app">App %1$s · Android %2$s</string>
+    <string name="conn_d_result">Result: %1$s</string>
+    <string name="conn_d_server">Server state: %1$s · last stop: %2$s</string>
+    <string name="conn_d_address">Server address setting: %1$s · port 8080: %2$s</string>
+    <string name="conn_d_contact">Last request from the game: %1$s</string>
+    <string name="conn_d_success">Last request that worked: %1$s</string>
+    <string name="conn_d_games">Installed games: %1$s</string>
+    <string name="conn_d_languages">Game-data languages: %1$s · CDN cache: %2$s</string>
+    <string name="conn_d_phone">Storage permission: %1$s · internet: %2$s · free space: %3$s</string>
+    <string name="conn_d_failures">Failed requests</string>
+    <string name="conn_d_log">App log</string>
+    <string name="conn_d_none">none</string>
+</resources>

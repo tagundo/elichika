@@ -168,6 +168,17 @@ func initialize() {
 	for i := len(Locales); i > 0; i-- {
 		<-syncChannel
 	}
+	// GL languages share the same master database. Wait for every loader,
+	// then release each snapshot once, before the server accepts writes.
+	// Otherwise SQLite allows reads but blocks COMMIT on SIFAC stage saves.
+	released := make(map[*db.DatabaseSync]bool)
+	for _, lc := range Locales {
+		master := lc.Gamedata.MasterdataDb
+		if !released[master] {
+			utils.CheckErr(master.ReleaseMasterSnapshot())
+			released[master] = true
+		}
+	}
 	finish := time.Now()
 	log.Println("Finished loading databases in: ", finish.Sub(start))
 

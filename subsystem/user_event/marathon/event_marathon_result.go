@@ -42,7 +42,7 @@ func resultEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.
 		session := userdata.GetBasicSession(userdata_db, timePoint, result.Id)
 		rewardGroupId := eventMarathon.GetRankingReward(rank)
 		for _, content := range gamedata.Instance.EventMarathonReward[rewardGroupId] {
-			user_present.AddPresent(session, client.PresentItem{
+			user_present.AddEventRankingPresent(session, client.PresentItem{
 				Content:          *content,
 				PresentRouteType: enum.PresentRouteTypeEventMarathonRankingReward,
 				PresentRouteId:   generic.NewNullable(eventMarathon.EventId),
@@ -54,6 +54,9 @@ func resultEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.
 		}
 
 		user_info_trigger.AddTriggerBasic(session, client.UserInfoTriggerBasic{
+			// two events that were started on the same day also have the same result time,
+			// so the time alone is not unique if the user hasn't seen the first result yet
+			TriggerId:       timePoint.UnixNano() + int64(eventId),
 			InfoTriggerType: enum.InfoTriggerTypeEventMarathonShowResult,
 			ParamInt:        generic.NewNullable(eventId),
 		})

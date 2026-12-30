@@ -81,6 +81,16 @@
                 android:orientation="horizontal">
 
                 <Button
+                    android:id="@+id/btn_copy_log"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:textAllCaps="false"
+                    android:text="@string/btn_copy_log" />
+
+                <Button
                     android:id="@+id/btn_share_log"
                     style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="0dp"

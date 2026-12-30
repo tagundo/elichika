@@ -14,11 +14,13 @@ import shutil
 import platform
 import tempfile
 
-from common import ROOT, codesign, inventory, macho, require, run, sha256, source_identity, write_json
+from common import (REGIONS, ROOT, codesign, has_sifac_render, inventory, macho, region_lock, require, run, sha256, sifac_evaluator, sifac_inputs,
+                    source_identity, write_json)
 
 SOURCES = ('ElichikaHost.mm', 'ElichikaPythonRuntime.mm', 'ElichikaNativeBridges.mm',
            'ElichikaMVEncoder.mm', 'SIFASMVExportBindings.mm',
-           'SIFASMVExportBootstrap.mm', 'SIFASMVExportSession.mm', 'SIFASMVStandaloneAdapter.mm')
+           'SIFASMVExportBootstrap.mm', 'SIFASMVExportSession.mm', 'SIFASMVStandaloneAdapter.mm',
+           'SIFASMVDeviceCheck.mm')
 
 
 def host_input_paths(repo, *, simulator_probe=False):
@@ -29,6 +31,7 @@ def host_input_paths(repo, *, simulator_probe=False):
     inputs += [audio / name for name in ('android_mv_audio_provider.cpp', 'android_mv_audio_provider.h',
         'mv_capture_camera.h', 'mv_particle_culling.h', 'mv_audio_codec/clhca.h',
         'mv_audio_codec/clhca_data.h', 'mv_audio_codec/clhca.c')]
+    inputs += sifac_inputs(repo)
     if simulator_probe:
         inputs.append(native / 'tests/SimulatorProbe.mm')
     return inputs
@@ -74,7 +77,8 @@ def build_go(repo, sdk, output, report):
 
 
 def build_host(repo, sdk, python_framework, go_archive, output, report, *, simulator_probe=False, build_version=None,
-               build_started_utc=None):
+               build_started_utc=None, region='GL'):
+    region_lock(repo, region)
     repo, python_framework, go_archive = map(lambda p: Path(p).resolve(), (repo, python_framework, go_archive))
     output = Path(output).absolute()
     require(not output.exists(), 'Fresh native framework/app output required')
@@ -100,7 +104,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
                            '-fvisibility=hidden', '-c', decoder, '-o', decoder_object]
         run(decoder_command, cwd=repo)
         command = [compiler, '-target', triple, '-isysroot', sdk_path, '-std=c++17',
-                   '-DELICHIKA_UNIFIED_MV_EXPORT=1',
+                   '-DELICHIKA_UNIFIED_MV_EXPORT=1', *REGIONS[region]['flags'],
                    '-fobjc-arc', '-fblocks', '-fvisibility=hidden', '-O2', '-g',
                    '-Wall', '-Wextra', '-Wno-deprecated-declarations', '-Wno-nullability-completeness',
                    '-I', native, '-I', audio, '-I', python_framework / 'Headers', '-F', python_framework.parent,
@@ -108,7 +112,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
                    '-framework', 'WebKit', '-framework', 'Security', '-framework', 'CoreGraphics', '-framework', 'QuartzCore',
                    '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                    '-framework', 'AudioToolbox', '-framework', 'VideoToolbox',
-                   '-lresolv', '-lc++', '-Wl,-headerpad_max_install_names',
+                   '-lresolv', '-lc++', '-lz', '-Wl,-headerpad_max_install_names',
                    '-Wl,-rpath,@executable_path/Frameworks']
         if simulator_probe:
             require(output.suffix == '.app', 'Probe must be a separate .app')
@@ -117,7 +121,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
             require(output.name == 'ElichikaHost.framework', 'Exact device host framework name required')
             command += ['-dynamiclib', '-Wl,-install_name,@rpath/ElichikaHost.framework/ElichikaHost',
                         '-Wl,-rpath,@loader_path/..']
-        command += [native / name for name in SOURCES]
+        command += [native / name for name in SOURCES] + sifac_evaluator(repo)
         if simulator_probe:
             command += [native / 'tests/SimulatorProbe.mm']
         command += [decoder_object, go_archive, '-o', binary]
@@ -151,9 +155,9 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
         codesign(output)
     require(pins == {str(p.relative_to(repo)): sha256(p) for p in inputs}, 'Native inputs changed during compilation')
     result = {'schema': 1, 'source': source_identity(repo), 'sdk': sdk, 'target': triple,
-              'simulator_probe_only': simulator_probe, 'command': [str(x) for x in command],
+              'region': region, 'simulator_probe_only': simulator_probe, 'command': [str(x) for x in command],
               'decoder_command': [str(x) for x in decoder_command],
-              'source_sha256': pins, 'python_binary_sha256': sha256(python_framework / 'Python'),
+              'source_sha256': pins, 'sifac_render': has_sifac_render(pins), 'python_binary_sha256': sha256(python_framework / 'Python'),
               'go_archive_sha256': sha256(go_archive), 'binary_sha256': sha256(binary),
               'MachO': image, 'device_IPA_contains_probe': False,
               'actual_Apple_SDK_compile': True, 'physical_device_execution': False}
@@ -178,13 +182,14 @@ def main():
     parser.add_argument('--python-framework', type=Path)
     parser.add_argument('--go-archive', type=Path)
     parser.add_argument('--version')
+    parser.add_argument('--region', choices=REGIONS, default='GL')
     args = parser.parse_args()
     if args.kind == 'go':
         build_go(args.repo, args.sdk, args.output, args.report)
     else:
         require(args.python_framework and args.go_archive, 'Host build requires Python and Go archive')
         build_host(args.repo, args.sdk, args.python_framework, args.go_archive, args.output, args.report,
-                   simulator_probe=args.kind == 'probe', build_version=args.version)
+                   simulator_probe=args.kind == 'probe', build_version=args.version, region=args.region)
 
 
 if __name__ == '__main__':

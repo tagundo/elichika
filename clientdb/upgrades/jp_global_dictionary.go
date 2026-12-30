@@ -88,6 +88,10 @@ func prepareJPGlobalDictionaries(assetRoot string) ([]jpGlobalDictionaryPlan, er
 	// and an absent required locale must be detected before any locale is changed.
 	var plans []jpGlobalDictionaryPlan
 	sources := make(map[string][]jpGlobalDictionaryRow)
+	sifac, err := readJPGlobalSIFAC(filepath.Join(jpRoot, "masterdata.db"))
+	if err != nil {
+		return nil, err
+	}
 	for _, suffix := range []string{"k", "m", "dummy", "v"} {
 		sourcePath := filepath.Join(jpRoot, "dictionary_ja_"+suffix+".db")
 		sourceExists, err := jpGlobalDictionaryFileExists(sourcePath)
@@ -130,7 +134,7 @@ func prepareJPGlobalDictionaries(assetRoot string) ([]jpGlobalDictionaryPlan, er
 			if err != nil {
 				return nil, err
 			}
-			sources[suffix] = rows
+			sources[suffix] = sifac.withoutSIFACText(filepath.Base(sourcePath), rows)
 		}
 	}
 
@@ -255,17 +259,7 @@ func jpGlobalDictionaryFileExists(path string) (bool, error) {
 }
 
 func openJPDictionaryReadOnly(path string) (*sql.DB, error) {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	uri := databaseFileURL(filepath.ToSlash(absPath))
-	uri.RawQuery = url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()
-	database, err := sql.Open("sqlite", uri.String())
-	if err == nil {
-		database.SetMaxOpenConns(1)
-	}
-	return database, err
+	return openUpgradeDatabase(path, url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}})
 }
 
 func readJPGlobalDictionary(path string) ([]jpGlobalDictionaryRow, error) {

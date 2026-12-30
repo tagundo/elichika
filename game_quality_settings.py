@@ -31,7 +31,7 @@ FIELDS = [
     ("rendering_resolution", "general", ("3D rendering height (px)", "3D 렌더링 높이 (px)", "3D描画の高さ（px）"),
      ("Internal 3D height; width follows the screen aspect ratio. The ordinary client limits positive values to the screen height. 0 uses its 1080px fallback; this does not force 4K on a smaller screen.", "내부 3D 화면의 높이입니다. 가로는 화면 비율에 맞춥니다. 일반 재생에서는 기기 화면 높이까지만 사용하며, 0은 클라이언트의 1080px 기본값입니다. 작은 화면에서 4K를 강제하는 설정은 아닙니다.", "内部3D画面の高さです。幅は画面比率に従います。通常再生では画面の高さが上限で、0は1080pxの既定値です。小さな画面で4Kを強制する設定ではありません。")),
     ("frame_rate_60fps", "general", ("60 FPS", "60 FPS", "60 FPS"),
-     ("Request the client's 60 FPS quality mode. Actual frame rate also depends on device performance and client frame-rate settings.", "클라이언트의 60 FPS 화질 모드를 요청합니다. 실제 프레임은 기기 성능과 클라이언트 프레임 설정의 영향도 받습니다.", "クライアントの60 FPS画質モードを要求します。実際のフレーム数は端末性能やクライアント設定にも依存します。")),
+     ("Let the game run this quality at 60 frames per second (smoother motion). The real speed also depends on the device and on the game's own frame-rate setting.", "이 화질에서 게임을 초당 60프레임(더 부드러운 움직임)으로 실행하도록 합니다. 실제 속도는 기기 성능과 게임의 프레임 설정에 따라 달라집니다.", "この画質でゲームを毎秒60フレーム（よりなめらかな動き）で動かします。実際の速さは端末の性能とゲーム側のフレーム設定によって変わります。")),
     ("base_light", "stage", ("Base lighting", "기본 조명", "基本照明"),
      ("Enable the stage's base-light effect track.", "무대의 기본 조명 효과 트랙을 사용합니다.", "ステージの基本照明エフェクトトラックを使用します。")),
     ("stage_ambient", "stage", ("Stage ambient light", "무대 환경광", "ステージ環境光"),

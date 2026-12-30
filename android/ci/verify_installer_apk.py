@@ -9,8 +9,11 @@ import zipfile
 SOURCE = Path(__file__).resolve().parents[2]
 PYTHON_ASSET = "assets/chaquopy/app.imy"
 TEMPLATES = ("dictionary_live_en.txt", "dictionary_skill_en.txt")
-MODULES = ("sukusta_paths", "costume_installer_defaults", "costume_scene_installer",
+MODULES = ("sukusta_paths", "addon_zip", "addon_store", "costume_installer_defaults", "costume_scene_installer",
            "costume_face_installer", "live_addon_installer", "card_addon_installer",
+           "sifac_charts", "sifac_install", "sifac_catalog", "sifac_region", "sifac_units",
+           "adminui/tools/sifac", "adminui/tools/sifac_common", "adminui/tools/sifac_units",
+           "adminui/tools/sifac_android_data", "adminui/tools/sifac_progress",
            "webtools/tools/renamer", "sifas-assetbundle-renamer-by-texture")
 
 
@@ -24,6 +27,10 @@ def _entries(archive, label):
     for entry in archive.infolist():
         if entry.filename in entries:
             raise ValueError("The " + label + " has a duplicate archive entry: " + entry.filename)
+        # Charts are a user add-on. Check both the APK assets and the nested Python payload.
+        name = Path(entry.filename).name.lower()
+        if name in {"sifac-charts.zip", "charts.json"}:
+            raise ValueError("User chart data in " + label + ": " + entry.filename)
         entries[entry.filename] = entry
     return entries
 

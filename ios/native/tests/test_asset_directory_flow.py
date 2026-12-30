@@ -21,7 +21,7 @@ def harness_source():
     helpers = source[source.index("static NSURLBookmarkCreationOptions ELAssetBookmarkCreationOptions(void)"):
                      source.index("static NSString *ELJSON(id value)")]
     delegate = source[source.index("@implementation ELDocumentTransaction") :]
-    picker = delegate[delegate.index("- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:"):
+    picker = delegate[delegate.index("- (void)cancelSelection {"):
                       delegate.index("    _copying=YES;")]
     # The production branch returns after every folder/direct-file outcome.
     # Entering the ordinary import branch is a test-fixture error.
@@ -37,13 +37,14 @@ def harness_source():
 #include <cstdio>
 #include <cstring>
 typedef NSObject UIDocumentPickerViewController;
+typedef NSObject UIPresentationController;
 static BOOL ELTestCatalyst;
 static NSString *ELTestDocuments;
 static NSDictionary *ELConfiguration;
 static NSMutableArray<NSURL *> *ELHeldScopes;
 static NSString *const ELAssetBookmarkKey=@"TestAssetBookmark";
 static NSString *const ELAssetPathKey=@"TestAssetPath";
-static NSString *ELButtonText(NSString *en,NSString *ko,NSString *ja) { (void)ko; (void)ja; return en; }
+static NSString *ELButtonText(NSString *en,NSString *ko,NSString *ja,NSString *zh=nil) { (void)ko; (void)ja; (void)zh; return en; }
 static void check(BOOL good,const char *message) { if (!good) { fprintf(stderr,"%s\n",message); abort(); } }
 @interface ELTestProcessInfo : NSObject
 + (instancetype)processInfo;
@@ -125,13 +126,15 @@ static void check(BOOL good,const char *message) { if (!good) { fprintf(stderr,"
 @property(nonatomic,copy) NSString *bookmarkMode;
 @property(nonatomic,assign) BOOL securityScope;
 @property(nonatomic,assign) BOOL finished;
+@property(nonatomic,assign) BOOL completed;
+@property(nonatomic,assign) BOOL copying;
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller;
 - (void)finish;
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller;
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls;
 @end
 @implementation ELDocumentTransaction
-- (void)finish { self.finished=YES; }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { (void)controller; self.error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:nil]; [self finish]; }
+- (void)finish { check(!self.completed,"only one completion"); self.finished=YES; self.completed=YES; }
 '''
     main = r'''
 static ELFakeScopedURL *scoped(NSString *path) { ELFakeScopedURL *u=[ELFakeScopedURL new]; u.underlying=[NSURL fileURLWithPath:path]; u.grant=YES; return u; }
@@ -163,6 +166,19 @@ int main(void) {
             ELFakeScopedURL *url=scoped(library);
             __attribute__((objc_precise_lifetime)) ELDocumentTransaction *selection=pick(url);
             check(selection.finished && !selection.error && [selection.path isEqual:library],"picker completes after scoped inspection");
+            [selection presentationControllerDidDismiss:nil];
+            [selection documentPickerWasCancelled:nil];
+            [selection documentPicker:nil didPickDocumentsAtURLs:@[(NSURL *)url]];
+            check(!selection.error && [selection.path isEqual:library],"late dismissal cannot replace a selection");
+            ELDocumentTransaction *cancelled=[ELDocumentTransaction new];
+            [cancelled presentationControllerDidDismiss:nil];
+            [cancelled documentPicker:nil didPickDocumentsAtURLs:@[(NSURL *)url]];
+            check(cancelled.finished && cancelled.error.code==2 && !cancelled.path,"cancel wins before selection");
+            ELDocumentTransaction *copying=[ELDocumentTransaction new]; copying.copying=YES;
+            [copying documentPickerWasCancelled:nil];
+            [copying presentationControllerDidDismiss:nil];
+            [copying documentPicker:nil didPickDocumentsAtURLs:@[(NSURL *)url]];
+            check(!copying.finished && !copying.error,"copy worker owns completion");
             check(url.starts==1 && url.inspections==1 && url.readsBeforeAccess==0,"scope precedes first filesystem metadata read");
             check(url.bookmarkOptions==(1UL<<11),"picker uses runtime Catalyst bookmark options");
             check([ELTestDefaults.standardUserDefaults.values[ELAssetPathKey] isEqual:@"/previous/library"],"picker alone cannot change saved root");

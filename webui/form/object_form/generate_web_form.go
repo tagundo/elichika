@@ -15,9 +15,17 @@ func SetExternalOptions(key string, options []string) {
 	externalOptions[key] = options
 }
 
+// EnterHint is shown when Enter is pressed in a form, which sends nothing.
+const EnterHint = "Enter does nothing here. Use the button below."
+
+// Translated puts the hint of the form into the language of the page, text is the translation of EnterHint.
+func Translated(form, text string) string {
+	return strings.Replace(form, `data-enter="`+EnterHint+`"`, `data-enter="`+htmllib.EscapeString(text)+`"`, 1)
+}
+
 func GenerateWebForm(defaultObjPtr any, formId, buttonAction, resetText, submitText string) string {
-	html := `<form id="` + formId + `" method="POST"  enctype="multipart/form-data" onkeydown="if(event.keyCode === 13) {
-		alert('You have pressed Enter key, use submit button instead'); 
+	html := `<form id="` + formId + `" method="POST"  enctype="multipart/form-data" data-enter="` + EnterHint + `" onkeydown="if(event.keyCode === 13) {
+		alert(this.dataset.enter);
 		return false;
 	}">` + "\n"
 	// html
@@ -85,8 +93,11 @@ func GenerateWebForm(defaultObjPtr any, formId, buttonAction, resetText, submitT
 			} else {
 				switch field.Type {
 				case reflect.TypeOf((*string)(nil)):
-					html += `type="text" value="`
-					if customType != "password" {
+					if customType == "password" {
+						// never sent to the page, and hidden while it is typed
+						html += `type="password" autocomplete="new-password" value="`
+					} else {
+						html += `type="text" value="`
 						html += reflect.Indirect(ptr.Elem().Field(i)).Interface().(string)
 					}
 					html += `"`
@@ -100,8 +111,10 @@ func GenerateWebForm(defaultObjPtr any, formId, buttonAction, resetText, submitT
 						html += ` checked`
 					}
 				case reflect.TypeOf((string)("")):
-					html += `type="text" value="`
-					if customType != "password" {
+					if customType == "password" {
+						html += `type="password" autocomplete="new-password" value="`
+					} else {
+						html += `type="text" value="`
 						html += ptr.Elem().Field(i).Interface().(string)
 					}
 					html += `"`

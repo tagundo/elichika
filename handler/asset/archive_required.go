@@ -2,6 +2,7 @@ package asset
 
 import (
 	"sort"
+	"strings"
 
 	"elichika/assetdata"
 	"elichika/clientdb/upgrades"
@@ -43,8 +44,8 @@ func ArchiveRequired(scope assetdata.DownloadSelection) (*ArchiveRequirement, er
 func planArchiveRequirement(selected map[string]struct{}) *ArchiveRequirement {
 	plan := &ArchiveRequirement{Names: make([]string, 0, len(selected)), Compact: []archiveCompactPack{}}
 	for name := range selected {
-		if assetdata.IsSIFACStagePackName(name) {
-			continue // library stages are not in the SIFAS archive.org item
+		if assetdata.IsSIFACStagePackName(name) || strings.HasPrefix(name, "mvstudio_") {
+			continue // library stages and installed MVs are not in the SIFAS archive.org item
 		}
 		if pack, compact := assetdata.FindGLPreviewPack(name); compact {
 			plan.Compact = append(plan.Compact, archiveCompactPack{

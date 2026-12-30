@@ -267,6 +267,72 @@ class ApplyTests(StockCase):
         self.assertEqual(self.apply(timelines={"android": None})["parts"], ["android"])
         self.assertEqual(self.databases(skip={TABLE}), before)
 
+    def old_tool(self, stage=101):
+        """What the live camera timeline tool of earlier versions wrote for 3D MV 2102: one file for both games, without
+        a note of what was there. The packages and rows of the game stay."""
+        for folder in (self.gl, self.jp):
+            for catalog in folder.glob("asset_*.db"):
+                with closing(sqlite3.connect(catalog)) as db:
+                    db.executescript("""
+                        CREATE TABLE stage (asset_path TEXT NOT NULL PRIMARY KEY, pack_name TEXT NOT NULL, head INTEGER, size INTEGER, key1 INTEGER, key2 INTEGER);
+                        INSERT INTO stage VALUES ('s101','st101',0,9,1,1),('s102','st102',0,9,1,1);
+                        INSERT INTO live_timeline VALUES ('dance02','dn02',0,99,1,1),('short','sh',0,99,1,1);
+                        INSERT INTO m_asset_package_mapping VALUES ('live:2102','dn02',99,NULL,0,0),('live:2102','sh',99,NULL,0,0),('live:2201','sh',99,NULL,0,0),
+                            ('live:2102','st102',9,NULL,0,0),('live:2101','st101',9,NULL,0,0);
+                        UPDATE m_asset_package SET pack_num=(SELECT COUNT(*) FROM m_asset_package_mapping m WHERE m.package_key=m_asset_package.package_key)""")
+                    db.commit()
+        before = self.databases()
+        for folder in (self.gl, self.jp):
+            for catalog in folder.glob("asset_*.db"):
+                with closing(sqlite3.connect(catalog)) as db:
+                    db.executescript("""
+                        INSERT INTO m_asset_pack VALUES ('cam1',0);
+                        INSERT INTO live_timeline VALUES ('0a1b2c3d','cam1',0,77,0,0);
+                        INSERT INTO live_timeline_dependency VALUES ('0a1b2c3d','dance02');
+                        INSERT INTO m_asset_package VALUES ('live:77','v',1);
+                        INSERT INTO m_asset_package_mapping VALUES ('live:77','cam1',77,NULL,0,0)""")
+                    db.commit()
+            with closing(sqlite3.connect(folder / "masterdata.db")) as db:
+                db.execute("UPDATE m_live_3d_asset SET timeline='0a1b2c3d',live_stage_master_id=?,stage_effect_asset_path='',"
+                           "shader_variant_asset_path='' WHERE id=2102", (stage,))
+                db.commit()
+        return before
+
+    def test_a_slot_that_the_old_camera_tool_changed_can_be_restored(self):
+        before = self.old_tool()
+        listed, = stock.list_mv_timelines(self.root, region="gl")
+        self.assertEqual((listed["assetId"], listed["stockKey"], listed["override"], listed["platforms"]),
+                         (2102, "A2102", True, {"android": "custom", "ios": "custom"}))
+        self.assertEqual(listed["stage"]["stock"], {
+            "live_stage_master_id": 102, "stage_effect_asset_path": "E2102", "live_prop_skeleton_asset_path": None,
+            "quality_setitng_set_id": 3, "shader_variant_asset_path": None})
+        self.assertEqual(self.restore()["changed"], True)
+        self.assertEqual(self.databases(), before)
+        self.assertEqual(stock.list_mv_timelines(self.root, region="gl"), [])
+
+    def test_a_slot_that_the_old_camera_tool_changed_takes_new_timelines(self):
+        before = self.old_tool()
+        with self.assertRaisesRegex(ValueError, "every platform needs its timeline again"):  # its file is for one game only
+            self.apply(timelines={"android": timeline("a1"), "ios": studio.KEEP})
+        self.assertEqual(stock.validate_mv_timelines(self.root, region="gl", asset_id=2102, timelines={"android": timeline("a1")})["validated"], ["android"])
+        self.apply(timelines={"android": timeline("a1"), "ios": timeline("i1")}, stage=None)
+        described = stock.describe_mv_timeline(self.root, region="gl", asset_id=2102)
+        self.assertEqual((described["stockKey"], described["revision"], described["stage"]["changed"]), ("A2102", 1, False))
+        for catalog in self.catalogs():
+            self.assertEqual(query(catalog, "SELECT COUNT(*) FROM m_asset_package_mapping WHERE pack_name='cam1'"), [(0,)])
+            self.assertEqual(query(catalog, "SELECT COUNT(*) FROM m_asset_pack WHERE pack_name='cam1'"), [(0,)])
+        self.apply(timelines={"android": timeline("a2"), "ios": studio.KEEP})
+        self.restore()
+        self.assertEqual(self.databases(skip={TABLE}), before)
+        self.assertEqual(stock.list_mv_timelines(self.root, region="jp")[0]["stockKey"], "A2102")  # the other game is untouched
+
+    def test_a_song_made_from_a_slot_that_the_old_camera_tool_changed(self):
+        self.old_tool()
+        with manage._read_master(self.root, "gl") as database:
+            template = manage._template(database, 21, 2102)
+        self.assertEqual((template["stock_key"], template["asset"]["stage_effect_asset_path"], template["asset"]["live_stage_master_id"]),
+                         ("A2102", "E2102", 102))
+
     def test_jp_region_writes_only_the_jp_catalogs(self):
         gl = self.databases("gl")
         result = self.apply(region="jp", timelines={"android": timeline("jp-a")})

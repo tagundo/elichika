@@ -161,6 +161,14 @@ def _hex(length, *parts):
     return sha256("/".join(map(str, parts)).encode()).hexdigest()[:length]
 
 
+def bundle(text, *, shader=False):
+    """A small encrypted Android bundle. With a shader (it has no type tree) no converter can read it."""
+    from test_sifac_ios_pack import serialized, unityfs
+
+    files = {f"CAB-{index}": serialized([(1, 48 if shader else 142, text.encode() * 3)]) for index in range(2)}
+    return bytes(encrypt_bytes(unityfs(files)))
+
+
 def jacket_png():
     header = struct.pack(">II", 400, 400) + bytes((8, 6, 0, 0, 0))
     chunk = b"IHDR" + header
@@ -175,10 +183,13 @@ def _entry(columns, key, rows, *, old=None):
 
 
 class Song:
-    """One version of a pack song: its catalog delta and the files the pack carries."""
+    """One version of a pack song: its catalog delta and the files the pack carries.
+
+    ``unity``: its timeline, stage, effect and costume are Unity bundles ("shader": the timeline is one that
+    cannot be converted for iOS) instead of text."""
 
     def __init__(self, live, *, revision=1, title="Test MV", stage=True, effect=True, suit=False, jacket=False,
-                 variants=None, music=None, stage_of=None):
+                 variants=None, music=None, stage_of=None, unity=False):
         self.live, self.asset, self.difficulty = live, live * 100 + 1, live * 1000 + 301
         self.revision, self.title = revision, title
         variants = variants or {}
@@ -191,6 +202,8 @@ class Song:
         self.payload = {}
         for role, pack in self.packs.items():
             self.payload[pack] = (encrypt_bytes(jacket_png()) if role == "jacket"
+                                  else bundle(pack, shader=(unity, role) == ("shader", "timeline"))
+                                  if unity and role in ("timeline", "stage", "effect", "suit")
                                   else (pack + ":" + role).encode() * (3 + len(role)))
         size = {role: len(self.payload[pack]) for role, pack in self.packs.items()}
         self.music = music or live - 2000
@@ -284,13 +297,14 @@ class Song:
                 (sheets[0], self.packs["acb"], self.packs["awb"]),
                 (sheets[1], self.packs["sabi_acb"], self.packs["sabi_awb"])]),
             "live_timeline": _entry(ASSET_COLUMNS, ["asset_path"], [
-                (self.timeline, self.packs["timeline"], 0, 10, 0, 0),
-                (self.timeline_dep, self.packs["timeline"], 10, 10, 0, 0)]),
+                (self.timeline, self.packs["timeline"], 0, size["timeline"] if unity else 10, 0, 0),
+                (self.timeline_dep, self.packs["timeline"], *((0, size["timeline"]) if unity else (10, 10)), 0, 0)]),
             "live_timeline_dependency": _entry(["asset_path", "dependency"], ["asset_path", "dependency"],
                                                [(self.timeline, self.timeline_dep)]),
         }
         if stage:
-            asset["stage"] = _entry(ASSET_COLUMNS, ["asset_path"], [(self.stage_model, self.packs["stage"], 0, 10, 0, 0)])
+            asset["stage"] = _entry(ASSET_COLUMNS, ["asset_path"], [
+                (self.stage_model, self.packs["stage"], 0, size["stage"] if unity else 10, 0, 0)])
             asset["stage_dependency"] = _entry(["asset_path", "dependency"], ["asset_path", "dependency"],
                                                [(self.stage_model, "s61")])
         if effect:

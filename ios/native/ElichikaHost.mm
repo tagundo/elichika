@@ -1,7 +1,12 @@
 #import "ElichikaHost.h"
+#import "ElichikaPageDownload.hpp"
+#import "SIFASMVClientMenu.hpp"
+#import "SIFASMVDeviceCheck.h"
+#import "SIFASMVDeviceLanguage.h"
 #import "ElichikaPythonRuntime.h"
 #import "SIFASMVExportSession.h"
 #import "SIFASMVExportBindings.h"
+#include "SIFASMVStageSlots.hpp"
 #include "HostCore.hpp"
 #include "NavigationPolicy.hpp"
 #include "SIFASMVInlineViewport.hpp"
@@ -23,6 +28,7 @@
 #include <dlfcn.h>
 #include <cstring>
 #include <cstdlib>
+#include <unistd.h>
 
 static elichika::HostCore &ELCore(void) { static elichika::HostCore value; return value; }
 static IMP ELOriginalStart;
@@ -73,17 +79,45 @@ static BOOL ELAppUILanguageAllowed(id language) {
     return [language isKindOfClass:NSString.class] &&
         ([language isEqual:@"en"] || [language isEqual:@"ko"] || [language isEqual:@"ja"]);
 }
-static NSString *ELAppUILanguage(void) {
+NSString *ElichikaHostUILanguage(void) {
     id stored=[NSUserDefaults.standardUserDefaults objectForKey:ELAppUILanguageKey];
     if (ELAppUILanguageAllowed(stored)) return stored;
-    NSString *language=ELConfiguration[@"language"] ?: NSLocale.preferredLanguages.firstObject;
-    return [language hasPrefix:@"ko"] ? @"ko" : ([language hasPrefix:@"ja"] ? @"ja" : @"en");
+    // The configuration only holds the languages of the server pages; the exporter also has Chinese.
+    NSString *chosen=ELConfiguration[@"language_preference"];
+    if (chosen.length && ![chosen isEqual:@"auto"]) return chosen;
+    return SIFASMVDeviceLanguage();
 }
-static NSString *ELButtonText(NSString *english,NSString *korean,NSString *japanese) {
+// The app and its pages have Korean, Japanese and English.
+static NSString *ELAppUILanguage(void) {
+    NSString *language=ElichikaHostUILanguage();
+#if defined(SIFAS_MV_JP)
+    return [language hasPrefix:@"ko"] ? @"ko" : ([language hasPrefix:@"en"] ? @"en" : @"ja");
+#else
+    return [language hasPrefix:@"ko"] ? @"ko" : ([language hasPrefix:@"ja"] ? @"ja" : @"en");
+#endif
+}
+static NSString *ELButtonText(NSString *english,NSString *korean,NSString *japanese,NSString *traditional=nil) {
+    if (traditional && ELMVLanguageIndex()==3) return ELMVChineseScript(traditional);
     NSString *language=ELAppUILanguage();
     return [language isEqual:@"ko"] ? korean : ([language isEqual:@"ja"] ? japanese : english);
 }
 
+// Same surfaces as the embedded editor and management pages.
+static UIColor *ELPanelSurface(BOOL raised) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        BOOL dark=traits.userInterfaceStyle==UIUserInterfaceStyleDark;
+        unsigned rgb=dark ? (raised ? 0x1d212a : 0x14161b) : (raised ? 0xffffff : 0xf5f6f8);
+        return [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+    }];
+}
+static NSString *ELServerStateTitle(NSString *state) {
+    if ([state isEqual:@"starting"]) return ELButtonText(@"starting",@"시작 중",@"起動中",@"啟動中");
+    if ([state isEqual:@"ready"] || [state isEqual:@"running"]) return ELButtonText(@"running",@"실행 중",@"稼働中",@"執行中");
+    if ([state isEqual:@"stopping"]) return ELButtonText(@"stopping",@"중지 중",@"停止中",@"正在停止");
+    if ([state isEqual:@"failed"]) return ELButtonText(@"failed",@"시작 실패",@"起動失敗",@"啟動失敗");
+    if (!state.length || [state isEqual:@"stopped"]) return ELButtonText(@"stopped",@"중지됨",@"停止",@"已停止");
+    return state;
+}
 static double ELCornerHoldPreference(NSString *key) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:key];
     if (![value isKindOfClass:NSNumber.class] ||
@@ -96,16 +130,17 @@ static elichika::UnifiedCornerHold ELConfiguredCornerHold(void) {
 }
 static NSString *ELCornerDurationLabel(long milliseconds) {
     NSString *seconds=[NSString stringWithUTF8String:elichika::corner::seconds(milliseconds).c_str()];
-    return [NSString stringWithFormat:ELButtonText(milliseconds==1000 ? @"%@ second" : @"%@ seconds",@"%@초",@"%@秒"),seconds];
+    return [NSString stringWithFormat:ELButtonText(milliseconds==1000 ? @"%@ second" : @"%@ seconds",@"%@초",@"%@秒",@"%@ 秒"),seconds];
 }
 static NSString *ELCornerAreaLabel(long points) {
     return points ? [NSString stringWithFormat:@"%ld × %ld pt",points,points]
-        : ELButtonText(@"Default area",@"기본 영역",@"既定の範囲");
+        : ELButtonText(@"Default area",@"기본 영역",@"既定の範囲",@"預設範圍");
 }
 NSString *ElichikaHostCornerHoldHint(void) {
     return [NSString stringWithFormat:ELButtonText(@"Hold the upper-right corner for %@ to reopen server and game settings.",
         @"오른쪽 위를 %@간 길게 누르면 서버·게임 설정을 다시 열 수 있습니다.",
-        @"右上を%@長押しすると、サーバー・ゲーム設定を再び開けます。"),ELCornerDurationLabel(ELConfiguredCornerHold().milliseconds)];
+        @"右上を%@長押しすると、サーバー・ゲーム設定を再び開けます。",
+        @"長按右上角 %@ 即可重新開啟伺服器與遊戲設定。"),ELCornerDurationLabel(ELConfiguredCornerHold().milliseconds)];
 }
 
 // PlayCover converts this iOS binary to Catalyst after compilation. Select
@@ -247,6 +282,12 @@ static UIWindow *ELFindGameWindow(void) {
         if (window!=ELPanelWindow && window.rootViewController && !window.hidden && window.windowLevel<UIWindowLevelAlert) return window;
     return nil;
 }
+UIWindow *ElichikaFormationWindow(void) {
+    // Game controls must never follow the key window onto a management page.
+    if (ELPanelWindow && !ELPanelWindow.hidden) return nil;
+    UIWindow *window=ELFindGameWindow();
+    return window && window.isKeyWindow && !window.rootViewController.presentedViewController ? window : nil;
+}
 UIViewController *ElichikaHostPresenter(void) {
     UIWindow *window=ELPanelWindow.hidden || !ELPanelWindow ? ELFindGameWindow() : ELPanelWindow;
     UIViewController *controller=window.rootViewController;
@@ -313,6 +354,7 @@ static void ELInstallClientMenuBridge(void) {
     Method method=class_getInstanceMethod(type,poll); ELClientOriginalPoll=method_getImplementation(method);
     method_setImplementation(method,(IMP)ELUnifiedClientPoll);
     method_setImplementation(class_getInstanceMethod(type,show),(IMP)ELUnifiedClientShow);
+    ELInstallInlineAlerts(); ELInstallClientAlertTexts(); ELInstallClientActionTexts(); ELInstallClientAlertSequence();
     ELClientMenuHooked=YES;
 }
 static BOOL ELClientControlsAvailable(void) { return ELClientMenuHooked && ELClientControls!=nil; }
@@ -329,6 +371,7 @@ static BOOL ELClientOpenControl(NSString *name) {
     ((void (*)(id,SEL))action)(controller,selector); return YES;
 }
 static void ELAfterMenuDismissal(UIAlertController *menu,void (^action)(void)) {
+    if (ELClientRunsOnMac()) { ELClientAfterAlert(menu,action,0); return; }
     UIViewController *presenting=menu.presentingViewController;
     if (!presenting) { dispatch_async(dispatch_get_main_queue(),action); return; }
     id<UIViewControllerTransitionCoordinator> transition=menu.transitionCoordinator;
@@ -438,7 +481,7 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 }
 @end
 
-@interface ELPanelController : UIViewController <WKNavigationDelegate,WKScriptMessageHandler,WKUIDelegate,WKDownloadDelegate> {
+@interface ELPanelController : UIViewController <UITableViewDelegate,UITableViewDataSource,WKNavigationDelegate,WKScriptMessageHandler,WKUIDelegate,WKDownloadDelegate> {
     elichika::InlineMVViewport _originalMVViewport;
 }
 - (void)restoreOriginalMVViewport;
@@ -452,8 +495,16 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 @property(nonatomic,assign) NSInteger selectedDestination;
 @property(nonatomic,assign) BOOL managementAvailable;
 @property(nonatomic,copy) NSString *managementPage;
+@property(nonatomic,copy) NSString *requestedContentScript;
 @property(nonatomic,copy) NSString *editorPage;
+@property(nonatomic,assign) NSUInteger costumeAttempt;
+@property(nonatomic,assign) BOOL costumeConnecting, costumeConnected, openCostumeTool;
+- (void)disconnectCostume;
+- (void)presentCostume;
 @property(nonatomic,strong) UIScrollView *sidebar;
+@property(nonatomic,strong) UIStackView *viewerHeader;
+@property(nonatomic,strong) UIButton *viewerSize;
+@property(nonatomic) BOOL viewerExpanded;
 @property(nonatomic,strong) NSLayoutConstraint *sidebarContentWidth;
 @property(nonatomic,strong) UIButton *destinationPicker;
 @property(nonatomic,strong) NSArray<UIButton *> *destinationButtons;
@@ -462,9 +513,13 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 @property(nonatomic,copy) NSString *renderedLanguage;
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) UIView *webContainer;
+@property(nonatomic,strong) UITableView *settingsTable;
+@property(nonatomic,copy) NSArray<NSDictionary *> *settingsSections;
+@property(nonatomic,copy) NSArray *settingsKey;
 @property(nonatomic,strong) ELScaledPanelViewport *panelViewport;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,WKWebView *> *sectionWebViews;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSString *> *sectionTargets;
+@property(nonatomic,copy) NSString *pendingAccountLanguage;
 @property(nonatomic,strong) NSHashTable<WKWebView *> *failedPanels;
 @property(nonatomic,strong) NSMapTable<WKWebView *,NSString *> *panelErrors;
 @property(nonatomic,strong) UIButton *retry;
@@ -474,7 +529,8 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 @property(nonatomic,strong) UILabel *cornerGuidance;
 @property(nonatomic,strong) UILabel *candidateLabel;
 @property(nonatomic,assign) BOOL initialPanelLoaded;
-@property(nonatomic,strong) NSMapTable<WKDownload *,NSURL *> *downloads;
+@property(nonatomic,strong) NSMapTable<WKDownload *,NSURL *> *downloads API_AVAILABLE(ios(14.5));
+@property(nonatomic,strong) NSMutableDictionary<NSString *,ELPageDownload *> *pageDownloads;
 #if ELICHIKA_SIMULATOR_PROBE
 @property(nonatomic,copy) void (^storageProbeReply)(NSDictionary *reply);
 @property(nonatomic,strong) WKNavigation *storageProbeNavigation;
@@ -543,12 +599,17 @@ static NSString *ELOriginalMVBridgeScript(void) {
 }
 static NSURL *ELAccountsURL(void) {
     NSDictionary *server=[ELRuntimeStatus[@"server"] isKindOfClass:NSDictionary.class] ? ELRuntimeStatus[@"server"] : nil;
-    if ([server[@"ready"] boolValue]) return [NSURL URLWithString:@"http://127.0.0.1:8080/webui/user"];
+    if ([server[@"ready"] boolValue]) return [NSURL URLWithString:
+        [@"http://127.0.0.1:8080/webui/user/?l=" stringByAppendingString:ELAppUILanguage()]];
     NSURLComponents *parts=[NSURLComponents componentsWithString:ELRuntimeStatus[@"admin_url"] ?: @""];
     // The signed-out root first loads a page that navigates to the account
     // picker. Each stopped-server proxy request initializes a scoped Go
     // runtime; enter the picker directly and avoid that redundant read.
     parts.path=@"/ios/server/webui/user/login"; parts.fragment=nil;
+#if !ELICHIKA_SIMULATOR_PROBE
+    NSURLQueryItem *language=[NSURLQueryItem queryItemWithName:@"l" value:ELAppUILanguage()];
+    parts.queryItems=[parts.queryItems ?: @[] arrayByAddingObject:language];
+#endif
     return parts.URL;
 }
 #if ELICHIKA_SIMULATOR_PROBE
@@ -578,12 +639,12 @@ BOOL ElichikaHostShowGame(void) {
 }
 @implementation ELPanelController
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.view.backgroundColor=UIColor.systemBackgroundColor;
+    [super viewDidLoad]; self.view.backgroundColor=ELPanelSurface(NO);
     self.title=@"Elichika";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:ELButtonText(@"Game",@"게임으로",@"ゲームへ") style:UIBarButtonItemStyleDone target:self action:@selector(close)];
     _statusLabel=[UILabel new]; _statusLabel.numberOfLines=0; _statusLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     _spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    _retry=[UIButton buttonWithType:UIButtonTypeSystem]; [_retry setTitle:@"Retry setup" forState:UIControlStateNormal];
+    _retry=[UIButton buttonWithType:UIButtonTypeSystem]; [_retry setTitle:ELButtonText(@"Retry setup",@"준비 다시 시도",@"セットアップを再試行") forState:UIControlStateNormal];
     [_retry addTarget:self action:@selector(retrySetup) forControlEvents:UIControlEventTouchUpInside];
     _selectedWebSection=0; _selectedDestination=0; _renderedDestination=-1; _managementPage=@"server"; _editorPage=@"tools";
     _buttonVisibility=[[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain target:self action:@selector(toggleServerButton)];
@@ -598,12 +659,13 @@ BOOL ElichikaHostShowGame(void) {
     _sectionWebViews=[NSMutableDictionary new]; _sectionTargets=[NSMutableDictionary new];
     _failedPanels=NSHashTable.weakObjectsHashTable; _panelErrors=[NSMapTable weakToStrongObjectsMapTable];
     _webContainer=[UIView new];
-    _downloads=[NSMapTable strongToStrongObjectsMapTable];
+    if (@available(iOS 14.5,*)) _downloads=[NSMapTable strongToStrongObjectsMapTable];
+    _pageDownloads=[NSMutableDictionary new];
     _storageRecovery=[UIButton buttonWithType:UIButtonTypeSystem];
-    [_storageRecovery setTitle:ELButtonText(@"Use default asset folder",@"기본 에셋 폴더 사용",@"既定の保存先を使用") forState:UIControlStateNormal];
+    [_storageRecovery setTitle:ELButtonText(@"Use default asset folder",@"앱 기본 보관 폴더 사용",@"アプリの既定フォルダを使用") forState:UIControlStateNormal];
     [_storageRecovery addTarget:self action:@selector(restoreStorage) forControlEvents:UIControlEventTouchUpInside];
     _storageReselect=[UIButton buttonWithType:UIButtonTypeSystem];
-    [_storageReselect setTitle:ELButtonText(@"Choose asset folder again",@"에셋 폴더 다시 선택",@"保存先を再選択") forState:UIControlStateNormal];
+    [_storageReselect setTitle:ELButtonText(@"Choose asset folder again",@"에셋 보관 폴더 다시 선택",@"アセット保管フォルダを再選択") forState:UIControlStateNormal];
     [_storageReselect addTarget:self action:@selector(reselectStorage) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *statusRow=[[UIStackView alloc] initWithArrangedSubviews:@[_spinner,_statusLabel,_candidateLabel]];
     statusRow.axis=UILayoutConstraintAxisHorizontal; statusRow.alignment=UIStackViewAlignmentCenter; statusRow.spacing=8;
@@ -616,8 +678,9 @@ BOOL ElichikaHostShowGame(void) {
     UIStackView *recovery=[[UIStackView alloc] initWithArrangedSubviews:@[_storageReselect,_storageRecovery]];
     recovery.axis=UILayoutConstraintAxisHorizontal; recovery.spacing=12; recovery.distribution=UIStackViewDistributionFillEqually;
     UIStackView *head=[[UIStackView alloc] initWithArrangedSubviews:@[statusRow,_retry,recovery,_destinationPicker]];
+    _viewerHeader=head;
     head.axis=UILayoutConstraintAxisVertical; head.spacing=6;
-    _sidebar=[UIScrollView new]; _sidebar.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    _sidebar=[UIScrollView new]; _sidebar.backgroundColor=ELPanelSurface(YES);
     NSLayoutConstraint *sidebarWidth=[_sidebar.widthAnchor constraintEqualToConstant:196];
     sidebarWidth.priority=999; sidebarWidth.active=YES;
     UIStackView *navigation=[UIStackView new]; navigation.axis=UILayoutConstraintAxisVertical; navigation.spacing=3;
@@ -628,11 +691,12 @@ BOOL ElichikaHostShowGame(void) {
         const NSInteger index=(NSInteger)destination;
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; button.tag=index;
         button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
-        button.contentEdgeInsets=UIEdgeInsetsMake(8,10,8,8); button.layer.cornerRadius=6;
+        button.contentEdgeInsets=UIEdgeInsetsMake(9,12,9,20); button.layer.cornerRadius=8;
         button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         [button setImage:[UIImage systemImageNamed:icons[index]] forState:UIControlStateNormal];
-        button.imageEdgeInsets=UIEdgeInsetsMake(0,0,0,8);
-        [button.heightAnchor constraintGreaterThanOrEqualToConstant:36].active=YES;
+        button.titleEdgeInsets=UIEdgeInsetsMake(0,10,0,-10);
+        button.titleLabel.numberOfLines=2;
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
         [button addTarget:self action:@selector(destinationPressed:) forControlEvents:UIControlEventTouchUpInside];
         [navigation addArrangedSubview:button]; [buttons addObject:button];
     }
@@ -669,11 +733,23 @@ BOOL ElichikaHostShowGame(void) {
         [body.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
         [body.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [body.bottomAnchor constraintEqualToAnchor:content.bottomAnchor]]];
+    _viewerSize=[UIButton buttonWithType:UIButtonTypeSystem];
+    _viewerSize.translatesAutoresizingMaskIntoConstraints=NO;
+    _viewerSize.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    _viewerSize.layer.cornerRadius=12;
+    _viewerSize.hidden=YES;
+    [_viewerSize addTarget:self action:@selector(toggleViewerSize) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_viewerSize];
+    [NSLayoutConstraint activateConstraints:@[
+        [_viewerSize.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
+        [_viewerSize.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
+        [_viewerSize.widthAnchor constraintEqualToConstant:44],
+        [_viewerSize.heightAnchor constraintEqualToConstant:44]]];
     [self activateSection:0]; [self refresh];
 }
 - (NSString *)destinationTitle:(NSInteger)destination {
     NSArray *titles=@[ELButtonText(@"Server",@"서버",@"サーバー"),ELButtonText(@"Accounts",@"계정",@"アカウント"),
-        ELButtonText(@"Server settings",@"서버 설정",@"サーバー設定"),ELButtonText(@"Content",@"서버 콘텐츠",@"コンテンツ"),
+        ELButtonText(@"Server settings",@"서버 설정",@"サーバー設定"),ELButtonText(@"Server content",@"서버 콘텐츠",@"サーバーコンテンツ"),
         ELButtonText(@"Asset tools",@"에셋 편집 도구",@"アセット編集"),ELButtonText(@"3D model",@"3D 모델",@"3Dモデル"),
         ELButtonText(@"App settings",@"앱 설정",@"アプリ設定"),ELButtonText(@"Game settings",@"게임 설정",@"ゲーム設定"),
         ELButtonText(@"Downloads",@"다운로드",@"ダウンロード"),ELButtonText(@"Help",@"도움말",@"ヘルプ"),@"3D MV"];
@@ -694,18 +770,32 @@ BOOL ElichikaHostShowGame(void) {
     [self restoreOriginalMVViewport];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 }
+- (void)toggleViewerSize {
+    if (_selectedDestination!=(NSInteger)elichika::Destination::viewer && !_viewerExpanded) return;
+    _viewerExpanded=!_viewerExpanded;
+    for (UIView *row in _viewerHeader.arrangedSubviews) row.hidden=_viewerExpanded;
+    // Restore the visibility of the setup controls using the current state.
+    [self.navigationController setNavigationBarHidden:_viewerExpanded animated:NO];
+    if (!_viewerExpanded) [self refresh];
+    [self.view setNeedsLayout];
+}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    BOOL wide=elichika::wideNavigation(self.view.bounds.size.width/_panelViewport.scale);
+    BOOL wide=!_viewerExpanded && elichika::wideNavigation(self.view.bounds.size.width/_panelViewport.scale);
     // A hidden arranged sidebar collapses to width zero. Do not leave its
     // content constrained to zero-minus-insets during compact layout.
     if (_sidebarContentWidth.active!=wide) _sidebarContentWidth.active=wide;
-    _sidebar.hidden=!wide; _destinationPicker.hidden=wide;
+    _sidebar.hidden=!wide; _destinationPicker.hidden=wide || _viewerExpanded;
+    _viewerSize.hidden=_selectedDestination!=(NSInteger)elichika::Destination::viewer;
+    [_viewerSize setImage:[UIImage systemImageNamed:_viewerExpanded ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right"] forState:UIControlStateNormal];
+    _viewerSize.accessibilityLabel=_viewerExpanded ? ELButtonText(@"Exit full screen",@"전체 화면 종료",@"全画面を終了") :
+        ELButtonText(@"Full screen",@"전체 화면",@"全画面");
 }
 - (void)destinationPressed:(UIButton *)sender { [self selectDestination:sender.tag]; }
 - (void)chooseDestination {
     [self restoreOriginalMVViewport];
-    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"Elichika" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"Elichika" message:nil
+        preferredStyle:ELClientRunsOnMac() ? UIAlertControllerStyleAlert : UIAlertControllerStyleActionSheet];
     for (const auto destination : elichika::navigationOrder) {
         const NSInteger index=(NSInteger)destination;
         UIAlertAction *action=[UIAlertAction actionWithTitle:[self destinationTitle:index] style:UIAlertActionStyleDefault
@@ -720,10 +810,19 @@ BOOL ElichikaHostShowGame(void) {
 }
 - (void)selectDestination:(NSInteger)destination {
     if (destination<0 || destination>=(NSInteger)elichika::Destination::count) return;
+    if (_viewerExpanded && destination!=(NSInteger)elichika::Destination::viewer) [self toggleViewerSize];
     if (destination!=(NSInteger)elichika::Destination::mv) [self suspendOriginalMVPreview];
     const auto choice=static_cast<elichika::Destination>(destination);
-    if (choice==elichika::Destination::gameSettings) { [self showGameSettings]; return; }
+    if (choice==elichika::Destination::gameSettings) {
+        _selectedDestination=destination;
+        _selectedWebSection=-1;
+        _requestedContentScript=nil; _openCostumeTool=NO;
+        [self showGameSettings]; return;
+    }
     if (!_managementAvailable) return;
+    if (choice!=elichika::Destination::content) _requestedContentScript=nil;
+    if (choice!=elichika::Destination::assetTools) _openCostumeTool=NO;
+    [self.view setNeedsLayout];
     _selectedDestination=destination; _selectedWebSection=elichika::webSection(choice);
     if (const char *page=elichika::managementPage(choice)) _managementPage=[NSString stringWithUTF8String:page];
     if (const char *page=elichika::editorPage(choice)) _editorPage=[NSString stringWithUTF8String:page];
@@ -734,14 +833,41 @@ BOOL ElichikaHostShowGame(void) {
     NSString *script=nil;
     if (web==_sectionWebViews[@0]) script=[NSString stringWithFormat:
         @"window.ElichikaManagementNavigate&&window.ElichikaManagementNavigate(%@)",ELJSON(_managementPage ?: @"server")];
+    else if (web==_sectionWebViews[@2] && _requestedContentScript && _selectedWebSection==2) {
+        script=_requestedContentScript;
+        _requestedContentScript=nil;
+    }
+    else if (web==_sectionWebViews[@3] && _openCostumeTool && _selectedWebSection==3) {
+        _openCostumeTool=NO;
+        script=@"window.ElichikaNavigation&&window.ElichikaNavigation.openHomeCostume()";
+    }
     else if (web==_sectionWebViews[@3]) script=[NSString stringWithFormat:
         @"window.ElichikaNavigation&&window.ElichikaNavigation.showSection(%@,{notify:false})",ELJSON(_editorPage ?: @"tools")];
     if (script) [web evaluateJavaScript:script completionHandler:nil];
 }
 - (void)applyLanguageToWebView:(WKWebView *)web {
     if (!web || web.loading || !ELIsPanelURL(web.URL)) return;
+    if (web==_sectionWebViews[@1]) {
+        if (!_pendingAccountLanguage) return;
+        // Refresh only the current local account route. Keep explicit choices,
+        // selected files, unfinished edits and active requests intact.
+        NSString *script=[NSString stringWithFormat:
+            @"(()=>{const code=%@,u=new URL(location.href);"
+            "if(!/^\\/(?:ios\\/server\\/)?webui\\/user(?:\\/|$)/.test(u.pathname)||"
+            "u.searchParams.get('l')===code||localStorage.getItem('user_locale_chosen')||"
+            "document.body.hasAttribute('disabled'))return;"
+            "for(const e of document.querySelectorAll('input,textarea,select')){"
+            "if(e.id==='user_locale'||e.type==='hidden'||e.readOnly)continue;"
+            "if(e.type==='file'?e.files.length:e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:"
+            "e.tagName==='SELECT'?Array.from(e.options).some(o=>o.selected!==o.defaultSelected):e.value!==e.defaultValue)return;}"
+            "u.searchParams.set('l',code);location.replace(u.href)})();",ELJSON(_pendingAccountLanguage)];
+        _pendingAccountLanguage=nil;
+        [web evaluateJavaScript:script completionHandler:nil];
+        return;
+    }
     NSString *apply=nil;
     if (web==_sectionWebViews[@0]) apply=@"window.ElichikaManagementSetLanguage";
+    else if (web==_sectionWebViews[@2]) apply=@"window.ElichikaContentSetLanguage";
     else if (web==_sectionWebViews[@3]) apply=@"window.ElichikaEditorSetLanguage";
     if (!apply) return;
     NSString *script=[NSString stringWithFormat:
@@ -754,8 +880,8 @@ BOOL ElichikaHostShowGame(void) {
     if (!presenter || presenter.presentedViewController || presenter.isBeingPresented || presenter.isBeingDismissed) return;
     const auto choice=ELConfiguredCornerHold();
     UIAlertController *menu=[UIAlertController alertControllerWithTitle:area
-        ? ELButtonText(@"Corner hold area",@"길게 누를 영역",@"長押しの範囲")
-        : ELButtonText(@"Corner hold duration",@"길게 누를 시간",@"長押しの時間")
+        ? ELButtonText(@"Corner hold area",@"길게 누를 영역",@"長押しの範囲",@"角落長按範圍")
+        : ELButtonText(@"Corner hold duration",@"길게 누를 시간",@"長押しの時間",@"角落長按時間")
         message:ElichikaHostCornerHoldHint() preferredStyle:UIAlertControllerStyleAlert];
     __weak ELPanelController *panel=self;
     void (^add)(NSString *,long,BOOL)=^(NSString *label,long value,BOOL selected) {
@@ -776,52 +902,263 @@ BOOL ElichikaHostShowGame(void) {
         for (long milliseconds:elichika::corner::millisecondChoices)
             add(ELCornerDurationLabel(milliseconds),milliseconds,choice.milliseconds==milliseconds);
     }
-    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Cancel",@"취소",@"キャンセル") style:UIAlertActionStyleCancel handler:nil]];
+    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Cancel",@"취소",@"キャンセル",@"取消") style:UIAlertActionStyleCancel handler:nil]];
     [presenter presentViewController:menu animated:YES completion:nil];
 }
-- (void)showGameSettings {
+- (void)disconnectCostume {
+    if (!_costumeConnected && !_costumeConnecting) return;
+    ++_costumeAttempt;
+    _costumeConnected=_costumeConnecting=_openCostumeTool=NO;
+    SIFASMVBindingsStopPreview();
+    ElichikaPythonCall(@"_disconnect_home_costume",^(__unused NSDictionary *reply) {
+        if (self.costumeConnecting || self.costumeConnected) return;
+        WKWebView *editor=self.sectionWebViews[@3];
+        if (editor && !editor.loading && ELIsPanelURL(editor.URL))
+            [editor evaluateJavaScript:@"window.ElichikaNavigation&&window.ElichikaNavigation.refreshHomeCostume()" completionHandler:nil];
+    });
+}
+- (void)costumeUnavailable {
+    [self disconnectCostume];
     UIViewController *presenter=ElichikaHostPresenter();
-    if (!presenter || presenter.isBeingPresented || presenter.isBeingDismissed || presenter.presentedViewController) return;
-    if (!ELClientControlsAvailable()) {
-        UIAlertController *notice=[UIAlertController alertControllerWithTitle:[self destinationTitle:7]
-            message:ELButtonText(@"Game controls are not ready yet. Open the game first; the original client must finish initializing its controls.",
-                @"게임 설정이 아직 준비되지 않았습니다. 게임을 먼저 열어 클라이언트의 설정 초기화를 마쳐 주세요.",
-                @"ゲーム設定はまだ準備中です。ゲームを開いてクライアントの初期化を完了してください。") preferredStyle:UIAlertControllerStyleAlert];
-        [notice addAction:[UIAlertAction actionWithTitle:ELButtonText(@"OK",@"확인",@"OK") style:UIAlertActionStyleCancel handler:nil]];
-        [presenter presentViewController:notice animated:YES completion:nil]; return;
-    }
-    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    BOOL fast=[defaults boolForKey:@"SIFASFastIntro"];
-    NSString *detail=ElichikaHostCornerHoldHint();
-    UIAlertController *menu=[UIAlertController alertControllerWithTitle:[self destinationTitle:7] message:detail preferredStyle:UIAlertControllerStyleAlert];
+    if (!presenter || presenter.presentedViewController || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+    UIAlertController *message=[UIAlertController alertControllerWithTitle:ELButtonText(@"Preview unavailable",@"미리보기를 연결할 수 없습니다",@"プレビューに接続できません",@"無法連接預覽")
+        message:ELButtonText(@"Open Home or a 3D MV. Wait for the server to be ready and for any export to finish, then try again. You can still check files.",
+            @"홈이나 3D MV를 열고 서버 준비와 내보내기가 끝난 뒤 다시 시도하세요. 파일 검사는 계속 사용할 수 있습니다.",
+            @"ホームまたは3D MVを開き、サーバーの準備と書き出しが終わってから再度お試しください。ファイル確認は引き続き使えます。",
+            @"請開啟主頁或 3D MV，等待伺服器就緒及匯出完成後再試。仍可檢查檔案。") preferredStyle:UIAlertControllerStyleAlert];
+    [message addAction:[UIAlertAction actionWithTitle:ELButtonText(@"OK",@"확인",@"OK",@"確定") style:UIAlertActionStyleCancel handler:nil]];
+    [presenter presentViewController:message animated:YES completion:nil];
+}
+- (void)openCostumeForm {
+    if (!_costumeConnected || !SIFASMVBindingsPreviewActive()) { [self costumeUnavailable]; return; }
+    _openCostumeTool=YES;
+    [self selectDestination:(NSInteger)elichika::Destination::assetTools];
+}
+- (void)checkCostume:(NSUInteger)attempt until:(NSTimeInterval)deadline {
+    ElichikaPythonCall(@"_home_costume_status",^(NSDictionary *reply) {
+        if (attempt!=self.costumeAttempt || !self.costumeConnecting) return;
+        if (!SIFASMVBindingsPreviewActive() || !ELCore().ready() || !self.managementAvailable ||
+            NSProcessInfo.processInfo.systemUptime>=deadline) { [self costumeUnavailable]; return; }
+        if ([reply[@"connected"] isEqual:@YES]) {
+            self.costumeConnecting=NO;
+            self.costumeConnected=YES;
+            [self openCostumeForm];
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (attempt==self.costumeAttempt && self.costumeConnecting) [self checkCostume:attempt until:deadline];
+        });
+    });
+}
+- (void)connectCostume {
+    if (_costumeConnecting || _costumeConnected) return;
+    if (!ELProfileSupported || !ELCore().ready() || !_managementAvailable ||
+        !SIFASMVBindingsCanPreviewHome()) { [self costumeUnavailable]; return; }
+    _costumeConnecting=YES;
+    NSUInteger attempt=++_costumeAttempt;
+    uint64_t generation=ELCore().generation();
+    ElichikaPythonOfferHomeCostume(^(int fd,NSData *key) {
+        if (attempt!=self.costumeAttempt || !self.costumeConnecting) { if (fd>=0) ::close(fd); return; }
+        if (fd<0 || key.length!=32 || generation!=ELCore().generation() || !ELCore().ready() ||
+            !self.managementAvailable || !SIFASMVBindingsCanPreviewHome()) {
+            if (fd>=0) ::close(fd);
+            [self costumeUnavailable];return;
+        }
+        if (!SIFASMVBindingsConnectCostume(fd,0,key)) { [self costumeUnavailable];return; }
+        [self checkCostume:attempt until:NSProcessInfo.processInfo.systemUptime+4.0];
+    });
+}
+- (void)presentCostume {
+    UIViewController *presenter=ElichikaHostPresenter();
+    if (!presenter || presenter.presentedViewController) return;
+    NSString *info=ELButtonText(@"Select a member and costume shown once on Home or in the current 3D MV. Send a saved iOS .unity to preview its body. Leaving the scene or disconnecting restores it. Restore before MP4 export.",
+        @"홈이나 현재 3D MV에 한 번만 등장하는 멤버와 의상을 고르고 저장한 iOS용 .unity 파일을 보내세요. 호환되는 몸체만 미리 봅니다. 화면을 떠나거나 연결을 끊으면 복원됩니다. MP4 저장 전에는 먼저 원복하세요.",
+        @"ホームまたは3D MVで一度だけ登場するメンバーと衣装を選び、保存したiOS用 .unity を送信します。ボディのみ表示します。画面を離れるか切断すると元に戻ります。MP4出力前に元に戻してください。",
+        @"請選擇主頁或目前 3D MV 中只出現一次的成員及服裝，傳送已儲存的 iOS .unity 檔案。僅預覽相容的身體模型。離開畫面或中斷連線就會還原。匯出 MP4 前請先還原。");
+    UIAlertController *menu=[UIAlertController alertControllerWithTitle:ELButtonText(@"Home & MV costume preview",@"홈·MV 의상 미리보기",@"ホーム・MV衣装プレビュー",@"首頁與 MV 服裝預覽")
+        message:info preferredStyle:UIAlertControllerStyleAlert];
     __weak UIAlertController *weakMenu=menu;
-    void (^add)(NSString *,void (^)(void))=^(NSString *title,void (^action)(void)) {
-        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *selected) {
-            ELAfterMenuDismissal(weakMenu,action);
+    if (!_costumeConnecting) {
+        BOOL connected=_costumeConnected;
+        NSString *title=connected?ELButtonText(@"Open costume tool",@"의상 도구 열기",@"衣装ツールを開く",@"開啟服裝工具")
+            :ELButtonText(@"Connect to this game",@"이 게임에 연결",@"このゲームに接続",@"連接此遊戲");
+        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            ELAfterMenuDismissal(weakMenu,^{ if (connected) [self openCostumeForm]; else [self connectCostume]; });
         }]];
-    };
-    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Adjust FOV",@"시야각(FOV) 조절",@"視野角(FOV)調整")
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *selected) { ELClientControlRoute(weakMenu,@"showCamera",nil); }]];
-    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Orientation lock",@"화면 방향 고정",@"画面の向きを固定")
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *selected) { ELClientControlRoute(weakMenu,@"showOrientation",nil); }]];
-    add(ELButtonText(@"Export MV as MP4",@"MV를 MP4로 내보내기",@"MVをMP4に書き出す"),^{
-        ElichikaPresentMVExportMenu(ElichikaHostPresenter());
-    });
-    add([NSString stringWithFormat:ELButtonText(@"Corner hold area · %@",@"길게 누를 영역 · %@",@"長押しの範囲 · %@"),
-         ELCornerAreaLabel(ELConfiguredCornerHold().points)],^{ [self showCornerHoldChoice:YES]; });
-    add([NSString stringWithFormat:ELButtonText(@"Corner hold duration · %@",@"길게 누를 시간 · %@",@"長押しの時間 · %@"),
-         ELCornerDurationLabel(ELConfiguredCornerHold().milliseconds)],^{ [self showCornerHoldChoice:NO]; });
-    add(fast ? ELButtonText(@"Fast intro: On",@"인트로 빠르게: 켜짐",@"イントロ高速:オン")
-             : ELButtonText(@"Fast intro: Off",@"인트로 빠르게: 꺼짐",@"イントロ高速:オフ"),^{
-        [defaults setBool:!fast forKey:@"SIFASFastIntro"]; ELClientApplyPreferences();
-    });
-    add(ELButtonText(@"Restore game view defaults",@"게임 보기 설정 초기화",@"ゲーム表示設定を初期化"),^{
-        [defaults setDouble:0.75 forKey:@"SIFASFOVMinimum"]; [defaults setDouble:1.0 forKey:@"SIFASFOVMaximum"];
-        [defaults setBool:NO forKey:@"SIFASFastIntro"]; [defaults setInteger:0 forKey:@"SIFASOrientation"];
-        ELClientApplyPreferences();
-    });
-    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Done",@"닫기",@"閉じる") style:UIAlertActionStyleCancel handler:nil]];
+    }
+    if (_costumeConnected || _costumeConnecting)
+        [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Disconnect and restore",@"연결 끊고 원복",@"切断して元に戻す",@"中斷連線並還原")
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) { [self disconnectCostume]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Close",@"닫기",@"閉じる",@"關閉") style:UIAlertActionStyleCancel handler:nil]];
     [presenter presentViewController:menu animated:YES completion:nil];
+}
+// A native destination alongside the four retained WebKit documents.
+// The row descriptors contain values only, never blocks retaining this controller.
+- (void)updateGameSettings {
+    if (_selectedDestination!=(NSInteger)elichika::Destination::gameSettings) return;
+    BOOL ready=ELClientControlsAvailable();
+    NSNumber *outline=ready ? SIFASMVBindingsPlaybackOutlines() : nil;
+    NSNumber *fabric=ready ? SIFASMVBindingsPlaybackFabric() : nil;
+    id<SIFASMVDeviceCheckMenu> picker=ready ? SIFASMVDeviceCheckMenuProvider() : nil;
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    auto corner=ELConfiguredCornerHold();
+    NSArray *key=@[ELAppUILanguage() ?: @"", @(ready), @(_managementAvailable), @(picker!=nil),
+        outline ?: NSNull.null, fabric ?: NSNull.null, @([defaults boolForKey:@"SIFASFastIntro"]),
+        @(corner.points), @(corner.milliseconds), @(ELMVLanguageIndex())];
+    if ([_settingsKey isEqual:key]) return;
+    _settingsKey=key;
+    NSMutableArray *sections=[NSMutableArray array];
+    void (^group)(NSString *,NSString *)=^(NSString *title,NSString *hint) {
+        [sections addObject:@{@"title":title,@"hint":hint ?: @"",@"rows":[NSMutableArray array]}];
+    };
+    void (^row)(NSString *,NSString *,NSString *,id)=^(NSString *route,NSString *title,NSString *icon,id value) {
+        [sections.lastObject[@"rows"] addObject:@{@"route":route,@"title":title,@"icon":icon,@"value":value ?: NSNull.null}];
+    };
+    if (!ready) {
+        group([self destinationTitle:(NSInteger)elichika::Destination::gameSettings],
+              ELButtonText(@"Open Game at the top right once to enable these controls.",
+               @"오른쪽 위 ‘게임으로’를 눌러 게임을 한 번 열면 설정을 사용할 수 있어요.",
+               @"右上の「ゲームへ」で一度ゲームを開いてください。",@"請先點右上角的按鈕開啟遊戲。"));
+    } else {
+        group(ELButtonText(@"Display & startup",@"화면 및 시작",@"表示と起動",@"顯示與啟動"),nil);
+        row(@"showCamera",ELButtonText(@"Field of view (FOV)",@"시야각(FOV) 조절",@"視野角(FOV)調整",@"調整視角（FOV）"),@"camera",nil);
+        row(@"showOrientation",ELButtonText(@"Orientation lock",@"화면 방향 고정",@"画面の向きを固定",@"鎖定螢幕方向"),@"lock.rotation",nil);
+        if (_managementAvailable) row(@"quality",ELButtonText(@"Game graphics quality (60 fps)",@"게임 화질 설정 (60fps)",@"ゲーム画質設定 (60fps)",@"遊戲畫質設定（60 fps）"),@"display",nil);
+        row(@"intro",ELButtonText(@"Fast intro",@"인트로 빠르게",@"イントロ高速",@"快速開場"),@"forward.fill",@([defaults boolForKey:@"SIFASFastIntro"]));
+        group(ELButtonText(@"MV & costumes",@"MV 및 의상",@"MVと衣装",@"MV 與服裝"),nil);
+        if (outline) row(@"outline",ELButtonText(@"SIFAC MV · Thin distant outlines",@"SIFAC MV · 먼 인물 외곽선 가늘게",@"SIFAC MV · 遠くの輪郭線を細くする",@"SIFAC MV · 細化遠處人物輪廓"),@"person.crop.circle",outline);
+        if (fabric) row(@"fabric",ELButtonText(@"Smooth costume patterns",@"의상 무늬 부드럽게",@"衣装の模様を滑らかにする",@"平滑服裝圖樣"),@"square.grid.2x2",fabric);
+        if (picker) row(@"slots",[picker stageSlotsTitle],@"rectangle.3.offgrid",nil);
+        if (_managementAvailable) {
+            row(@"stage",ELButtonText(@"Choose SIFAC stage",@"SIFAC 무대 선택",@"SIFACステージ選択",@"選擇 SIFAC 舞台"),@"photo",nil);
+            row(@"costume",ELButtonText(@"Home & MV costume preview",@"홈·MV 의상 미리보기",@"ホーム・MV衣装プレビュー",@"首頁與 MV 服裝預覽"),@"eye",nil);
+        }
+        row(@"export",ELButtonText(@"Export MV as MP4",@"MV를 MP4로 내보내기",@"MVをMP4に書き出す",@"將 MV 匯出為 MP4"),@"square.and.arrow.up",nil);
+        group(ELButtonText(@"Menu shortcut",@"메뉴 열기",@"メニュー操作",@"選單捷徑"),ElichikaHostCornerHoldHint());
+        row(@"area",ELButtonText(@"Corner hold area",@"길게 누를 영역",@"長押しの範囲",@"角落長按範圍"),@"hand.point.up",ELCornerAreaLabel(corner.points));
+        row(@"duration",ELButtonText(@"Hold duration",@"길게 누를 시간",@"長押しの時間",@"角落長按時間"),@"timer",ELCornerDurationLabel(corner.milliseconds));
+        group(ELButtonText(@"Diagnostics & reset",@"점검 및 초기화",@"診断とリセット",@"診斷與重置"),nil);
+        if (picker) row(@"check",[picker deviceCheckTitle],@"waveform.path.ecg",nil);
+        row(@"reset",ELButtonText(@"Restore game view defaults",@"게임 보기 설정 초기화",@"ゲーム表示設定を初期化",@"還原遊戲顯示設定"),@"arrow.counterclockwise",nil);
+    }
+    _settingsSections=sections;
+    [_settingsTable reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _settingsSections.count; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)s { return [_settingsSections[s][@"rows"] count]; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)s { return _settingsSections[s][@"title"]; }
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)s {
+    NSString *hint=_settingsSections[s][@"hint"]; return hint.length ? hint : nil;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
+    NSDictionary *item=_settingsSections[index.section][@"rows"][index.row];
+    NSString *route=item[@"route"];
+    UITableViewCell *cell=[table dequeueReusableCellWithIdentifier:route];
+    if (!cell) cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:route];
+    cell.accessibilityIdentifier=[@"game." stringByAppendingString:route];
+    cell.textLabel.text=item[@"title"];
+    cell.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.textLabel.adjustsFontForContentSizeCategory=YES;
+    cell.textLabel.numberOfLines=0;
+    BOOL reset=[route isEqual:@"reset"];
+    cell.backgroundColor=ELPanelSurface(YES);
+    cell.textLabel.textColor=reset ? UIColor.systemRedColor : UIColor.labelColor;
+    cell.imageView.image=[UIImage systemImageNamed:item[@"icon"]];
+    cell.imageView.tintColor=reset ? UIColor.systemRedColor : self.view.tintColor;
+    id value=item[@"value"];
+    if ([value isKindOfClass:NSNumber.class]) {
+        UISwitch *toggle=[UISwitch new];
+        toggle.accessibilityIdentifier=route;
+        toggle.accessibilityLabel=item[@"title"];
+        toggle.on=[value boolValue];
+        [toggle addTarget:self action:@selector(gameSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView=toggle;
+        cell.selectionStyle=UITableViewCellSelectionStyleNone;
+    } else {
+        cell.detailTextLabel.text=[value isKindOfClass:NSString.class] ? value : nil;
+        cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+        cell.detailTextLabel.numberOfLines=0;
+        cell.detailTextLabel.adjustsFontForContentSizeCategory=YES;
+        cell.accessoryType=reset ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+    }
+    return cell;
+}
+- (void)gameSwitchChanged:(UISwitch *)sender {
+    NSString *route=sender.accessibilityIdentifier;
+    if ([route isEqual:@"outline"]) SIFASMVBindingsSetPlaybackOutlines(sender.on);
+    else if ([route isEqual:@"fabric"]) SIFASMVBindingsSetPlaybackFabric(sender.on);
+    else if ([route isEqual:@"intro"]) {
+        [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"SIFASFastIntro"];
+        ELClientApplyPreferences();
+    }
+    [self updateGameSettings];
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
+    [table deselectRowAtIndexPath:index animated:YES];
+    if (!ELClientControlsAvailable() || self.presentedViewController) return;
+    NSString *route=_settingsSections[index.section][@"rows"][index.row][@"route"];
+    UISwitch *toggle=(UISwitch *)[table cellForRowAtIndexPath:index].accessoryView;
+    if ([toggle isKindOfClass:UISwitch.class]) {
+        [toggle setOn:!toggle.on animated:YES]; [self gameSwitchChanged:toggle]; return;
+    }
+    if ([route isEqual:@"showCamera"] || [route isEqual:@"showOrientation"]) ELClientOpenControl(route);
+    else if ([route isEqual:@"slots"]) [SIFASMVDeviceCheckMenuProvider() presentStageSlots];
+    else if ([route isEqual:@"check"]) [SIFASMVDeviceCheckMenuProvider() presentDeviceCheck];
+    else if ([route isEqual:@"costume"]) [self presentCostume];
+    else if ([route isEqual:@"area"] || [route isEqual:@"duration"]) [self showCornerHoldChoice:[route isEqual:@"area"]];
+    else if ([route isEqual:@"export"]) ElichikaPresentMVExportMenu(ElichikaHostPresenter());
+    else if ([route isEqual:@"stage"] && _managementAvailable) {
+        // Pass only a song code and a slot label to the installed-stage form.
+        // Opening the form must never stop the server or change an assignment.
+        NSString *arguments=@"";
+        if (![SIFASMVExportStatus()[@"busy"] boolValue]) {
+            NSDictionary *picker=SIFASMVBindingsStagePicker(nil,0);
+            NSInteger song=[picker[@"live"] integerValue]-93000;
+            int index=elichika::stageSlots::slot([picker[@"current"] intValue]);
+            NSString *slot=index<0?nil:@[@"hall",@"outdoor",@"special"][index];
+            if (song>0 && song<2000 && slot)
+                arguments=[NSString stringWithFormat:@"'%04ld','%@'",(long)song,slot];
+        }
+        self.requestedContentScript=[NSString stringWithFormat:@"window.ElichikaOpenSifacStage&&window.ElichikaOpenSifacStage(%@)",arguments];
+        [self selectDestination:(NSInteger)elichika::Destination::content];
+
+    } else if ([route isEqual:@"quality"] && _managementAvailable) {
+        self.requestedContentScript=@"window.ElichikaOpenGameQuality&&window.ElichikaOpenGameQuality()";
+        [self selectDestination:(NSInteger)elichika::Destination::content];
+    } else if ([route isEqual:@"reset"]) {
+        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:[table cellForRowAtIndexPath:index].textLabel.text
+            message:ELButtonText(@"Reset FOV, orientation and fast intro?",@"시야각, 화면 방향, 빠른 인트로를 기본값으로 되돌릴까요?",@"視野角、画面の向き、イントロ高速を初期化しますか？",@"重置視角、螢幕方向和快速開場？") preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Cancel",@"취소",@"キャンセル",@"取消") style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Reset",@"초기화",@"リセット",@"重置") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+            NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+            [defaults setDouble:0.75 forKey:@"SIFASFOVMinimum"]; [defaults setDouble:1.0 forKey:@"SIFASFOVMaximum"];
+            [defaults setBool:NO forKey:@"SIFASFastIntro"]; [defaults setInteger:0 forKey:@"SIFASOrientation"];
+            ELClientApplyPreferences(); [self updateGameSettings];
+        }]];
+        [self presentViewController:confirm animated:YES completion:nil];
+    }
+}
+- (void)showGameSettings {
+    if (!_settingsTable) {
+        _settingsTable=[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+        _settingsTable.translatesAutoresizingMaskIntoConstraints=NO;
+        _settingsTable.dataSource=self; _settingsTable.delegate=self;
+        _settingsTable.estimatedRowHeight=54;
+        _settingsTable.backgroundColor=ELPanelSurface(NO);
+        _settingsTable.rowHeight=UITableViewAutomaticDimension;
+        _settingsTable.cellLayoutMarginsFollowReadableWidth=YES;
+        [_webContainer addSubview:_settingsTable];
+        [NSLayoutConstraint activateConstraints:@[
+            [_settingsTable.leadingAnchor constraintEqualToAnchor:_webContainer.leadingAnchor],
+            [_settingsTable.trailingAnchor constraintEqualToAnchor:_webContainer.trailingAnchor],
+            [_settingsTable.topAnchor constraintEqualToAnchor:_webContainer.topAnchor],
+            [_settingsTable.bottomAnchor constraintEqualToAnchor:_webContainer.bottomAnchor]]];
+    }
+    [self.view endEditing:YES];
+    for (WKWebView *view in _sectionWebViews.allValues) view.hidden=YES;
+    _web=nil;
+    _settingsTable.hidden=NO; [_webContainer bringSubviewToFront:_settingsTable];
+    [self.view setNeedsLayout]; [self refresh];
 }
 - (void)dealloc {
     for (WKWebView *web in _sectionWebViews.allValues)
@@ -834,7 +1171,7 @@ BOOL ElichikaHostShowGame(void) {
     ELRefreshMenu(); [self refresh];
 }
 - (void)retrySetup {
-    if ([_failedPanels containsObject:_web]) {
+    if (_web && [_failedPanels containsObject:_web]) {
         NSNumber *section=@(_selectedWebSection); NSString *entry=_sectionTargets[section];
         NSURL *target=_web.URL ?: [NSURL URLWithString:entry ?: @""];
         if (ELIsPanelURL(target)) {
@@ -889,22 +1226,22 @@ BOOL ElichikaHostShowGame(void) {
         : ELButtonText(@"Show server button",@"서버 버튼 표시",@"サーバーボタンを表示");
     NSString *error=ELHookError ?: [NSString stringWithUTF8String:ELCore().error().c_str()];
     _statusLabel.numberOfLines=error.length ? 0 : 1;
-    if (error.length) _statusLabel.text=[NSString stringWithFormat:@"Setup could not finish.\n%@",error];
+    if (error.length) _statusLabel.text=[NSString stringWithFormat:ELButtonText(@"Setup could not finish.\n%@",@"준비를 마치지 못했어요.\n%@",@"セットアップを完了できませんでした。\n%@",@"無法完成設定。\n%@"),error];
     else if (ELCore().started() && !ELCore().ready() && ELPanelReady()) {
         NSDictionary *server=ELRuntimeStatus[@"server"];
         NSString *state=[server[@"state"] isKindOfClass:NSString.class] ? server[@"state"] : server[@"phase"];
         NSString *serverError=ELMessage(server[@"error"]);
-        _statusLabel.text=serverError.length ? [@"Server: " stringByAppendingString:serverError]
-            : [NSString stringWithFormat:@"Server %@ · management available",state ?: @"stopped"];
+        _statusLabel.text=serverError.length ? [ELButtonText(@"Server: ",@"서버 오류 · ",@"サーバーエラー · ",@"伺服器錯誤 · ") stringByAppendingString:serverError]
+            : [NSString stringWithFormat:ELButtonText(@"Server %@ · management available",@"서버 %@ · 관리 화면 사용 가능",@"サーバー%@ · 管理画面を使用できます",@"伺服器%@ · 可使用管理介面"),ELServerStateTitle(state)];
     }
     else if (ELCore().ready()) _statusLabel.text=[ELConfiguration[@"core_only"] boolValue]
-        ? @"Core server probe ready"
+        ? ELButtonText(@"Core server probe ready",@"서버 점검 준비됨",@"サーバーの確認準備が完了しました",@"伺服器檢查已就緒")
         : (ELExperimentalArchivePending ? ELButtonText(@"Local ready",@"로컬 서버 준비됨",@"ローカル準備完了")
            : ELButtonText(@"Ready",@"준비됨",@"準備完了"));
-    else _statusLabel.text=ELProgress ?: @"Preparing your local server and tools…";
+    else _statusLabel.text=ELProgress ?: ELButtonText(@"Preparing your local server and tools…",@"로컬 서버와 도구 준비 중…",@"ローカルサーバーとツールを準備中…",@"正在準備本機伺服器與工具…");
     BOOL busy=!ELCore().ready() && !error.length && !(ELCore().started() && ELPanelReady());
     if (busy) [_spinner startAnimating]; else [_spinner stopAnimating];
-    BOOL pageFailed=[_failedPanels containsObject:_web];
+    BOOL pageFailed=_web && [_failedPanels containsObject:_web];
     if (pageFailed) {
         _statusLabel.numberOfLines=0;
         NSString *notice=ELButtonText(@"This page stopped. Unsaved edits may be lost; retry reloads this page only.",
@@ -912,19 +1249,29 @@ BOOL ElichikaHostShowGame(void) {
             @"ページが停止しました。未保存の編集は失われた可能性があります。再試行でこのページだけを開き直します。");
         _statusLabel.text=[NSString stringWithFormat:@"%@\n%@",notice,[_panelErrors objectForKey:_web] ?: @""];
     }
-    [_retry setTitle:pageFailed ? ELButtonText(@"Reload page",@"페이지 다시 열기",@"ページを再読み込み") : @"Retry setup" forState:UIControlStateNormal];
+    [_retry setTitle:pageFailed ? ELButtonText(@"Reload page",@"페이지 다시 열기",@"ページを再読み込み") : ELButtonText(@"Retry setup",@"준비 다시 시도",@"セットアップを再試行") forState:UIControlStateNormal];
     _retry.hidden=!error.length && !pageFailed; _retry.enabled=ELProfileSupported && ELRoutingPrepared;
     _storageRecovery.hidden=!ELStorageError;
     _storageReselect.hidden=!ELStorageError;
+    if (_viewerExpanded && (pageFailed || error.length || ELStorageError)) {
+        _viewerExpanded=NO;
+        _viewerHeader.arrangedSubviews.firstObject.hidden=NO;
+        _viewerHeader.arrangedSubviews[2].hidden=NO;
+        [self.navigationController setNavigationBarHidden:NO animated:NO];
+        [self.view setNeedsLayout];
+    }
     _managementAvailable=elichika::managementAvailable(ELCore().started(),ELCore().ready(),ELPanelReady())
         && ![ELConfiguration[@"core_only"] boolValue];
     NSString *language=ELAppUILanguage();
+    if ((_costumeConnecting || _costumeConnected) &&
+        (!_managementAvailable || !ELCore().ready() || (_costumeConnected && !SIFASMVBindingsPreviewActive())))
+        [self disconnectCostume];
     if (_renderedDestination!=_selectedDestination || _renderedAvailable!=_managementAvailable || ![_renderedLanguage isEqual:language]) {
         _renderedDestination=_selectedDestination; _renderedAvailable=_managementAvailable; _renderedLanguage=language;
         self.navigationItem.rightBarButtonItem.title=ELButtonText(@"Game",@"게임으로",@"ゲームへ");
         _candidateLabel.text=ELButtonText(@"Preview",@"미리보기",@"プレビュー");
-        [_storageRecovery setTitle:ELButtonText(@"Use default asset folder",@"기본 에셋 폴더 사용",@"既定の保存先を使用") forState:UIControlStateNormal];
-        [_storageReselect setTitle:ELButtonText(@"Choose asset folder again",@"에셋 폴더 다시 선택",@"保存先を再選択") forState:UIControlStateNormal];
+        [_storageRecovery setTitle:ELButtonText(@"Use default asset folder",@"앱 기본 보관 폴더 사용",@"アプリの既定フォルダを使用") forState:UIControlStateNormal];
+        [_storageReselect setTitle:ELButtonText(@"Choose asset folder again",@"에셋 보관 폴더 다시 선택",@"アセット保管フォルダを再選択") forState:UIControlStateNormal];
         for (UIButton *button in _destinationButtons) {
             [button setTitle:[self destinationTitle:button.tag] forState:UIControlStateNormal];
             button.enabled=_managementAvailable || button.tag==(NSInteger)elichika::Destination::gameSettings;
@@ -936,6 +1283,8 @@ BOOL ElichikaHostShowGame(void) {
     _cornerGuidance.text=cornerHint;
     _buttonVisibility.accessibilityHint=cornerHint;
     self.navigationItem.rightBarButtonItem.enabled=ELCore().started();
+    [self updateGameSettings];
+    if (_selectedDestination==(NSInteger)elichika::Destination::gameSettings) return;
     if (_managementAvailable && !_initialPanelLoaded) { _initialPanelLoaded=YES; [self openSection]; }
 }
 - (void)openSection {
@@ -981,6 +1330,10 @@ BOOL ElichikaHostShowGame(void) {
             NSString *languageScript=[NSString stringWithFormat:@"window.ElichikaIOSLanguage=%@;",ELJSON(ELAppUILanguage())];
             [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:languageScript injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         }
+        if (@available(iOS 14.5,*)) {} else {
+            [configuration.userContentController addUserScript:[[WKUserScript alloc]
+                initWithSource:ELPageDownloadScript() injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+        }
         web=[[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
         web.navigationDelegate=self; web.UIDelegate=self; web.translatesAutoresizingMaskIntoConstraints=NO;
         _sectionWebViews[key]=web; [_webContainer addSubview:web];
@@ -992,6 +1345,7 @@ BOOL ElichikaHostShowGame(void) {
     // Lazy, bounded to four documents. Hidden views stay attached and retain
     // JS/undo/form state; WebKit need not paint their layers while hidden.
     for (WKWebView *other in _sectionWebViews.allValues) other.hidden=(other!=web);
+    _settingsTable.hidden=YES;
     _web=web; [_webContainer bringSubviewToFront:web];
     return web;
 }
@@ -1407,28 +1761,72 @@ BOOL ElichikaHostShowGame(void) {
 - (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download API_AVAILABLE(ios(14.5)) {
     (void)web; (void)response; download.delegate=self;
 }
-- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response suggestedFilename:(NSString *)suggested completionHandler:(void (^)(NSURL *))completion API_AVAILABLE(ios(14.5)) {
-    if (_downloads.count>=8 || response.expectedContentLength>2LL*1024*1024*1024) { completion(nil); return; }
+- (NSURL *)downloadTarget:(NSString *)suggested length:(long long)length {
+    NSUInteger active=_pageDownloads.count;
+    if (@available(iOS 14.5,*)) active+=_downloads.count;
+    if (active>=8 || length>2LL*1024*1024*1024) return nil;
     NSString *name=suggested.lastPathComponent;
     if (!name.length || [name isEqual:@"."] || [name isEqual:@".."] || name.length>240 ||
         [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) name=@"download.bin";
     NSString *root=[[ELConfiguration[@"documents_root"] stringByAppendingPathComponent:@"Elichika/exports"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    NSError *error=nil;
-    if (![NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&error]) { completion(nil); return; }
-    NSURL *target=[NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]];
-    [_downloads setObject:target forKey:download]; completion(target);
+    if (![NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
+    return [NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]];
 }
-- (void)downloadDidFinish:(WKDownload *)download API_AVAILABLE(ios(14.5)) {
-    NSURL *file=[_downloads objectForKey:download]; [_downloads removeObjectForKey:download];
+- (void)offerDownload:(NSURL *)file {
     if (!file) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSError *error=nil; ElichikaHostExportDocument(file.path,&error);
-        if (error && error.code!=2) dispatch_async(dispatch_get_main_queue(),^{
-            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Save download" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        if (error && !(error.code==2 && [error.domain isEqual:@"ElichikaDocument"])) dispatch_async(dispatch_get_main_queue(),^{
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:ELButtonText(@"Save download",@"다운로드 저장",@"ダウンロードを保存",@"儲存下載的檔案") message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:ELButtonText(@"OK",@"확인",@"OK",@"確定") style:UIAlertActionStyleDefault handler:nil]];
             [ElichikaHostPresenter() presentViewController:alert animated:YES completion:nil];
         });
     });
+}
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response suggestedFilename:(NSString *)suggested completionHandler:(void (^)(NSURL *))completion API_AVAILABLE(ios(14.5)) {
+    NSURL *target=[self downloadTarget:suggested length:response.expectedContentLength];
+    if (target) [_downloads setObject:target forKey:download];
+    completion(target);
+}
+- (void)downloadDidFinish:(WKDownload *)download API_AVAILABLE(ios(14.5)) {
+    NSURL *file=[_downloads objectForKey:download]; [_downloads removeObjectForKey:download];
+    [self offerDownload:file];
+}
+// The three steps of ELPageDownloadScript.
+- (id)pageDownload:(NSString *)action request:(NSDictionary *)request web:(WKWebView *)web document:(NSString *)document error:(NSString **)error {
+    if ([action isEqual:@"downloadStart"]) {
+        for (NSString *key in _pageDownloads.allKeys) {
+            ELPageDownload *old=_pageDownloads[key];
+            if (old.web && (old.web!=web || [old.document isEqual:document])) continue;
+            old.size=ULLONG_MAX; [old close]; [_pageDownloads removeObjectForKey:key];
+        }
+        NSString *name=[request[@"name"] isKindOfClass:NSString.class] ? request[@"name"] : nil;
+        const long long size=[request[@"size"] isKindOfClass:NSNumber.class] ? [request[@"size"] longLongValue] : -1;
+        NSURL *target=size<0 ? nil : [self downloadTarget:name length:size];
+        if (target && [NSFileManager.defaultManager createFileAtPath:target.path contents:nil attributes:nil]) {
+            ELPageDownload *download=[ELPageDownload new];
+            download.file=target; download.handle=[NSFileHandle fileHandleForWritingToURL:target error:NULL];
+            download.web=web; download.document=document; download.size=size;
+            NSString *key=NSUUID.UUID.UUIDString;
+            if (download.handle) { _pageDownloads[key]=download; return key; }
+        }
+    } else {
+        NSString *key=[request[@"download"] isKindOfClass:NSString.class] ? request[@"download"] : @"";
+        ELPageDownload *download=_pageDownloads[key];
+        if (download.web==web && [download.document isEqual:document]) {
+            if ([action isEqual:@"downloadData"]) {
+                NSError *failure=nil;
+                if ([download append:request[@"data"] error:&failure]) return @YES;
+                if (failure) { *error=failure.localizedDescription; return nil; }
+            } else {
+                [_pageDownloads removeObjectForKey:key];
+                NSURL *file=[download close];
+                if (file) { [self offerDownload:file]; return @YES; }
+            }
+        }
+    }
+    *error=ELButtonText(@"The download could not be saved.",@"다운로드를 저장하지 못했습니다.",@"ダウンロードを保存できませんでした。",@"無法儲存下載的檔案。");
+    return nil;
 }
 - (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)data API_AVAILABLE(ios(14.5)) {
     (void)error; (void)data; NSURL *file=[_downloads objectForKey:download]; [_downloads removeObjectForKey:download];
@@ -1443,14 +1841,14 @@ BOOL ElichikaHostShowGame(void) {
 - (void)webView:(WKWebView *)web runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))completion {
     (void)web; if (!ELIsPanelURL(frame.request.URL)) { completion(); return; }
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Elichika" message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ (void)action; completion(); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:ELButtonText(@"OK",@"확인",@"OK") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ (void)action; completion(); }]];
     [ElichikaHostPresenter() presentViewController:alert animated:YES completion:nil];
 }
 - (void)webView:(WKWebView *)web runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))completion {
     (void)web; if (!ELIsPanelURL(frame.request.URL)) { completion(NO); return; }
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Elichika" message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){ (void)action; completion(NO); }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ (void)action; completion(YES); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Cancel",@"취소",@"キャンセル") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){ (void)action; completion(NO); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:ELButtonText(@"Continue",@"계속",@"続ける") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ (void)action; completion(YES); }]];
     [ElichikaHostPresenter() presentViewController:alert animated:YES completion:nil];
 }
 - (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))completion {
@@ -1506,6 +1904,11 @@ BOOL ElichikaHostShowGame(void) {
     if ([action isEqual:@"status"]) {
         [self reply:identifier inWebView:source document:document result:[NSJSONSerialization JSONObjectWithData:[ElichikaHostDiagnosticsJSON() dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] error:nil]; return;
     }
+    if ([@[@"downloadStart",@"downloadData",@"downloadEnd"] containsObject:action]) {
+        NSString *failure=nil;
+        id result=[self pageDownload:action request:request web:source document:document error:&failure];
+        [self reply:identifier inWebView:source document:document result:result error:failure]; return;
+    }
     if ([action isEqual:@"originalMV"]) {
         if (source!=_sectionWebViews[@3] || !ELIsOriginalMVEditorURL(message.frameInfo.request.URL) ||
             !ELIsOriginalMVEditorURL(source.URL) || ![_originalMVDocument isEqual:document]) {
@@ -1559,6 +1962,10 @@ BOOL ElichikaHostShowGame(void) {
         if (result) {
             NSMutableDictionary *extended=[result mutableCopy];
             extended[@"viewportComposited"]=@(mayCompose && [result[@"available"] boolValue]);
+            // Prefer Unity only when this build can actually open the editor.
+            // MV Studio preserves the user's explicit Web preview choice.
+            if (mayCompose && canOpen && [result[@"available"] boolValue] &&
+                [result[@"actions"] containsObject:@"open"]) extended[@"preferredRenderer"]=@"original";
             extended[@"viewportAttached"]=@(_originalMVViewport.attached());
             if (ready) extended[@"actions"]=[result[@"actions"] arrayByAddingObject:@"viewport"];
             if (!mayCompose && !session) extended[@"available"]=@NO;
@@ -1592,10 +1999,19 @@ BOOL ElichikaHostShowGame(void) {
             return;
         }
         BOOL changed=![ELAppUILanguage() isEqual:language];
+        NSString *previousAccounts=ELAccountsURL().absoluteString;
         [NSUserDefaults.standardUserDefaults setObject:language forKey:ELAppUILanguageKey];
         if (changed) {
             [self refresh];
             [self applyLanguageToWebView:_sectionWebViews[@0]];
+            // A language-only change must not reopen the root on the next visit.
+            // Server changes still invalidate the retained document as usual.
+            if ([_sectionTargets[@1] isEqual:previousAccounts] && ELAccountsURL().absoluteString) {
+                _sectionTargets[@1]=ELAccountsURL().absoluteString;
+                _pendingAccountLanguage=language;
+                [self applyLanguageToWebView:_sectionWebViews[@1]];
+            }
+            [self applyLanguageToWebView:_sectionWebViews[@2]];
             [self applyLanguageToWebView:_sectionWebViews[@3]];
             ELRefreshMenu();
         }
@@ -1685,6 +2101,7 @@ void ElichikaHostShowManagement(void) {
         ELPanelWindow.frame=ELGameWindow.frame;
     }
     [ELPanel refresh]; [ELPanelWindow makeKeyAndVisible];
+    [SIFASMVDeviceCheckMenuProvider() updateFormation:0 missing:0];
 }
 static void ELRefreshMenu(void) {
     ELInstallClientMenuBridge();
@@ -1805,7 +2222,7 @@ static BOOL ELPrepareConfiguration(NSString **error) {
         if (!url.isFileURL) {
             ELStorageError=YES; *error=ELAssetFolderError(ELButtonText(@"The saved asset folder could not be reopened. Select it again or use the default folder.",
                 @"저장된 에셋 폴더를 다시 열지 못했습니다. 같은 폴더를 다시 선택하거나 기본 폴더를 사용하세요.",
-                @"保存したアセットフォルダーを再び開けませんでした。同じフォルダーを再選択するか、既定の保存先を使用してください。"),
+                @"保存したアセットフォルダーを再び開けませんでした。同じフォルダーを再選択するか、アプリの既定フォルダを使用してください。"),
                 [NSUserDefaults.standardUserDefaults stringForKey:ELAssetPathKey],bookmarkError).localizedDescription; return NO;
         }
         // Access must precede even metadata reads on a picker/bookmark URL.
@@ -1844,8 +2261,12 @@ static BOOL ELPrepareConfiguration(NSString **error) {
     NSMutableString *token=[NSMutableString new],*readyToken=[NSMutableString new];
     for (NSUInteger i=0;i<16;++i) [token appendFormat:@"%02x",random[i]];
     for (NSUInteger i=16;i<32;++i) [readyToken appendFormat:@"%02x",random[i]];
-    NSString *language=NSLocale.preferredLanguages.firstObject ?: @"en";
+    NSString *language=SIFASMVDeviceLanguage();
+#if defined(SIFAS_MV_JP)
+    language=[language hasPrefix:@"ko"] ? @"ko" : ([language hasPrefix:@"en"] ? @"en" : @"ja");
+#else
     language=[language hasPrefix:@"ja"] ? @"ja" : ([language hasPrefix:@"ko"] ? @"ko" : @"en");
+#endif
     NSString *listen=@"127.0.0.1:8080",*languagePreference=@"auto";
     NSString *settingsPath=[root stringByAppendingPathComponent:@"ios-app-settings.json"];
     if ([manager fileExistsAtPath:settingsPath]) {
@@ -1917,7 +2338,7 @@ static void ELBeginBackend(void) {
         if (!ELPrepareConfiguration(&error)) { ELCore().fail(error.UTF8String); ELHookError=error; [ELPanel refresh]; return; }
     }
     ELBootstrapStarted=YES; uint64_t generation=ELCore().begin(); ELHookError=nil;
-    ELProgress=@"Preparing your local server and tools…";
+    ELProgress=ELButtonText(@"Preparing your local server and tools…",@"로컬 서버와 도구 준비 중…",@"ローカルサーバーとツールを準備中…",@"正在準備本機伺服器與工具…");
     ElichikaPythonStart(ELConfiguration,^(NSDictionary *status) { ELReceiveStatus(status,generation); });
     if (!ELPollTimer) ELPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) { (void)timer; ELPoll(); }];
     [ELPanel refresh];
@@ -1935,8 +2356,10 @@ void ElichikaHostReportEvent(NSString *json) {
     dispatch_async(dispatch_get_main_queue(),^{
         NSString *phase=[event[@"phase"] isKindOfClass:NSString.class] ? event[@"phase"] : @"Preparing";
         if ([event[@"completed"] isKindOfClass:NSNumber.class] && [event[@"total"] isKindOfClass:NSNumber.class])
-            ELProgress=[NSString stringWithFormat:@"Preparing local data: %@ of %@",event[@"completed"],event[@"total"]];
-        else ELProgress=[phase stringByReplacingOccurrencesOfString:@"_" withString:@" "];
+            ELProgress=[NSString stringWithFormat:ELButtonText(@"Preparing local data: %@ of %@",@"로컬 데이터 준비 중 · %@ / %@",@"ローカルデータを準備中 · %@ / %@",@"正在準備本機資料 · %@ / %@"),event[@"completed"],event[@"total"]];
+        else ELProgress=[ELAppUILanguage() isEqual:@"en"] && ELMVLanguageIndex()!=3
+            ? [phase stringByReplacingOccurrencesOfString:@"_" withString:@" "]
+            : ELButtonText(@"Preparing…",@"로컬 서버와 도구 준비 중…",@"ローカルサーバーとツールを準備中…",@"正在準備本機伺服器與工具…");
         [ELPanel refresh];
     });
 }
@@ -2070,13 +2493,13 @@ static void ELObserve(void) {
         (void)note; [ELPanel suspendOriginalMVPreview];
     }];
     [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        (void)note; ELCore().foreground(false); ElichikaPythonLifecycle(@"background");
+        (void)note; ELCore().foreground(false); [ELPanel disconnectCostume]; ElichikaPythonLifecycle(@"background");
     }];
     [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note; ElichikaPythonLifecycle(@"memory_warning");
     }];
     [center addObserverForName:UIApplicationWillTerminateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        (void)note; ElichikaPythonLifecycle(@"terminate");
+        (void)note; [ELPanel disconnectCostume]; ElichikaPythonLifecycle(@"terminate");
     }];
 }
 #if ELICHIKA_SIMULATOR_PROBE
@@ -2240,6 +2663,8 @@ void ElichikaHostProbeUnifiedMenu(id fixture,void (^completion)(NSDictionary *))
 __attribute__((constructor)) static void ElichikaInstallHost(void) {
     @autoreleasepool {
         if (![NSBundle.mainBundle.infoDictionary[@"ElichikaUnifiedHostEnabled"] boolValue]) return;
+        // Before the first alert of the setup screen is made.
+        ELInstallInlineAlerts(); ELInstallClientActionTexts();
         ELInstall(objc_getClass("UnityAppController")); ELObserve();
     }
 }
@@ -2271,19 +2696,26 @@ static ELDocumentTransaction *ELPendingDocument;
     if (_picker.presentingViewController) [_picker dismissViewControllerAnimated:YES completion:settled];
     else settled();
 }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { (void)controller; if (_copying) return; _error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Document selection cancelled."}]; [self finish]; }
-- (void)presentationControllerDidDismiss:(UIPresentationController *)controller { (void)controller; [self documentPickerWasCancelled:nil]; }
+// Picker and presentation callbacks may both arrive for one dismissal.
+- (void)cancelSelection {
+    if (_completed || _copying) return;
+    _error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Document selection cancelled.",@"파일 선택을 취소했습니다.",@"ファイルの選択をキャンセルしました。",@"已取消選取檔案。")}];
+    [self finish];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { (void)controller; [self cancelSelection]; }
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller { (void)controller; [self cancelSelection]; }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     (void)controller;
+    if (_completed || _copying) return;
+    if (!urls.count) { [self cancelSelection]; return; }
     if (_exporting) { [self finish]; return; }
-    if (!urls.count) { [self documentPickerWasCancelled:controller]; return; }
     if (urls.count>128 || (!_multiple && urls.count!=1)) {
-        _error=[NSError errorWithDomain:@"ElichikaDocument" code:6 userInfo:@{NSLocalizedDescriptionKey:@"Choose at most 128 files per import."}]; [self finish]; return;
+        _error=[NSError errorWithDomain:@"ElichikaDocument" code:6 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Choose at most 128 files per import.",@"한 번에 파일을 최대 128개까지 선택하세요.",@"一度に選択できるファイルは128個までです。",@"一次最多可以選取 128 個檔案。")}]; [self finish]; return;
     }
     if (_selectionKind) {
         NSURL *source=urls.firstObject; NSNumber *directory=nil; NSError *error=nil;
         if (!source.isFileURL) {
-            _error=ELAssetFolderError(ELButtonText(@"Choose a local file or folder.",@"로컬 파일 또는 폴더를 선택하세요.",@"ローカルファイルまたはフォルダーを選択してください。"),source.absoluteString,nil); [self finish]; return;
+            _error=ELAssetFolderError(ELButtonText(@"Choose a local file or folder.",@"로컬 파일 또는 폴더를 선택하세요.",@"ローカルファイルまたはフォルダーを選択してください。",@"請選取本機檔案或資料夾。"),source.absoluteString,nil); [self finish]; return;
         }
         // UIDocumentPicker grants access on this URL, not on a reconstructed
         // file URL. Opening the scope after getResourceValue already fails.
@@ -2293,23 +2725,23 @@ static ELDocumentTransaction *ELPendingDocument;
             (_selectionKind==1 && !directory.boolValue) || (_selectionKind==2 && directory.boolValue)) {
             _error=ELAssetFolderError(ELButtonText(@"Could not inspect the selected file or folder after requesting access.",
                 @"접근 권한을 요청한 뒤에도 선택한 파일 또는 폴더를 확인하지 못했습니다.",
-                @"アクセスを要求した後も、選択したファイルまたはフォルダーを確認できませんでした。"),source.path,error); [self finish]; return;
+                @"アクセスを要求した後も、選択したファイルまたはフォルダーを確認できませんでした。",@"要求存取權後仍無法檢查所選的檔案或資料夾。"),source.path,error); [self finish]; return;
         }
         if (!([NSFileManager.defaultManager isReadableFileAtPath:source.path] && [NSFileManager.defaultManager isWritableFileAtPath:source.path])) {
             _error=ELAssetFolderError(ELButtonText(@"The selected location does not allow reading and saving.",
-                @"선택한 위치에서 파일을 읽고 저장할 수 없습니다.",@"選択した場所では読み取りと保存が許可されていません。"),source.path,nil); [self finish]; return;
+                @"선택한 위치에서 파일을 읽고 저장할 수 없습니다.",@"選択した場所では読み取りと保存が許可されていません。",@"無法在所選位置讀取或儲存檔案。"),source.path,nil); [self finish]; return;
         }
         if (_selectionKind==1 && [source.lastPathComponent.lowercaseString isEqual:@"packs"]) {
             NSString *message=[NSString stringWithFormat:ELButtonText(@"Select the asset library that contains packs, extracted and modded, rather than packs itself. Choose: %@",
                 @"packs 폴더 자체가 아닌, packs·extracted·modded가 들어 있는 에셋 보관 폴더를 선택하세요. 선택할 폴더: %@",
-                @"packs 自体ではなく、packs・extracted・modded を含むアセット保存フォルダーを選択してください。選択するフォルダー: %@"),source.URLByDeletingLastPathComponent.path];
+                @"packs 自体ではなく、packs・extracted・modded を含むアセット保存フォルダーを選択してください。選択するフォルダー: %@",@"請選取包含 packs、extracted 和 modded 的資源庫資料夾。請選取 %@"),source.URLByDeletingLastPathComponent.path];
             _error=ELAssetFolderError(message,source.path,nil); [self finish]; return;
         }
         NSString *bookmarkMode=nil;
         NSData *bookmark=_selectionKind==1 ? ELCreateAssetBookmark(source,&bookmarkMode,&error) : nil;
         if (_selectionKind==1 && (!bookmark || bookmark.length>262144)) {
             _error=ELAssetFolderError(ELButtonText(@"Could not save access to the selected asset folder.",
-                @"선택한 에셋 폴더의 접근 권한을 저장하지 못했습니다.",@"選択したアセットフォルダーへのアクセスを保存できませんでした。"),source.path,error); [self finish]; return;
+                @"선택한 에셋 폴더의 접근 권한을 저장하지 못했습니다.",@"選択したアセットフォルダーへのアクセスを保存できませんでした。",@"無法儲存所選資源資料夾的存取權。"),source.path,error); [self finish]; return;
         }
         _bookmark=bookmark; _bookmarkMode=bookmarkMode; _path=source.path; [self finish]; return;
     }
@@ -2321,12 +2753,16 @@ static ELDocumentTransaction *ELPendingDocument;
             NSURL *source=urls[i]; BOOL access=[source startAccessingSecurityScopedResource];
             NSString *folder=[root stringByAppendingPathComponent:[NSString stringWithFormat:@"%lu",(unsigned long)i]];
             NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
-            [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *readURL) {
+            NSError *coordinationError=nil;
+            [coordinator coordinateReadingItemAtURL:source options:0 error:&coordinationError byAccessor:^(NSURL *readURL) {
                 NSString *destination=[folder stringByAppendingPathComponent:readURL.lastPathComponent];
                 if ([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:&error] &&
                     [NSFileManager.defaultManager copyItemAtURL:readURL toURL:[NSURL fileURLWithPath:destination] error:&error]) [paths addObject:destination];
             }];
             if (access) [source stopAccessingSecurityScopedResource];
+            if (!error) error=coordinationError;
+            if (!error && paths.count!=i+1)
+                error=[NSError errorWithDomain:@"ElichikaDocument" code:7 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Could not copy all selected files. Select them again.",@"선택한 파일을 모두 복사하지 못했습니다. 다시 선택하세요.",@"選択したファイルをすべてコピーできませんでした。もう一度選択してください。",@"無法複製所有選取的檔案。請重新選取。")}];
         }
         if (error) [NSFileManager.defaultManager removeItemAtPath:root error:NULL];
         dispatch_async(dispatch_get_main_queue(),^{
@@ -2343,7 +2779,7 @@ static ELDocumentTransaction *ELPickOptions(NSArray *types, NSString *exportPath
         UIViewController *presenter=ElichikaHostPresenter();
         if (ELPendingDocument || !presenter || presenter.presentedViewController ||
             [presenter isKindOfClass:UIAlertController.class] || [presenter isKindOfClass:UIDocumentPickerViewController.class]) {
-            transaction.error=[NSError errorWithDomain:@"ElichikaDocument" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Another dialog is open. Close it and try again."}]; [transaction finish]; return;
+            transaction.error=[NSError errorWithDomain:@"ElichikaDocument" code:1 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Another dialog is open. Close it and try again.",@"다른 창을 닫고 다시 시도하세요.",@"別の画面を閉じてから、もう一度お試しください。",@"請關閉其他對話框後再試一次。")}]; [transaction finish]; return;
         }
         ELPendingDocument=transaction;
         UIDocumentPickerViewController *picker;
@@ -2360,16 +2796,16 @@ static ELDocumentTransaction *ELPickOptions(NSArray *types, NSString *exportPath
 }
 static ELDocumentTransaction *ELPick(NSArray *types, NSString *exportPath, BOOL multiple) { return ELPickOptions(types,exportPath,multiple,0); }
 static NSDictionary *ELChooseAssetDirectory(NSError **error) {
-    if (NSThread.isMainThread) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:@"Folder selection must run off the UI thread."}]; return nil; }
+    if (NSThread.isMainThread) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Folder selection must run off the UI thread.",@"지금은 폴더를 선택할 수 없습니다. 잠시 후 다시 시도하세요.",@"今はフォルダーを選択できません。しばらくしてからお試しください。",@"暫時無法選取資料夾。請稍後再試。")}]; return nil; }
     ELDocumentTransaction *transaction=ELPickOptions(@[@"public.folder"],nil,NO,1);
     if (error) *error=transaction.error;
     if (transaction.error || !transaction.path) return nil;
     NSString *message=ELButtonText(@"Use this folder directly as the asset library after reopening? Tools can read and save files here. Existing files are not moved. Ordinary file imports still make copies.",
-        @"앱을 다시 연 뒤 이 폴더를 에셋 보관함으로 직접 사용할까요? 도구가 이곳의 파일을 읽고 저장할 수 있습니다. 기존 파일은 옮기지 않으며 일반 파일 가져오기는 계속 복사본을 만듭니다.",
-        @"再起動後、このフォルダーを保存先として直接使用しますか？ツールがここで読み書きします。既存ファイルは移動せず、通常の読み込みはコピーを作ります。");
-    if (ELDocumentChoice(ELButtonText(@"Use external asset folder?",@"외부 에셋 폴더를 사용할까요?",@"外部フォルダーを使用しますか？"),message,
-        @[ELButtonText(@"Use folder directly",@"폴더 직접 사용",@"直接使用"),ELButtonText(@"Cancel",@"취소",@"キャンセル")])!=0) {
-        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Folder selection cancelled."}]; return nil;
+        @"앱을 다시 연 뒤 이 폴더를 에셋 보관 폴더로 직접 사용할까요? 도구가 이곳의 파일을 읽고 저장할 수 있습니다. 기존 파일은 옮기지 않으며 일반 파일 가져오기는 계속 복사본을 만듭니다.",
+        @"再起動後、このフォルダーをアセット保管フォルダとして直接使用しますか？ツールがここで読み書きします。既存ファイルは移動せず、通常の読み込みはコピーを作ります。",@"重新開啟 App 後，要直接使用這個資料夾作為資源庫嗎？工具可以在此讀取及儲存檔案。現有檔案會留在原處，一般匯入仍會建立副本。");
+    if (ELDocumentChoice(ELButtonText(@"Use external asset folder?",@"외부 에셋 폴더를 사용할까요?",@"外部フォルダーを使用しますか？",@"使用外部資源資料夾？"),message,
+        @[ELButtonText(@"Use folder directly",@"폴더 직접 사용",@"直接使用",@"直接使用資料夾"),ELButtonText(@"Cancel",@"취소",@"キャンセル",@"取消")])!=0) {
+        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Folder selection cancelled.",@"폴더 선택을 취소했습니다.",@"フォルダーの選択をキャンセルしました。",@"已取消選取資料夾。")}]; return nil;
     }
     NSString *selected=transaction.path.stringByStandardizingPath.stringByResolvingSymlinksInPath;
     NSError *validationError=nil;
@@ -2426,7 +2862,10 @@ static NSInteger ELDocumentChoice(NSString *title,NSString *message,NSArray<NSSt
             [alert addAction:[UIAlertAction actionWithTitle:choices[index] style:index==choices.count-1 ? UIAlertActionStyleCancel : UIAlertActionStyleDefault
                 handler:^(UIAlertAction *action){
                     (void)action; result=(NSInteger)index;
-                    [alert dismissViewControllerAnimated:YES completion:^{ dispatch_semaphore_signal(finished); }];
+                    // The caller waits without a limit. An alert drawn in the game window has nothing for UIKit to dismiss.
+                    void (^done)(void)=^{ dispatch_semaphore_signal(finished); };
+                    if (ELClientRunsOnMac()) ELClientAfterAlert(alert,done,0);
+                    else [alert dismissViewControllerAnimated:YES completion:done];
                 }]];
         }
         [presenter presentViewController:alert animated:YES completion:nil];
@@ -2437,50 +2876,56 @@ NSString *ElichikaHostImportDocument(NSArray<NSString *> *types,NSError **error)
     return ElichikaHostImportDocuments(types,NO,error).firstObject;
 }
 NSArray<NSString *> *ElichikaHostImportDocuments(NSArray<NSString *> *types,BOOL multiple,NSError **error) {
-    if (NSThread.isMainThread) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:@"Document selection must run off the UI thread."}]; return nil; }
-    if (types.count>32) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:4 userInfo:@{NSLocalizedDescriptionKey:@"Too many document types."}]; return nil; }
+    if (NSThread.isMainThread) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:3 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Document selection must run off the UI thread.",@"지금은 파일을 선택할 수 없습니다. 잠시 후 다시 시도하세요.",@"今はファイルを選択できません。しばらくしてからお試しください。",@"暫時無法選取檔案。請稍後再試。")}]; return nil; }
+    if (types.count>32) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:4 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Too many document types.",@"파일 형식이 너무 많습니다.",@"ファイル形式が多すぎます。",@"檔案類型過多。")}]; return nil; }
     for (id type in types) if (![type isKindOfClass:NSString.class] || [type length]>128 ||
         [type rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) {
-        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:4 userInfo:@{NSLocalizedDescriptionKey:@"Invalid document type."}]; return nil;
+        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:4 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Invalid document type.",@"지원하지 않는 파일 형식입니다.",@"対応していないファイル形式です。",@"不支援此檔案類型。")}]; return nil;
     }
     ELDocumentTransaction *transaction=ELPick(types,nil,multiple); if (error) *error=transaction.error; return transaction.paths;
 }
 BOOL ElichikaHostExportDocument(NSString *path,NSError **error) {
     if ([path rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0,1)]].location!=NSNotFound) {
-        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:5 userInfo:@{NSLocalizedDescriptionKey:@"Invalid export path."}]; return NO;
+        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:5 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Invalid export path.",@"내보낼 경로가 올바르지 않습니다.",@"書き出し先のパスが正しくありません。",@"匯出路徑無效。")}]; return NO;
     }
     NSString *resolved=path.stringByStandardizingPath.stringByResolvingSymlinksInPath;
     if (NSThread.isMainThread || !ElichikaHostWritablePath(resolved) || ![NSFileManager.defaultManager fileExistsAtPath:resolved]) {
-        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:5 userInfo:@{NSLocalizedDescriptionKey:@"Choose an existing file in app storage."}]; return NO;
+        if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:5 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Choose an existing file in app storage.",@"앱 저장 공간에 있는 파일을 선택하세요.",@"アプリ内に保存したファイルを選択してください。",@"請選取已儲存在 App 內的檔案。")}]; return NO;
     }
     BOOL directory=NO; [NSFileManager.defaultManager fileExistsAtPath:resolved isDirectory:&directory];
     if (!directory) {
-        NSInteger choice=ELDocumentChoice(ELButtonText(@"Save file",@"파일 저장",@"ファイルを保存"),resolved.lastPathComponent,
-            @[ELButtonText(@"Export a copy",@"복사본 내보내기",@"コピーを書き出す"),
-              ELButtonText(@"Replace an existing file…",@"기존 파일에 저장…",@"既存ファイルに保存…"),
-              ELButtonText(@"Cancel",@"취소",@"キャンセル")]);
-        if (choice<0 || choice==2) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Saving cancelled."}]; return NO; }
+        NSInteger choice=ELDocumentChoice(ELButtonText(@"Save file",@"파일 저장",@"ファイルを保存",@"儲存檔案"),resolved.lastPathComponent,
+            @[ELButtonText(@"Export a copy",@"복사본 내보내기",@"コピーを書き出す",@"匯出副本"),
+              ELButtonText(@"Replace an existing file…",@"기존 파일에 저장…",@"既存ファイルに保存…",@"取代現有檔案…"),
+              ELButtonText(@"Cancel",@"취소",@"キャンセル",@"取消")]);
+        if (choice<0 || choice==2) { if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Saving cancelled.",@"저장을 취소했습니다.",@"保存をキャンセルしました。",@"已取消儲存。")}]; return NO; }
         if (choice==1) {
             __attribute__((objc_precise_lifetime)) ELDocumentTransaction *selection=ELPickOptions(@[@"public.item"],nil,NO,2);
             if (selection.error || !selection.selectedURL) { if (error) *error=selection.error; return NO; }
-            NSString *message=[NSString stringWithFormat:ELButtonText(@"Replace %@ with %@? The existing file's contents will change.",@"%@ 파일을 %@ 내용으로 바꿀까요? 기존 파일의 내용이 변경됩니다.",@"%@を%@の内容で置き換えますか？既存の内容が変更されます。"),selection.selectedURL.lastPathComponent,resolved.lastPathComponent];
-            if (ELDocumentChoice(ELButtonText(@"Replace file?",@"파일을 바꿀까요?",@"ファイルを置き換えますか？"),message,
-                @[ELButtonText(@"Replace",@"바꾸기",@"置き換える"),ELButtonText(@"Cancel",@"취소",@"キャンセル")])!=0) {
-                if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Saving cancelled."}]; return NO;
+            NSString *message=[NSString stringWithFormat:ELButtonText(@"Replace %@ with %@? The existing file's contents will change.",@"%@ 파일을 %@ 내용으로 바꿀까요? 기존 파일의 내용이 변경됩니다.",@"%@を%@の内容で置き換えますか？既存の内容が変更されます。",@"要將 %@ 替換為 %@ 嗎？現有檔案的內容將會變更。"),selection.selectedURL.lastPathComponent,resolved.lastPathComponent];
+            if (ELDocumentChoice(ELButtonText(@"Replace file?",@"파일을 바꿀까요?",@"ファイルを置き換えますか？",@"取代檔案？"),message,
+                @[ELButtonText(@"Replace",@"바꾸기",@"置き換える",@"取代"),ELButtonText(@"Cancel",@"취소",@"キャンセル",@"取消")])!=0) {
+                if (error) *error=[NSError errorWithDomain:@"ElichikaDocument" code:2 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Saving cancelled.",@"저장을 취소했습니다.",@"保存をキャンセルしました。",@"已取消儲存。")}]; return NO;
             }
             NSURL *source=[NSURL fileURLWithPath:resolved];
             if ([source.path.stringByResolvingSymlinksInPath isEqual:selection.selectedURL.path.stringByResolvingSymlinksInPath]) return YES;
             NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil]; __block NSError *writeError=nil;
-            [coordinator coordinateReadingItemAtURL:source options:0 writingItemAtURL:selection.selectedURL options:NSFileCoordinatorWritingForReplacing error:&writeError
+            NSError *coordinationError=nil;
+            __block BOOL replaced=NO;
+            [coordinator coordinateReadingItemAtURL:source options:0 writingItemAtURL:selection.selectedURL options:NSFileCoordinatorWritingForReplacing error:&coordinationError
                 byAccessor:^(NSURL *readURL,NSURL *writeURL){
                     NSURL *replacement=[NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask
                         appropriateForURL:writeURL create:YES error:&writeError];
                     NSURL *temporary=[replacement URLByAppendingPathComponent:writeURL.lastPathComponent];
                     if (temporary && [NSFileManager.defaultManager copyItemAtURL:readURL toURL:temporary error:&writeError])
-                        [NSFileManager.defaultManager replaceItemAtURL:writeURL withItemAtURL:temporary backupItemName:nil options:0 resultingItemURL:nil error:&writeError];
+                        replaced=[NSFileManager.defaultManager replaceItemAtURL:writeURL withItemAtURL:temporary backupItemName:nil options:0 resultingItemURL:nil error:&writeError];
                     if (replacement) [NSFileManager.defaultManager removeItemAtURL:replacement error:NULL];
                 }];
-            if (error) *error=writeError; return !writeError;
+            NSError *failure=writeError ?: coordinationError;
+            if (!replaced && !failure)
+                failure=[NSError errorWithDomain:@"ElichikaDocument" code:8 userInfo:@{NSLocalizedDescriptionKey:ELButtonText(@"Could not replace the file. Try exporting a copy.",@"파일을 교체하지 못했습니다. 복사본 내보내기를 사용해 보세요.",@"ファイルを置き換えられませんでした。コピーを書き出してください。",@"無法取代檔案。請嘗試匯出副本。")}];
+            if (error) *error=failure;
+            return replaced && !failure;
         }
     }
     ELDocumentTransaction *transaction=ELPick(nil,resolved,NO); if (error) *error=transaction.error; return !transaction.error;

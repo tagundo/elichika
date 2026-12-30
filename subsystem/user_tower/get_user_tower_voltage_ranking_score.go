@@ -13,6 +13,7 @@ func GetUserTowerVoltageRankingScore(session *userdata.Session, towerId, floorNo
 	utils.CheckErr(err)
 	if !exists {
 		score = database.UserTowerVoltageRankingScore{
+			UserId:  session.UserId,
 			TowerId: towerId,
 			FloorNo: floorNo,
 			Voltage: 0,

@@ -230,8 +230,8 @@ def backup_database_files():
 
         # 백업 결과 보고
         print(f"\n=== Backup Complete ===")
-        print(f"Files backed up: {len(backed_up_files)}개")
-        print(f"Files missing: {len(missing_files)}개")
+        print(f"Files backed up: {len(backed_up_files)}")
+        print(f"Files missing: {len(missing_files)}")
         print(f"Backup location: {backup_folder}")
 
         if missing_files:

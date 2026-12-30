@@ -67,14 +67,14 @@ func birthdayLoginBonusHandler(mode string, session *userdata.Session, loginBonu
 		}
 
 		for _, content := range naviLoginBonus.LoginBonusRewards.Slice[0].LoginBonusContents.Slice {
-			user_present.AddPresent(session, client.PresentItem{
+			user_present.AddPresentWithDuration(session, client.PresentItem{
 				Content:          content,
 				PresentRouteType: enum.PresentRouteTypeLoginBonus,
 				PresentRouteId:   generic.NewNullable(int32(1000003)),
 				ParamServer: generic.NewNullable(client.LocalizedText{
 					DotUnderText: fmt.Sprintf("k.m_dic_member_name_%d birthday_login_bonus", member.Id),
 				}),
-			})
+			}, user_present.Duration30Days)
 		}
 
 		// choose the background and the costume

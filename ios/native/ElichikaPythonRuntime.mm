@@ -7,6 +7,7 @@
 #include <Python.h>
 #include <atomic>
 #include <cstring>
+#include <climits>
 
 static const NSUInteger ELJSONLimit = 1024 * 1024;
 static PyObject *ELRuntimeModule;
@@ -246,6 +247,37 @@ void ElichikaPythonStart(NSDictionary *configuration, ElichikaRuntimeReply compl
 void ElichikaPythonCall(NSString *method, ElichikaRuntimeReply completion) { ELInvoke(method,nil,nil,completion); }
 void ElichikaPythonCallWithArguments(NSString *method, NSDictionary *arguments, ElichikaRuntimeReply completion) {
     ELInvoke(method,nil,arguments,completion);
+}
+// Outside ELInvoke/ELReadReply so a ticket cannot be serialized into
+// application status or a WebKit message, even on an exception.
+void ElichikaPythonOfferHomeCostume(void (^completion)(int, NSData *)) {
+    [ELWorker() enqueue:^{
+        int peer=-1;
+        NSData *key=nil;
+        if (ELInterpreterOwned && ELPythonState && ELRuntimeModule) {
+            PyEval_RestoreThread(ELPythonState); ELPythonState=NULL;
+#if defined(SIFAS_MV_JP)
+            const char *region="jp";
+#else
+            const char *region="gl";
+#endif
+            PyObject *pair=PyObject_CallMethod(ELRuntimeModule,"_offer_home_costume","s",region);
+            if (pair && PyTuple_CheckExact(pair) && PyTuple_Size(pair)==2) {
+                PyObject *socket=PyTuple_GetItem(pair,0),*ticket=PyTuple_GetItem(pair,1);
+                if (socket && ticket && PyBytes_CheckExact(ticket) && PyBytes_Size(ticket)==32) {
+                    NSData *copy=[NSData dataWithBytes:PyBytes_AsString(ticket) length:32];
+                    PyObject *fd=copy?PyObject_CallMethod(socket,"detach",NULL):NULL;
+                    const long number=fd?PyLong_AsLong(fd):-1;
+                    if (number>=0 && number<=INT_MAX) { peer=(int)number;key=copy; }
+                    Py_XDECREF(fd);
+                }
+            }
+            Py_XDECREF(pair);
+            PyErr_Clear();
+            ELPythonState=PyEval_SaveThread();
+        }
+        dispatch_async(dispatch_get_main_queue(),^{ completion(peer,key); });
+    }];
 }
 void ElichikaPythonLifecycle(NSString *event) {
     if (!ELInterpreterOwned) return;

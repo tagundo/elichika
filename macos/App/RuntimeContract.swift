@@ -44,11 +44,16 @@ struct RuntimeState: Decodable, Equatable {
     var serverRunning = false
     var busy = false
     var prepared = false
+    var lanURLs: [String] = []
+    var connectionTip: String?
+    var homePreview = "idle"
+    var costumeRecovery = false
     var error: String?
     var progress: ProgressState?
     var server: ServerState?
     var management: ServerState?
     var console: ConsoleState?
+    var logFile: String?
 
     struct ProgressState: Decodable, Equatable {
         let stage: String?
@@ -102,6 +107,8 @@ struct RuntimeState: Decodable, Equatable {
         let literal = rawHost == "localhost" ? "127.0.0.1" : rawHost
         guard IPAddress.isLiteral(literal) else { return nil }
         let normalized = ["0.0.0.0", "localhost"].contains(rawHost) ? "127.0.0.1" : rawHost == "::" ? "::1" : literal
+        // The server refuses these pages to any peer that is not loopback.
+        guard normalized == "::1" || normalized.hasPrefix("127.") else { return nil }
         let host = normalized.contains(":") ? "[\(normalized)]" : normalized
         guard let url = URL(string: "http://\(host):\(port)" + path) else { return nil }
         // This capability comes only from the authenticated native control
@@ -116,6 +123,9 @@ struct RuntimeState: Decodable, Equatable {
         return WebUIEndpoint(url: url, localWebUIToken: localToken)
     }
 
+    /// Closing the window must not end these without telling the user.
+    var hasBackgroundWork: Bool { serverRunning || (prepared && busy) }
+
     var preparationPercent: Int? {
         guard phase == "preparing", !prepared else { return nil }
         return progress?.displayPercent
@@ -128,25 +138,33 @@ struct RuntimeState: Decodable, Equatable {
         let error: String?
         let httpReady: Bool?
         let localWebUIToken: String?
+        let autoStopMinutes: Int?
+        let autoStopMinutesLeft: Int?
         enum CodingKeys: String, CodingKey {
             case running, pid, url, status, error
             case httpReady = "http_ready", localWebUIToken = "local_webui_token"
+            case autoStopMinutes = "auto_stop_minutes", autoStopMinutesLeft = "auto_stop_minutes_left"
         }
     }
 
-    enum CodingKeys: String, CodingKey { case phase, busy, prepared, error, progress, server, management, console; case serverRunning = "server_running" }
+    enum CodingKeys: String, CodingKey { case phase, busy, prepared, error, progress, server, management, console; case lanURLs = "lan_urls", serverRunning = "server_running", logFile = "log_file", connectionTip = "connection_tip", costumeRecovery = "costume_recovery", homePreview = "home_preview" }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         phase = try c.decodeIfPresent(String.self, forKey: .phase) ?? "preparing"
         serverRunning = try c.decodeIfPresent(Bool.self, forKey: .serverRunning) ?? false
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
+        lanURLs = try c.decodeIfPresent([String].self, forKey: .lanURLs) ?? []
+        connectionTip = try c.decodeIfPresent(String.self, forKey: .connectionTip)
+        homePreview = try c.decodeIfPresent(String.self, forKey: .homePreview) ?? "idle"
+        costumeRecovery = try c.decodeIfPresent(Bool.self, forKey: .costumeRecovery) ?? false
         prepared = try c.decodeIfPresent(Bool.self, forKey: .prepared) ?? false
         error = try c.decodeIfPresent(String.self, forKey: .error)
         progress = try c.decodeIfPresent(ProgressState.self, forKey: .progress)
         server = try c.decodeIfPresent(ServerState.self, forKey: .server)
         management = try c.decodeIfPresent(ServerState.self, forKey: .management)
         console = try c.decodeIfPresent(ConsoleState.self, forKey: .console)
+        logFile = try c.decodeIfPresent(String.self, forKey: .logFile)
     }
 }
 
@@ -268,10 +286,10 @@ enum ConsoleArchiveScope: String, CaseIterable, Identifiable {
         case .all: return NativeText.value("All (GL + JP)", "전체 (GL + JP)", "すべて（GL + JP）", language: language)
         case .glAll: return NativeText.value("GL all", "GL 전체", "GL 全体", language: language)
         case .jpAll: return NativeText.value("JP all", "JP 전체", "JP 全体", language: language)
-        case .glAndroid: return "GL APK"
-        case .glIOS: return "GL iOS"
-        case .jpAndroid: return "JP APK"
-        case .jpIOS: return "JP iOS"
+        case .glAndroid: return "GL · Android"
+        case .glIOS: return "GL · iOS / PlayCover"
+        case .jpAndroid: return "JP · Android"
+        case .jpIOS: return "JP · iOS / PlayCover"
         }
     }
 }
@@ -283,19 +301,22 @@ enum ConsoleAction: String, Decodable, Identifiable {
     case cdnCacheToggle = "cdn_cache_toggle"
     case rebuildAssets = "rebuild_assets"
     case fixTrainingTrees = "fix_training_trees"
+    case resetProgress = "reset_progress"
+    var isReset: Bool { self == .resetProgress || self == .resetServer }
     case resetServer = "reset_server"
     var id: String { rawValue }
     var usesDownloadScope: Bool { self == .downloadArchiveProfile || self == .downloadPacks }
     func title(_ language: String) -> String {
         let values: (String, String, String)
         switch self {
-        case .downloadArchive: values = ("Download full archive scope…", "선택한 아카이브 범위 전체 받기…", "選択範囲のアーカイブをすべて取得…")
-        case .downloadArchiveProfile: values = ("Download missing files (archive.org)…", "누락분 받기 (archive.org)…", "不足ファイルを取得 (archive.org)…")
-        case .downloadPacks: values = ("Download missing…", "누락분 받기…", "不足分を取得…")
+        case .downloadArchive: values = ("Download everything in the chosen scope (archive.org)…", "고른 범위 전체 받기 (archive.org)…", "選んだ範囲をすべて取得 (archive.org)…")
+        case .downloadArchiveProfile: values = ("Download missing game files (archive.org)…", "누락 게임 파일 받기 (archive.org)…", "不足ゲームファイルを取得 (archive.org)…")
+        case .downloadPacks: values = ("Download missing game files (choose source)…", "누락 게임 파일 받기 (출처 선택)…", "不足ゲームファイルを取得（取得元を選択）…")
         case .cdnCacheToggle: values = ("CDN cache", "CDN 캐시", "CDNキャッシュ")
         case .rebuildAssets: values = ("Rebuild master data…", "마스터 데이터 재빌드…", "マスターデータ再構築…")
         case .fixTrainingTrees: values = ("Fix training trees…", "트레이닝 트리 복구…", "トレーニングツリー修復…")
-        case .resetServer: values = ("Reset server (remove mods)…", "서버 초기화 (모드 제거)…", "サーバー初期化（MOD削除）…")
+        case .resetProgress: values = ("Reset all account progress…", "모든 계정의 진행 상황 초기화…", "全アカウントの進行状況を初期化…")
+        case .resetServer: values = ("Reset server and accounts…", "서버·계정 초기화…", "サーバーとアカウントを初期化…")
         }
         return NativeText.value(values.0, values.1, values.2, language: language)
     }
@@ -317,6 +338,7 @@ enum ConsoleAction: String, Decodable, Identifiable {
             body["platform"] = (platform ?? .ios).rawValue
             body["language"] = (gameLanguage ?? .all).rawValue
         }
+        if self == .resetProgress { body["reset_confirmation"] = "RESET_PROGRESS_ONLY" }
         if self == .resetServer { body["reset_confirmation"] = "RESET_SERVER_AND_ACCOUNTS" }
         return body
     }
@@ -386,6 +408,55 @@ struct ServerNetworkConfig: Decodable, Equatable {
         guard IPAddress.isLiteral(local) else { return nil }
         let formatted = local.contains(":") ? "[\(local)]" : local
         return URL(string: "http://\(formatted):\(port)")
+    }
+}
+
+/// Which clients can reach the server. The port stays as it is.
+enum ListenScope: String, CaseIterable, Identifiable {
+    case thisMac, network, custom
+    var id: String { rawValue }
+
+    init(address: String) {
+        switch address.range(of: ":", options: .backwards).map({ String(address[..<$0.lowerBound]) }) {
+        case "127.0.0.1", "localhost", "[::1]": self = .thisMac
+        case "", "0.0.0.0", "[::]": self = .network
+        default: self = .custom
+        }
+    }
+
+    func address(replacing current: String) -> String {
+        let port = current.split(separator: ":").last.flatMap { Int($0) }.flatMap { (1...65535).contains($0) ? $0 : nil } ?? 8080
+        switch self {
+        case .thisMac: return "127.0.0.1:\(port)"
+        case .network: return "0.0.0.0:\(port)"
+        case .custom: return current
+        }
+    }
+}
+
+/// Which game data the server loads at its next start: config.json "locales".
+enum GameDataLanguage: String, CaseIterable, Identifiable {
+    case all = "ja,en,zh,ko", ja, en, ko, zh
+    var id: String { rawValue }
+    func title(_ language: String) -> String {
+        switch self {
+        case .all: return NativeText.value("All languages", "모든 언어", "すべての言語", language: language)
+        case .ja: return NativeText.value("Japanese", "일본어", "日本語", language: language)
+        case .en: return NativeText.value("English", "영어", "英語", language: language)
+        case .ko: return NativeText.value("Korean", "한국어", "韓国語", language: language)
+        case .zh: return NativeText.value("Chinese", "중국어", "中国語", language: language)
+        }
+    }
+}
+
+struct RuntimeSettings: Decodable {
+    let locales: String?
+}
+
+enum AutoStop {
+    static let range = 0...10_080
+    static func minutes(_ text: String) -> Int? {
+        Int(text.trimmingCharacters(in: .whitespaces)).flatMap { range.contains($0) ? $0 : nil }
     }
 }
 
@@ -615,11 +686,13 @@ enum NativeText {
     static func serviceMessage(_ source: String, language: String) -> String {
         switch source {
         case "SERVER_ADDRESS_INVALID":
-            return value(source, "서버 주소를 올바르게 입력하세요.", "サーバーアドレスを正しく入力してください。", language: language)
+            return value("Enter a valid server address.", "서버 주소를 올바르게 입력하세요.", "サーバーアドレスを正しく入力してください。", language: language)
+        case "AUTO_STOP_INVALID":
+            return value("Enter a whole number from 0 to 10080.", "0~10080 사이의 정수를 입력하세요.", "0〜10080の整数を入力してください。", language: language)
         case "CDN_URL_INVALID":
-            return value(source, "원본 CDN 주소를 올바르게 입력하세요.", "配信元CDNのアドレスを正しく入力してください。", language: language)
+            return value("Enter a valid original CDN address.", "원본 CDN 주소를 올바르게 입력하세요.", "配信元CDNのアドレスを正しく入力してください。", language: language)
         case "CONFIG_INVALID", "CONFIG_SYMLINK":
-            return value(source, "설정 파일을 사용할 수 없습니다. config.json을 확인하세요.", "設定ファイルを使用できません。config.jsonを確認してください。", language: language)
+            return value("The configuration file cannot be used. Check config.json.", "설정 파일을 사용할 수 없습니다. config.json을 확인하세요.", "設定ファイルを使用できません。config.jsonを確認してください。", language: language)
         case "Server files are not ready.":
             return value(source, "서버 파일이 아직 준비되지 않았습니다.", "サーバーファイルの準備ができていません。", language: language)
         case "Server files are being prepared.":

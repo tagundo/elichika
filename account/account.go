@@ -3,6 +3,7 @@ package account
 import (
 	"elichika/client"
 	"elichika/client/response"
+	"elichika/i18n"
 	"elichika/subsystem/user_content"
 	"elichika/userdata"
 	"elichika/utils"
@@ -31,32 +32,55 @@ func ExportLoginJson(session *userdata.Session) []byte {
 	return text
 }
 
-func ImportUserJson(ctx *gin.Context, loginJson []byte) string {
+// Replace the game data of the account with the one in the login data.
+// Nothing is changed if the file can't be used.
+// Return the response and the error, one of them is nil.
+func ImportUserJson(ctx *gin.Context, loginJson []byte) (*string, *string) {
+	return ImportUserJsonLocalized(ctx, loginJson, i18n.DefaultLanguage)
+}
+
+func ImportUserJsonLocalized(ctx *gin.Context, loginJson []byte, lang string) (*string, *string) {
+	t := func(text string) string { return i18n.T(lang, text) }
 	loginData := response.LoginResponse{}
 	loginData.UserModel = new(client.UserModel)
+	resp := new(string)
 
-	err := json.Unmarshal([]byte(loginJson), &loginData)
+	err := json.Unmarshal(loginJson, &loginData)
 	if err != nil {
-		if jsonErr, ok := err.(*json.SyntaxError); ok {
-			problemPart := loginJson[jsonErr.Offset-10 : jsonErr.Offset+10]
-			err = fmt.Errorf("%w ~ error near '%s' (offset %d)", err, problemPart, jsonErr.Offset)
-		}
+		*resp = t("Error: the file is not valid login data, nothing was changed.")
+		return nil, resp
 	}
-	utils.CheckErr(err)
+	// Any other .json is also read without an error, it just has none of the data.
+	// An account always has members and cards.
+	if (loginData.UserModel == nil) || (loginData.UserModel.UserMemberByMemberId.Size() == 0) ||
+		(loginData.UserModel.UserCardByCardId.Size() == 0) {
+		*resp = t("Error: the file doesn't contain the login data of an account, nothing was changed.")
+		return nil, resp
+	}
 
 	session := ctx.MustGet("session").(*userdata.Session)
+	session.DeleteUserGameData()
 	session.ImportLoginData(ctx, &loginData)
 
 	// insert training tree data to make training consistent
 	solver := TrainingTreeSolver{}
 	solver.LoadUserLogin(&loginData)
-	for i := range loginData.UserModel.UserCardByCardId.Map {
-		solver.SolveCard(session, *loginData.UserModel.UserCardByCardId.Map[i])
+	unknownCards := 0
+	for i, card := range loginData.UserModel.UserCardByCardId.Map {
+		if session.Gamedata.Card[i] == nil {
+			unknownCards++ // there is no training tree for this card, keep it as it is
+			continue
+		}
+		solver.SolveCard(session, *card)
 	}
 	// update term of use and stuff
 
 	// actually populate the tracking field so we can import items
 	user_content.PopulateGenericContentDiffFromUserModel(session)
 	session.Finalize()
-	return "Imported json data"
+	*resp = t("Imported json data")
+	if unknownCards > 0 {
+		*resp += "\n" + fmt.Sprintf(t("%d cards are not in the game data of this server."), unknownCards)
+	}
+	return resp, nil
 }

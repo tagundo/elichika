@@ -75,10 +75,12 @@ func liveTypeManualHandler(session *userdata.Session, req request.FinishLiveRequ
 	}
 
 	userLiveDeck := user_live_deck.GetUserLiveDeck(session, session.UserStatus.LatestLiveDeckId)
+	isCenterCard := map[int32]bool{} // the results of the cards do not tell their position in the deck
 	for position := 1; position <= 9; position++ {
 		cardMasterId := reflect.ValueOf(userLiveDeck).Field(1 + position).Interface().(generic.Nullable[int32]).Value
 		suitMasterId := reflect.ValueOf(userLiveDeck).Field(1 + position + 9).Interface().(generic.Nullable[int32]).Value
 		lastPlayDeck.CardWithSuitDict.Set(cardMasterId, suitMasterId)
+		isCenterCard[cardMasterId] = isCenter[int32(position-1)]
 	}
 	liveParties := user_live_party.GetUserLivePartiesWithDeckId(session, session.UserStatus.LatestLiveDeckId)
 	for _, liveParty := range liveParties {
@@ -236,7 +238,7 @@ func liveTypeManualHandler(session *userdata.Session, req request.FinishLiveRequ
 			// update card stat and member bond if cleared
 
 			addedLove := liveDifficulty.RewardBaseLovePoint
-			if isCenter[i] {
+			if isCenterCard[liveFinishCard.CardMasterId] {
 				addedLove += rewardCenterLovePoint
 			}
 
@@ -259,7 +261,7 @@ func liveTypeManualHandler(session *userdata.Session, req request.FinishLiveRequ
 		for _, i := range req.LiveScore.CardStatDict.OrderedKey {
 			liveFinishCard := req.LiveScore.CardStatDict.Map[i]
 			memberMasterId := gamedata.Card[liveFinishCard.CardMasterId].Member.Id
-			if memberRepresentativeCard[memberMasterId] != i {
+			if memberRepresentativeCard[memberMasterId] != liveFinishCard.CardMasterId {
 				continue
 			}
 			addedLove := user_member.AddMemberLovePoint(session, memberMasterId, memberLoveGained[memberMasterId])

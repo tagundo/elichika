@@ -5,6 +5,7 @@ clone_costume, with the interactive CLI under `if __name__ == "__main__"`), so
 we import and call the same functions the CLI uses - no subprocess, no stdin
 choreography, no duplicated listing query. Same shape as backup.py / restore.py.
 """
+import costume_prepare
 from adminui.serverctl import stop_server
 from adminui.tools.common import capture_stdout, ensure_repo_on_path
 
@@ -51,7 +52,7 @@ def run_costume_clone(job, params):
     if params.get("stop_server", True):
         stop_server(job.log)
 
-    with capture_stdout(job):
+    with costume_prepare.session(language=getattr(job, "lang", None)), capture_stdout(job):
         try:
             result = cc.clone_costumes(src_id, costume_id, targets, use_no_mask=(mask == "2"),
                 log=job.log, do_backup=bool(params.get("backup", True)),
@@ -65,8 +66,10 @@ def run_costume_clone(job, params):
     if result["status"] == "cancelled":
         return (f"costume clone cancelled after {completed}/{total} targets; "
                 "completed clones were retained. Restart the server to apply them.")
-    return (f"costume clone complete ({completed}/{total} targets); "
-            "restart the server to see the new costumes in-game")
+    from unity_platforms import sentence
+    return "\n".join(filter(None, [f"costume clone complete ({completed}/{total} targets); "
+                                    "restart the server to see the new costumes in-game",
+                                    sentence(result.get("notes", ()), getattr(job, "lang", None))]))
 
 
 def _log_results(job, result):

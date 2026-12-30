@@ -7,6 +7,7 @@ import (
 	"elichika/embedded"
 	_ "elichika/handler"
 	"elichika/log"
+	"elichika/requestlog"
 	"elichika/router"
 	_ "elichika/subsystem"
 	"elichika/userdata"
@@ -21,7 +22,7 @@ func init() {
 	userdata.Init()
 	gin.SetMode(gin.ReleaseMode)
 
-	r := gin.Default()
+	r := requestlog.Engine()
 	router.Router(r)
 	log.Println("server address: ", *config.Conf.ServerAddress)
 	log.Println("WebUI address: ", *config.Conf.ServerAddress+"/webui/...")

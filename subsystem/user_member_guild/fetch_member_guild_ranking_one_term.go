@@ -3,12 +3,16 @@ package user_member_guild
 import (
 	"elichika/client"
 	"elichika/userdata"
-	"elichika/utils"
 
 	"sort"
 )
 
 func FetchMemberGuildRankingOneTerm(session *userdata.Session, memberGuildId int32) client.MemberGuildRankingOneTerm {
+	totalPoints := getChannelTotalPoints(session, memberGuildId, memberGuildId)[memberGuildId]
+	return getMemberGuildRankingOneTerm(session, memberGuildId, totalPoints)
+}
+
+func getMemberGuildRankingOneTerm(session *userdata.Session, memberGuildId int32, totalPoints map[int32]int64) client.MemberGuildRankingOneTerm {
 	// TODO(cache)
 	// official server only return 10 of the top ranking unless it's the current one
 	// it's likely that this was done using a table for total point and a SELECT ORDER BY LIMIT sql
@@ -20,20 +24,15 @@ func FetchMemberGuildRankingOneTerm(session *userdata.Session, memberGuildId int
 		EndAt:         endAt,
 	}
 	for _, member := range session.Gamedata.Member {
-		cell := client.MemberGuildRankingOneTermCell{
+		ranking.Channels.Append(client.MemberGuildRankingOneTermCell{
 			MemberMasterId: member.Id,
-		}
-		totalPoint, err := session.Db.Table("u_member_guild").
-			Where("member_master_id = ? AND member_guild_id = ? AND total_point >= ?",
-				member.Id, memberGuildId, session.Gamedata.MemberGuildConstant.JoinConditionPoint).
-			OrderBy("total_point DESC").Limit(int(session.Gamedata.MemberGuildConstant.JoinConditionRank)).SumInt(
-			&client.UserMemberGuild{}, "total_point")
-		utils.CheckErr(err)
-		cell.TotalPoint = int32(totalPoint) / session.Gamedata.MemberGuildConstant.JoinConditionRank
-		ranking.Channels.Append(cell)
+			// the client shows the average of the counted players here
+			TotalPoint: int32(totalPoints[member.Id] / int64(session.Gamedata.MemberGuildConstant.JoinConditionRank)),
+		})
 	}
+	// channels can have the same average with a different total, the rewards are based on the total
 	sort.Slice(ranking.Channels.Slice, func(i, j int) bool {
-		return ranking.Channels.Slice[i].TotalPoint > ranking.Channels.Slice[j].TotalPoint
+		return totalPoints[ranking.Channels.Slice[i].MemberMasterId] > totalPoints[ranking.Channels.Slice[j].MemberMasterId]
 	})
 	// the client expect all the number to be present, so we can't handle tieing here
 	// this result is not reliable to decide who got what rank

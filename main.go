@@ -9,6 +9,7 @@ import (
 	"elichika/handler/asset"
 	"elichika/log"
 	"elichika/managementmode"
+	"elichika/requestlog"
 	"elichika/router"
 	"elichika/shutdown"
 	_ "elichika/subsystem"
@@ -17,6 +18,7 @@ import (
 	_ "elichika/webui"
 
 	"net"
+	"net/http"
 	"os"
 	"runtime"
 
@@ -130,7 +132,7 @@ func main() {
 		return
 	}
 
-	r := gin.Default()
+	r := requestlog.Engine()
 	router.Router(r)
 	log.Println("server address: ", *config.Conf.ServerAddress)
 	log.Println("WebUI address: ", *config.Conf.ServerAddress+"/webui/...")
@@ -142,7 +144,7 @@ func main() {
 		}
 		go clientdb.PruneClientDBCache()
 		go asset.SweepSIFACStageTempsAtStartup()
-		if err := r.RunListener(listener); err != nil {
+		if err := http.Serve(listener, webUIBoundary(r.Handler())); err != nil {
 			log.Panic(err)
 		}
 	}()

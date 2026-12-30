@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
-from common import ROOT, inventory, require, require_full_archive, run, sha256, source_identity, verify_file, write_json
+from common import REGIONS, ROOT, inventory, region_lock, require, require_full_archive, run, sha256, source_identity, verify_file, write_json
 from build_native import build_go, build_host
 from package_ipa import bundle_versions, codesign, merge_tree, package, validate_runtime
 
@@ -41,6 +41,7 @@ def main():
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--delivery', type=Path, required=True)
     parser.add_argument('--version')
+    parser.add_argument('--region', choices=REGIONS, default='GL', help='The game of a full candidate; JP is ios/build/inputs_jp.lock.json')
     parser.add_argument('--built-inputs', type=Path,
                         help='Full producer root containing device/simulator built-lock.json and codecs/')
     parser.add_argument('--reuse-official-payload', action='store_true',
@@ -51,7 +52,10 @@ def main():
                         help='Canonical Source 12 proof consumer; only experimental-package can accept this')
     parser.add_argument('--game-input', type=Path)
     parser.add_argument('--game-provenance', type=Path)
+    parser.add_argument('--sifac', type=Path, help='Folder written by ci/prepare_sifac.py --output')
     args = parser.parse_args()
+    if args.region != 'GL' and args.mode not in ('sdk-compile', 'full-candidate'):
+        parser.error('Only sdk-compile and full-candidate build for another game than GL')
     require(platform.system() == 'Darwin' and platform.machine() == 'arm64', 'Native ARM64 macOS/Xcode runner required')
     repo, work, evidence = args.repo.resolve(), args.work.resolve(), args.evidence.resolve()
     require(not work.exists() and not work.is_relative_to(repo), 'Fresh build directory outside checkout required')
@@ -59,6 +63,8 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     args.delivery.mkdir(parents=True, exist_ok=True)
     identity = source_identity(repo)
+    lock_file = repo / 'ios/build' / REGIONS[args.region]['lock']
+    input_lock = region_lock(repo, args.region)
     if os.environ.get('GITHUB_SHA'):
         require(identity['source_sha'] == os.environ['GITHUB_SHA'], 'Checkout differs from the exact workflow source SHA')
     environment = {'schema': 1, 'mode': args.mode, 'source': identity,
@@ -66,7 +72,7 @@ def main():
                    'xcode': run(['xcodebuild', '-version'], capture=True).strip(),
                    'sdk_device': run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'], capture=True).strip(),
                    'sdk_simulator': run(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], capture=True).strip(),
-                   'source_lock_sha256': sha256(repo / 'ios/build/inputs.lock.json'),
+                   'source_lock_sha256': sha256(lock_file),
                    'runtime_lock_sha256': sha256(repo / 'ios/runtime/runtime-lock.json'),
                    'workflow_run': os.environ.get('GITHUB_RUN_ID'), 'build_started_utc': build_started_utc.isoformat(),
                    'actual_phone_gameplay_verified': False}
@@ -97,7 +103,6 @@ def main():
     if args.game_input is not None or args.game_provenance is not None:
         require((experimental or full) and args.game_input is not None and args.game_provenance is not None,
                 'Early game input and provenance must be supplied together for a device build')
-        input_lock = json.loads((repo / 'ios/build/inputs.lock.json').read_text())
         verify_file(args.game_input, input_lock['game'])
         require(args.game_provenance.is_file() and not args.game_provenance.is_symlink()
                 and args.game_provenance.stat().st_size <= 65536, 'Bounded early game provenance required')
@@ -147,7 +152,8 @@ def main():
     if not tools_probe:
         native = work / 'device/ElichikaHost.framework'
         build_host(repo, 'iphoneos', runtimes['device'] / 'Frameworks/Python.framework', archives['device'],
-                   native, evidence / 'native-device.json', build_version=versions['canonical'], build_started_utc=build_started_utc)
+                   native, evidence / 'native-device.json', build_version=versions['canonical'], build_started_utc=build_started_utc,
+                   region=args.region)
     if not package_only:
         probe = work / 'simulator/ElichikaSimulatorProbe.app'
         build_host(repo, 'iphonesimulator', runtimes['simulator'] / 'Frameworks/Python.framework', archives['simulator'],
@@ -209,9 +215,9 @@ def main():
         local_input = []
         if full:
             restored = work / 'restored-sifas-input.ipa'
-            run(['bash', repo / 'sifas-client/scripts/fetch-build-input.sh', 'playcover', restored], cwd=repo)
+            run(['bash', repo / 'sifas-client/scripts/fetch-build-input.sh', 'playcover' if args.region == 'GL' else 'playcover-jp', restored], cwd=repo)
             local_input = ['--local-ipa', restored]
-        run([sys.executable, '-B', repo / 'ios/build/fetch_game.py', '--output', source,
+        run([sys.executable, '-B', repo / 'ios/build/fetch_game.py', '--lock', lock_file, '--output', source,
              '--report', evidence / 'game-input-provenance.json', *local_input], cwd=repo)
         environment['game_input_provenance'] = json.loads((evidence / 'game-input-provenance.json').read_text())
     if experimental:
@@ -219,16 +225,17 @@ def main():
         output = args.delivery / ('Elichika-SIFAS-GL-' + versions['canonical'] + '-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE.ipa')
         receipt = package_experimental(source, runtimes['device'], native, payload, output, work / 'ipa-stage',
                       evidence / 'IPA-build.json', simulator_report=simulator_report,
-                      lock=json.loads((repo / 'ios/build/inputs.lock.json').read_text()),
+                      lock=input_lock,
                       version=versions['canonical'], repo=repo,
                       payload_consumption=environment.get('official_payload_consumption'),
-                      simulator_consumption=simulator_consumption, require_parity_ui=parity, build_started_utc=build_started_utc)
+                      simulator_consumption=simulator_consumption, require_parity_ui=parity, build_started_utc=build_started_utc,
+                      sifac=args.sifac)
     else:
-        output = args.delivery / ('Elichika-SIFAS-GL-' + versions['canonical'] + '-UNTESTED-iPhone-iPad.ipa')
+        output = args.delivery / (f'Elichika-SIFAS-{args.region}-' + versions['canonical'] + '-UNTESTED-iPhone-iPad.ipa')
         receipt = package(source, runtimes['device'], native, payload, output, work / 'ipa-stage',
-                          evidence / 'IPA-build.json', lock=json.loads((repo / 'ios/build/inputs.lock.json').read_text()),
+                          evidence / 'IPA-build.json', lock=input_lock,
                           version=versions['canonical'], repo=repo, simulator_report=simulator_report,
-                          build_started_utc=build_started_utc)
+                          build_started_utc=build_started_utc, sifac=args.sifac)
     (args.delivery / 'SHA256SUMS').write_text(receipt['IPA']['sha256'] + '  ' + output.name + '\n')
     write_json(args.delivery / 'candidate-manifest.json', receipt)
     result_status = ('PASS_FRESH_PARITY_DEVICE_AND_SIMULATOR_GATES_PENDING_MAC' if parity else

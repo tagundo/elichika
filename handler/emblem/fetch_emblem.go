@@ -5,6 +5,7 @@ import (
 	"elichika/client/response"
 	"elichika/handler/common"
 	"elichika/router"
+	"elichika/subsystem/user_emblem"
 	"elichika/userdata"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +31,14 @@ func fetchEmblem(ctx *gin.Context) {
 			emblem.IsNew = false
 		}
 	}
+
+	// Only the flags changed, but the finalizer writes every title that is in the user model, and there are thousands.
+	// So clear the flags with one statement, and put the titles back for the response after finalizing.
+	emblems := session.UserModel.UserEmblemByEmblemId
+	session.UserModel.UserEmblemByEmblemId.Clear()
+	user_emblem.ClearEmblemNewFlags(session)
+	session.Finalize()
+	session.UserModel.UserEmblemByEmblemId = emblems
 
 	common.JsonResponse(ctx, &resp)
 }

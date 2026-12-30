@@ -57,6 +57,37 @@ internal class ConsoleLogBuffer(private val maximum: Int) {
 }
 
 /**
+ * The console and its file are made to be shared, so no line may carry an account number
+ * or a password. The server already leaves them out; this also covers other sources, and
+ * log files that older versions wrote.
+ */
+internal object LogPrivacy {
+    private val account = Regex("([?&](?:u|user_id)=)[^&\\s\"*]+")
+    private val password = Regex("(AdminPassword\\s*:).*")
+    private val reset = Regex("(reset_accounts: account )[0-9]+(?= was)")
+    private val lesson = Regex("(skill guide compatibility: (?:fresh|legacy) result user=)[0-9]+")
+    /** Go prints raw call arguments in a crash; one of them is often the account number. */
+    private val arguments = Regex("(?m)^([^\\s\\[].*)\\([^()\\n]*0x[^()\\n]*\\)$")
+
+    fun clean(text: String): String {
+        var result = text
+        if ("u=" in result || "user_id=" in result) result = account.replace(result, "$1*")
+        if ("AdminPassword" in result) result = password.replace(result, "$1 [redacted]")
+        if ("reset_accounts:" in result) result = reset.replace(result, "$1*")
+        if ("result user=" in result) result = lesson.replace(result, "$1*")
+        if ("0x" in result) result = arguments.replace(result, "$1(...)")
+        return result
+    }
+
+    /** Worker only. Rewrites a log from an older version once; a clean one is left alone. */
+    fun cleanFile(file: File) {
+        val old = file.readText()
+        val new = clean(old)
+        if (new != old) file.writeText(new)
+    }
+}
+
+/**
  * Tiny in-process event bus connecting the foreground service / process runners
  * to the Activity, without the ceremony of a bound service. The service appends
  * log lines and flips the running flag; the Activity registers a listener while
@@ -155,7 +186,8 @@ object Bus {
         }
     }
 
-    fun log(line: String) {
+    fun log(value: String) {
+        val line = LogPrivacy.clean(value)
         val text = if (line.endsWith("\n")) line else line + "\n"
         var warning: String? = null
         synchronized(buffer) {
@@ -252,6 +284,7 @@ object Bus {
                 val file = batch.target
                 file.parentFile?.mkdirs()
                 if (file.exists() && file.length() > 2_000_000L) file.writeText("") // existing session rotation
+                else if (file.exists()) runCatching { LogPrivacy.cleanFile(file) }
                 logWriter = BufferedWriter(FileWriter(file, true))
                 logWriter!!.write("\n==== session " + System.currentTimeMillis() + " ====\n")
             }

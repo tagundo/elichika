@@ -86,8 +86,8 @@ def options(params=None):
         except (ValueError, OSError, sqlite3.Error):
             continue  # this region's catalogs cannot be read: the other region's songs are still listed
         for song in songs:
-            if song.get("source") == "pack":
-                continue  # listed above
+            if song.get("source") in ("pack", "sifac"):
+                continue  # listed above, or removed with the SIFAC tools
             out.append({"value": f"studio:{region}:{song['liveId']}", "kind": "studio",
                         "label": _label([song["title"], f"{region.upper()} {song['liveId']}",
                                          i18n.tr("made in MV Studio", lang)])})

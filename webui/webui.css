@@ -72,9 +72,13 @@ input[type=text],
 input[type=number],
 input[type=password],
 input[type=time],
+input[type=url],
+input[type=search],
+input:not([type]),
 select,
 textarea {
   width: 100%;
+  min-height: 44px; /* a finger needs 44px */
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -83,9 +87,22 @@ textarea {
 }
 
 input[type=checkbox] {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  margin: 10px 8px 10px 0;
   vertical-align: middle;
+}
+
+input[type=file] {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 0;
+}
+
+summary {
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
 }
 
 input[type=button],
@@ -93,6 +110,7 @@ input[type=reset],
 input[type=submit],
 button {
   display: inline-block;
+  min-height: 44px;
   margin: 6px 6px 6px 0;
   padding: 11px 18px;
   border: 0;

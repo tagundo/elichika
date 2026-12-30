@@ -24,6 +24,7 @@ func TrackClearVoltage(session *userdata.Session, liveDifficulty *gamedata.LiveD
 	if !added {
 		return
 	}
+	session.MarkRankingChanged()
 	GetVoltageRanking(session.Db, eventMining.EventId).Update(session.UserId, summary.TotalScore())
 	// added, replace the score
 	if replacedScore.Score > 0 {

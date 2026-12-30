@@ -21,10 +21,19 @@ migrations); Termux/desktop installs can run it manually from the elichika
 directory:
 
     python3 bin/fix_outfit_order.py
+
+The server writes into the GL database the SHA-256 of the JP database whose
+content it imported. This script changes both databases in the same way, so an
+import that was complete before stays complete: the marker then names the JP
+database as it is now. The payload installers refuse any other marker.
 """
+from contextlib import closing
+import hashlib
+from pathlib import Path
 import sqlite3
 
 LAUNCH_SUIT = 100011001
+GL, JP = "assets/db/gl/masterdata.db", "assets/db/jp/masterdata.db"
 
 def fix(path):
     con = sqlite3.connect(path)
@@ -43,9 +52,28 @@ def fix(path):
     finally:
         con.close()
 
-if __name__ == "__main__":
-    for p in ("assets/db/gl/masterdata.db", "assets/db/jp/masterdata.db"):
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest() if Path(path).is_file() else ""
+
+def keep_import(before, after):
+    """Let GL's marker of the JP database *before* name the same database *after*."""
+    with closing(sqlite3.connect(Path(GL).resolve().as_uri() + "?mode=rw", uri=True)) as con, con:
+        if con.execute("UPDATE elichika_jp_global_merge SET source_sha = ? WHERE source_sha = ?", (after, before)).rowcount:
+            print(f"{GL}: its JP import names the reordered {JP}")
+
+def main():
+    imported = digest(JP)
+    for p in (GL, JP):
         try:
             fix(p)
         except sqlite3.Error as exc:
             print(f"{p}: skipped ({exc})")
+    current = digest(JP)
+    if current != imported:
+        try:
+            keep_import(imported, current)
+        except sqlite3.Error as exc:
+            print(f"{GL}: no JP import to keep ({exc})")
+
+if __name__ == "__main__":
+    main()

@@ -22,7 +22,7 @@ func friendRanking(session *userdata.Session, condition int32, rankingOrder gene
 		})
 	}
 	sort.Slice(resp.LoveRankingData.Slice, func(i, j int) bool {
-		return resp.LoveRankingData.Slice[i].LovePoint < resp.LoveRankingData.Slice[j].LovePoint
+		return resp.LoveRankingData.Slice[i].LovePoint > resp.LoveRankingData.Slice[j].LovePoint
 	})
 	for i := range resp.LoveRankingData.Slice {
 		if (i == 0) || (resp.LoveRankingData.Slice[i].LovePoint != resp.LoveRankingData.Slice[i-1].LovePoint) {

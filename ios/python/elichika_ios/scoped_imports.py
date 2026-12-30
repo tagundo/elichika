@@ -9,6 +9,7 @@ import functools
 import glob
 import importlib.abc
 import importlib.machinery
+import inspect
 import io
 import os
 from pathlib import Path
@@ -28,11 +29,11 @@ def _module(original, **overrides):
 
 
 class ScopedImports(importlib.abc.MetaPathFinder):
-    def __init__(self, source_root, data_root, library_root, language="en"):
+    def __init__(self, source_root, data_root, library_root, language="en", region=None):
         self.source_root = Path(source_root).resolve(strict=True)
         self.data_root = Path(data_root).resolve(strict=True)
         self.library_root = Path(library_root).resolve(strict=True)
-        self.language = language
+        self.language, self.region = language, region
         self.facades = self._facades()
 
     def path(self, value):
@@ -69,6 +70,8 @@ class ScopedImports(importlib.abc.MetaPathFinder):
         local_environment.update(SUKUSTA_DIR=str(self.library_root),
                                  SUKUSTA_BACKUP_ROOT=str(self.library_root / "backup"),
                                  SIFAS_LANG=self.language, SUKUSTA_PICKER_MODE="cli")
+        if self.region == "jp":      # the panels open with the Japanese game
+            local_environment["ELICHIKA_GAME_REGION"] = self.region
         os_overrides = {"environ": local_environment, "getenv": local_environment.get,
                         "getcwd": lambda: str(self.data_root), "getcwdb": lambda: os.fsencode(self.data_root),
                         "chdir": forbidden, "putenv": forbidden, "unsetenv": forbidden,
@@ -166,10 +169,19 @@ class ScopedImports(importlib.abc.MetaPathFinder):
             return sqlite3.connect(database, *args, **kwargs)
 
         def temporary(callback):
+            # tempfile uses the process cwd internally. Anchor explicit work
+            # directories just like makedirs(), including positional dir.
+            signature = inspect.signature(callback)
             @functools.wraps(callback)
             def create(*args, **kwargs):
-                kwargs.setdefault("dir", str(self.data_root / ".tmp"))
-                return callback(*args, **kwargs)
+                bound = signature.bind(*args, **kwargs)
+                directory = bound.arguments.get("dir")
+                if directory is None:
+                    directory = str(self.data_root / ".tmp")
+                    if any(isinstance(bound.arguments.get(k), bytes) for k in ("prefix", "suffix")):
+                        directory = os.fsencode(directory)
+                bound.arguments["dir"] = self.path(directory)
+                return callback(*bound.args, **bound.kwargs)
             return create
 
         import pathlib

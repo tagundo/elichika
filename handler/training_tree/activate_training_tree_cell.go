@@ -21,7 +21,7 @@ func activateTrainingTreeCell(ctx *gin.Context) {
 
 	session := ctx.MustGet("session").(*userdata.Session)
 
-	user_training_tree.ActivateTrainingTreeCells(session, req.CardMasterId, req.CellMasterIds.Slice)
+	user_training_tree.ActivateTrainingTreeCellsWithPayType(session, req.CardMasterId, req.CellMasterIds.Slice, req.PayType)
 
 	session.Finalize()
 	common.JsonResponse(ctx, &response.ActivateTrainingTreeCellResponse{

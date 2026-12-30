@@ -130,16 +130,8 @@ class PortableLibraryTests(unittest.TestCase):
         self.assertFalse((self.home / "storage").exists())
 
     def test_costume_cache_follows_managed_library_and_explicit_config(self):
-        # Execute the production function without running the interactive full
-        # installer or needing copyrighted game databases.
-        file = ROOT / "costume_addon_installer.py"
-        tree = ast.parse(file.read_text(encoding="utf-8"))
-        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                        and node.name == "_pack_output_dir")
-        namespace = {"os": os, "json": json, "is_termux": paths.is_termux,
-                     "configured_root": paths.configured_root, "library_path": paths.library_path}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(file), "exec"), namespace)
-        output = namespace["_pack_output_dir"]
+        # The one folder of every installer.
+        from addon_store import pack_folder as output
         self.assertEqual(output(), "static/")
         os.environ["SUKUSTA_DIR"] = str(self.library)
         self.assertEqual(output(), str(self.library / "packs") + "/")
@@ -150,6 +142,19 @@ class PortableLibraryTests(unittest.TestCase):
         os.environ.pop("SUKUSTA_DIR")
         os.environ["PREFIX"] = "/data/data/com.termux/files/usr"
         self.assertEqual(output(), str(self.home / "storage/downloads/sukusta/packs") + "/")
+
+    def test_a_pack_of_a_pc_is_found_in_the_folder_of_the_server_too(self):
+        # There, costumes from ZIPs go into static/, but clones and those with a record into cdn_cache_dir, as downloads do.
+        import costume_installed
+        folder = self.root / "own packs"
+        folder.mkdir()
+        (folder / "clone").write_bytes(b"pack")
+        self.assertIsNone(costume_installed.find("clone"))
+        Path("config.json").write_text(json.dumps({"cdn_cache_dir": str(folder)}))
+        self.assertEqual(costume_installed.find("clone"), str(folder / "clone"))
+        Path("static/assets").mkdir(parents=True)
+        Path("static/assets/song").write_bytes(b"pack")
+        self.assertEqual(costume_installed.find("song"), "static/assets/song")
 
 
 if __name__ == "__main__":

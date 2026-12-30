@@ -14,6 +14,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
+from build_standalone_mv import standalone_info
 from common import safe_name, stream_copy, verify_file
 from fetch_game import fetch
 from package_ipa import bundle_versions, intended_app_info, zip_inventory
@@ -140,6 +141,27 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn('management', result['NSLocalNetworkUsageDescription'])
         self.assertNotIn('NSBonjourServices', result)
         self.assertEqual(result['ElichikaUnifiedBuildVersion'], '2026.11.16.1')
+
+    def test_both_products_explain_saving_an_mp4_to_photos(self):
+        original = {'MinimumOSVersion': '12.0', 'CFBundleIdentifier': 'com.klab.lovelive.allstars.global',
+                    'NSPhotoLibraryUsageDescription': "Save the Application's screenshot."}
+        for result in (intended_app_info(original, {'canonical': '2026.11.16.1', 'CFBundleVersion': '2611.16.1'}),
+                       standalone_info(original, '2026.11.16.1')):
+            self.assertIn('saving to Photos', result['NSPhotoLibraryAddUsageDescription'])
+            self.assertEqual(result['NSPhotoLibraryUsageDescription'], original['NSPhotoLibraryUsageDescription'])
+
+    def test_playcover_keeps_both_products_side_by_side(self):
+        original = {'MinimumOSVersion': '12.0', 'CFBundleIdentifier': 'com.klab.lovelive.allstars.global',
+                    'CFBundleName': 'global', 'CFBundleDisplayName': 'Love Live! Local gl'}
+        unified = intended_app_info(original, {'canonical': '2026.11.16.1', 'CFBundleVersion': '2611.16.1'})
+        standalone = standalone_info(original, '2026.11.16.1')
+        # PlayCover stores an app under its identifier and makes its alias from the display name.
+        for name in ('CFBundleIdentifier', 'CFBundleDisplayName'):
+            self.assertNotEqual(unified[name], standalone[name])
+        # Existing installs of the unified app keep their data, and llas-patcher.dylib
+        # treats every identifier without this beginning as the Japanese game.
+        self.assertEqual(unified['CFBundleIdentifier'], original['CFBundleIdentifier'])
+        self.assertTrue(standalone['CFBundleIdentifier'].startswith(original['CFBundleIdentifier'] + '.'))
 
     def test_archive_paths_reject_traversal_and_noncanonical_entries(self):
         for value in ('/tmp/a', '../a', 'a/../b', 'a//b', './a', 'a\\b', 'a/./b'):

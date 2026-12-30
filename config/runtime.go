@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type RuntimeConfig struct {
@@ -23,10 +24,11 @@ type RuntimeConfig struct {
 	AdminPassword            *string `json:"admin_password" of_label:"Admin password" of_type:"password"`
 	TapBondGain              *int32  `json:"tap_bond_gain" of_label:"Partner tap bond reward" of_attrs:"min=\"0\" max=\"20000000\""`
 	AutoJudgeType            *int32  `json:"auto_judge_type" of_type:"select" of_options:"None\n1\nMiss\n10\nBad\n12\nGood\n14\nGreat\n20\nPerfect\n30" of_label:"Autoplay judge type"`
-	Tutorial                 *bool   `json:"tutorial" of_label:"Enable tutorial"`                                                          // true enables the main tutorial and first-use guides; false completes them at login
+	Tutorial                 *bool   `json:"tutorial" of_label:"Enable tutorial"` // true enables the main tutorial and first-use guides; false completes them at login
+	DisableLoginBonus        *bool   `json:"disable_login_bonus" of_label:"Disable login bonus rewards and animations"`
 	LoginBonusSecond         *int32  `json:"login_bonus_second" of_type:"time" of_label:"Login bonus reset time"`                          // the second from mid-night till login bonus
-	TimeZone                 *string `json:"timezone" of_label:"Timezone (from tz database)"`                                              // https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
-	DefaultContentAmount     *int32  `json:"default_content_amount" of_label:"Default item count" of_attrs:"min=\"0\" max=\"1000000000\""` // the amount of items to give an user if they don't have that item
+	TimeZone                 *string `json:"timezone" of_label:"Timezone (from tz database, empty = the timezone of this device)"`         // https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+	DefaultContentAmount     *int32  `json:"default_content_amount" of_label:"Default item count" of_attrs:"min=\"0\" max=\"1073741823\""` // the amount of items to give an user if they don't have that item
 	MissionMultiplier        *int32  `json:"mission_multiplier" of_label:"Mission progress multiplier" of_attrs:"min=\"0\" max=\"10000\""` // multiply the progress of missions. Only work for do "x" of things, not for "get x different thing or reach x level"
 	ResourceConfigType       *string `json:"resource_config_type" of_type:"select" of_options:"Original\noriginal\nComfortable\ncomfortable\nFree\nfree" of_label:"Resource config"`
 	EventAutoSchedulerPeriod *string `json:"event_auto_scheduler_period" of_type:"select" of_options:"Disabled\ndisabled\nonce per day\n1_day\nonce per week\n7_days" of_label:"Event frequency"`
@@ -99,6 +101,7 @@ func defaultConfigs() *RuntimeConfig {
 		TapBondGain:              new(int32),
 		AutoJudgeType:            new(int32),
 		Tutorial:                 new(bool),
+		DisableLoginBonus:        new(bool),
 		LoginBonusSecond:         new(int32),
 		TimeZone:                 new(string),
 		DefaultContentAmount:     new(int32),
@@ -158,7 +161,7 @@ func Load(p string) *RuntimeConfig {
 			changed = true
 		}
 		if !runtimeinit.InProcess {
-			log.Println(reflect.TypeOf(c).Field(i).Name, ": ", f.Elem())
+			log.Println(reflect.TypeOf(c).Field(i).Name, ": ", loggedValue(reflect.TypeOf(c).Field(i), f.Elem()))
 		}
 	}
 	if *c.CdnServer == "https://llsifas.catfolk.party/static/" {
@@ -194,6 +197,16 @@ func Load(p string) *RuntimeConfig {
 		*c.ResourceConfigType = *d.ResourceConfigType
 		changed = true
 	}
+	if !oneOf(*c.EventAutoSchedulerPeriod, "disabled", "1_day", "7_days") {
+		log.Println("Invalid event_auto_scheduler_period", *c.EventAutoSchedulerPeriod, "- falling back to", *d.EventAutoSchedulerPeriod)
+		*c.EventAutoSchedulerPeriod = *d.EventAutoSchedulerPeriod
+		changed = true
+	}
+	if _, err := time.LoadLocation(*c.TimeZone); err != nil {
+		log.Println("Invalid timezone", *c.TimeZone, "- falling back to the timezone of this device")
+		*c.TimeZone = *d.TimeZone
+		changed = true
+	}
 	if changed {
 		// persist any newly-added fields (e.g. cdn_cache) back to config.json so the file always
 		// reflects the current schema. without this, options added in an update never appear in an
@@ -201,6 +214,17 @@ func Load(p string) *RuntimeConfig {
 		c.Save(p)
 	}
 	return &c
+}
+
+// loggedValue keeps passwords out of the start-up log, which players share in reports.
+func loggedValue(field reflect.StructField, value reflect.Value) any {
+	if field.Tag.Get("of_type") != "password" {
+		return value
+	}
+	if value.String() == "" {
+		return "[empty]"
+	}
+	return "[set]"
 }
 
 func (c *RuntimeConfig) Save(p string) error {

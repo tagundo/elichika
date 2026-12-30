@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "modtools"))
 sys.path.insert(0, str(ROOT / "macos/runtime"))
-from elichika_macos import AuthorizedPaths, secure_ui_handler
+from elichika_macos import AuthorizedPaths, library_listing, secure_ui_handler
 TEXTURE_INTEGRATION_AVAILABLE = all(importlib.util.find_spec(name) for name in
                                     ("PIL", "UnityPy", "numpy"))
 if TEXTURE_INTEGRATION_AVAILABLE:
@@ -61,6 +61,17 @@ class MacTextureIOTests(unittest.TestCase):
                         patch.object(filebrowser, "is_within_allowed", self.paths.allows)):
             context.start()
             self.addCleanup(context.stop)
+
+    def test_the_file_list_opens_in_the_library(self):
+        (self.library / "modded").mkdir()
+        (self.library / "costume.zip").write_bytes(b"PK")
+        with patch.object(filebrowser, "allowed_roots", self.paths.roots), \
+                patch.object(filebrowser, "list_dir", library_listing(filebrowser.list_dir, self.library)):
+            for query, names in (("", {"modded", "costume.zip"}), ("?dirs=1", {"modded"}), ("?kinds=1&path=" + str(self.library), {"modded", "costume.zip"})):
+                status, body = self.request("/api/fs/list" + query, method="GET")[:2]
+                self.assertEqual(status, 200, body)
+                found = json.loads(body) if isinstance(body, (bytes, str)) else body
+                self.assertEqual((found["path"], {row["name"] for row in found["entries"]}), (str(self.library), names))
 
     def request(self, path, value=None, *, headers=None, method="POST", declared=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=20)
@@ -303,11 +314,17 @@ class MacTextureIOTests(unittest.TestCase):
                   "/api/viewer/edit/restore": 64 * 1024 * 1024,
                   "/api/viewer/mesh/export": 32 * 1024 * 1024,
                   "/api/viewer/mesh/uv-move": 32 * 1024 * 1024,
+                  "/api/viewer/mesh/uv-plan": 2 * 1024 * 1024,
+                  "/api/viewer/fbx/inspect": 32 * 1024 * 1024,
+                  "/api/viewer/fbx/export": 32 * 1024 * 1024,
+                  "/api/viewer/fbx/import": 32 * 1024 * 1024,
+                  "/api/viewer/session/store": 64 * 1024 * 1024,
+                  "/api/viewer/session/write": 32 * 1024 * 1024,
                   "/api/viewer/transplant/run": 32 * 1024 * 1024,
                   "/api/viewer/thumbnail/plan": 16 * 1024 * 1024,
                   "/api/viewer/thumbnail/render": 4 * 1024 * 1024,
                   "/api/viewer/edit/install": 1024 * 1024,
-                  "/api/viewer/thumbnail/model": 1024 * 1024,
+                  "/api/viewer/thumbnail/model": 4 * 1024 * 1024,
                   "/api/jobs/run": 1024 * 1024,
                   "/api/texture/editor/project/open": 1024 * 1024}
         for path, limit in limits.items():

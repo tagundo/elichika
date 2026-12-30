@@ -15,7 +15,25 @@ static void centre(Rect bounds, Insets safe, double x, double y) {
     assert(point.x == x && point.y == y);
 }
 
+static void area(Rect bounds, Insets safe, long points, Rect expected) {
+    const Rect found = holdArea(bounds, safe, points);
+    assert(found.x == expected.x && found.y == expected.y && found.width == expected.width && found.height == expected.height);
+    if (!points || !found.width) return;
+    // The shown square is the one that counts.
+    const double right = found.x + found.width, bottom = found.y + found.height;
+    assert(insideCorner(bounds, safe, {found.x, found.y}, double(points)));
+    assert(insideCorner(bounds, safe, {right, bottom}, double(points)));
+    assert(!insideCorner(bounds, safe, {found.x - 1, found.y}, double(points)));
+    assert(!insideCorner(bounds, safe, {found.x, bottom + 1}, double(points)));
+}
+
 int main() {
+    area({0, 0, 1280, 720}, {0, 0}, 0, {1182, 8, 90, 44});
+    area({0, 0, 844, 390}, {0, 47}, 0, {699, 8, 90, 44});
+    area({0, 0, 844, 390}, {0, 47}, 64, {733, 0, 64, 64});
+    area({10, 20, 1024, 768}, {24, 0}, 160, {874, 44, 160, 160});
+    area({0, 0, 60, 30}, {0, 0}, 160, {0, 0, 60, 30});
+    area({0, 0, 0, 720}, {0, 0}, 64, {0, 0, 0, 0});
     // Accepted by the original filter; its area is [left, right) x [top, bottom).
     centre({0, 0, 1280, 720}, {0, 0}, 1227, 30);       // [1182, 1272) x [8, 52)
     centre({0, 0, 844, 390}, {0, 47}, 744, 30);        // [699, 789) x [8, 52)

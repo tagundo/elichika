@@ -119,7 +119,13 @@ func updateClientDbWithCatalogs(baseDir string, masterdataRefs []string, workerL
 		preparedDir, err := os.MkdirTemp(staticParent, ".client-catalogs-")
 		utils.CheckErr(err)
 		defer os.RemoveAll(preparedDir)
-		utils.CheckErr(runClientDBJobs(len(files), workers, func(index int) error {
+		catalogWorkers := workers
+		if upgrades.MemoryTempStore {
+			// VACUUM may hold an entire catalog in memory. Keep only one such
+			// copy live, without serializing hashing or rekeying.
+			catalogWorkers = 1
+		}
+		utils.CheckErr(runClientDBJobs(len(files), catalogWorkers, func(index int) error {
 			file := &files[index]
 			if !isGlobalAssetCatalog(file.name) || clientDBHasPendingChanges(file.path) {
 				return nil
@@ -346,13 +352,7 @@ func initialize() {
 			masterdataRefGls = append(masterdataRefGls, "masterdata_"+p+"_"+l)
 		}
 	}
-	updateClientDbWithCatalogs(config.GlMasterdataPath, masterdataRefGls, 0, func() (prepareClientCatalog, error) {
-		policy, err := upgrades.GlobalDownloadCatalogs(config.AssetPath, config.CdnPackDirectory(), config.StaticDataPath)
-		if err != nil || policy == nil {
-			return nil, err
-		}
-		return policy.Prepare, nil
-	})
+	publishGlobalClientDb(masterdataRefGls)
 	// Jp
 	masterdataRefJps := []string{}
 	for _, p := range config.Platforms {
@@ -368,6 +368,20 @@ func initialize() {
 
 	log.Println("gl master version:", config.MasterVersionGl)
 	log.Println("jp master version:", config.MasterVersionJp)
+}
+
+func publishGlobalClientDb(references []string) {
+	var policy *upgrades.GlobalDownloadCatalogPolicy
+	// A failed job panics out of the update: the reference copies go either way.
+	defer func() { policy.Close() }()
+	updateClientDbWithCatalogs(config.GlMasterdataPath, references, 0, func() (prepareClientCatalog, error) {
+		var err error
+		policy, err = upgrades.GlobalDownloadCatalogs(config.AssetPath, config.CdnPackDirectory(), config.StaticDataPath)
+		if err != nil || policy == nil {
+			return nil, err
+		}
+		return policy.Prepare, nil
+	})
 }
 
 func readMasterdataManinest(path string) string {

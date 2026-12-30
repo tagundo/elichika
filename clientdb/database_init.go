@@ -133,6 +133,17 @@ func databaseInit() {
 			log.Println("Installed Shooting Star animation metadata for ", locale)
 		}
 	}
+	// Databases set up by the earlier SQL run every live and MV at 30 fps while the client's refresh
+	// rate mode is off. New databases get the switches from the asset repository.
+	for _, locale := range []string{"gl", "jp"} {
+		changed, err := upgrades.LiveQuality60FPS(config.AssetPath+"db/"+locale+"/masterdata.db", config.RootPath+".game-quality/"+locale+".initial.json")
+		if err != nil {
+			// The transaction was rolled back; the old values stay and a later startup retries.
+			log.Println("WARNING: 60 FPS quality upgrade failed for ", locale, ": ", err)
+		} else if changed != 0 {
+			log.Println("Restored the 60 FPS quality switches for ", locale, ": ", changed, " rows")
+		}
+	}
 	// MV-only songs installed before their chartless Beginner and Intermediate aliases existed hang the
 	// stock music select. Repair them before the JP-to-GL merge copies JP songs and before manifests.
 	for _, locale := range []string{"gl", "jp"} {

@@ -10,6 +10,8 @@ import struct
 import zipfile
 from zlib import error as ZlibError
 
+from unity_platforms import NUMBERS, both
+
 
 _MAX_ARCHIVE = 512 << 20
 _MAX_DIRECTORY = 4 << 20
@@ -318,7 +320,11 @@ def _json_float(value):
 
 
 def load_reuse_payloads(zip_path, config) -> dict:
-    """Read and validate only the assets named by the normalized reuse config."""
+    """Read and validate only the assets named by the normalized reuse config.
+
+    "thumbnail" is {game: file}, because a Unity file is for one game and the other one's is made from it.
+    "notes" say what that means for the user (unity_platforms).
+    """
     if not isinstance(config, dict) or _BASE not in config:
         raise ValueError("Load the reuse ZIP config before reading its assets.")
     import mv_studio_native_assets as native
@@ -352,15 +358,17 @@ def load_reuse_payloads(zip_path, config) -> dict:
 
         music = audio("music_file", "music_awb_file")
         preview = audio("music_sabi_file", "music_sabi_awb_file")
-        thumbnail = None
+        thumbnail, notes = None, []
         if config.get("thumbnail_file") is not None:
             thumbnail = read(config["thumbnail_file"], native.MAX_JACKET_BYTES)
             if thumbnail.startswith(b"UnityFS\0"):
                 from webtools.core.model_viewer import _preflight_bundle
 
                 _preflight_bundle(thumbnail)
+                thumbnail, notes = both(thumbnail)
             else:
                 native.jacket_format(thumbnail)
+                thumbnail = dict.fromkeys(NUMBERS, thumbnail)
         charts = {}
         chart_bytes = sum(files[path].file_size for path in config.get("difficulty_files", {}).values() if path in files)
         if chart_bytes > _MAX_CHART_PAYLOADS:
@@ -375,4 +383,4 @@ def load_reuse_payloads(zip_path, config) -> dict:
             if not isinstance(chart, dict):
                 raise ValueError("A replacement rhythm chart must be a JSON object.")
             charts[difficulty] = chart
-    return {"music": music, "preview": preview, "thumbnail": thumbnail, "charts": charts}
+    return {"music": music, "preview": preview, "thumbnail": thumbnail, "charts": charts, "notes": notes}

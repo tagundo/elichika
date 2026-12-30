@@ -180,6 +180,12 @@ func TestNativeLocalAccountAndAdminHTTP(t *testing.T) {
 	if remoteLogin["error"] == nil {
 		t.Fatal("ordinary account login accepted wrong password")
 	}
+	for lang, want := range map[string]string{"ko": "비밀번호가 틀렸습니다!", "ja": "パスワードが違います！", "en": "Wrong password!"} {
+		rejected := decode(request(ordinary, "POST", "/webui/user/login?l="+lang, map[string]string{"user_id": id, "user_password": "wrong"}, server.URL, ""), 200)
+		if rejected["error"] != want {
+			t.Errorf("incorrect password message for %s: %v", lang, rejected["error"])
+		}
+	}
 	remoteLogin = decode(request(ordinary, "POST", "/webui/user/login", map[string]string{"user_id": id, "user_password": legacyPassword}, server.URL, ""), 200)
 	if remoteLogin["error"] != nil || remoteLogin["response"] != base64.StdEncoding.EncodeToString(auth.SessionKey) {
 		t.Fatal("ordinary password login changed behavior")
@@ -213,14 +219,14 @@ func TestNativeLocalAccountAndAdminHTTP(t *testing.T) {
 	if connection["has_managed_password"] != false || connection["server_address"] != "http://127.0.0.1:8080" || connection["password"] != nil {
 		t.Fatal("connection metadata exposed a password or wildcard client destination")
 	}
-	if got := request(native, "POST", "/webui/user/native_password/reveal", fields, server.URL, ""); got.status != http.StatusConflict {
+	if got := request(native, "POST", "/webui/user/native_password/reveal", fields, server.URL, ""); decode(got, http.StatusConflict)["code"] != "no_password" {
 		t.Fatal("legacy bcrypt password was claimed to be recoverable")
 	}
-	if got := request(native, "POST", "/webui/user/native_password/set", fields, server.URL, ""); got.status != http.StatusBadRequest {
+	if got := request(native, "POST", "/webui/user/native_password/set", fields, server.URL, ""); decode(got, http.StatusBadRequest)["code"] != "confirm_change" {
 		t.Fatal("password changed without explicit confirmation")
 	}
 	for _, invalid := range []string{"1234567", "12345678901234567", "Abcd_1234", "Abcd-1234", "Abcdé1234", "Ａbcdef123"} {
-		if got := request(native, "POST", "/webui/user/native_password/set", map[string]string{"user_id": id, "confirm_password_change": "yes", "new_password": invalid}, server.URL, ""); got.status != http.StatusBadRequest {
+		if got := request(native, "POST", "/webui/user/native_password/set", map[string]string{"user_id": id, "confirm_password_change": "yes", "new_password": invalid}, server.URL, ""); decode(got, http.StatusBadRequest)["code"] != "save_failed" {
 			t.Fatal("new password outside the game client policy was accepted over HTTP")
 		}
 	}

@@ -256,6 +256,17 @@ def record_pending(root, live_id, digest, record):
     return _write(root, action)
 
 
+def published_files(root):
+    """{path: {(bytes, SHA-256)}} of every file the recorded installs name."""
+    path, result = Path(root).resolve(strict=True) / "assets/db/gl" / _MASTER, {}
+    if path.is_file():
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as connection:
+            for entry in entries(connection):
+                for name, content in entry["files"].items():
+                    result.setdefault(name, set()).add(tuple(content))
+    return result
+
+
 def listing(rows):
     """The identity of a package's mappings, as MV Studio computes its package versions."""
     text = "".join(f"{name}\0{size}\n" for name, size in sorted((row[0], row[1]) for row in rows))

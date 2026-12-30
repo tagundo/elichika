@@ -2,6 +2,8 @@
 
 Execution resources follow each clone's private model graph. Authoring originals,
 recipes, goldens and the original donor proof remain byte-for-byte canonical.
+The archive has the game that the author's ZIP is for. The versions of a clone for
+the other game are owned and verified like all of its files.
 """
 from contextlib import ExitStack, closing
 import copy
@@ -95,8 +97,6 @@ def prepare_canonical_clone(source, assets, target_member_id, use_no_mask, *, ro
     codec = _shared(manifest)
     if target_member_id == 209 and use_no_mask:
         raise ValueError("A shared-board Rina costume must use its board default; choose the board option.")
-    if set(manifest["platforms"]) != {"android", "ios"}:
-        raise ValueError("Cloning a shared-board costume requires both native Android and iOS families.")
     canonical = source["canonical_model_paths"]
     if set(canonical) != {"gl", "jp"} or any(set(f) != {"primary", "unmasked"} for f in canonical.values()):
         raise ValueError("The canonical source has no complete physical board/bare authority.")
@@ -124,13 +124,15 @@ def prepare_canonical_clone(source, assets, target_member_id, use_no_mask, *, ro
     previous_graph = manifest.pop("execution_model_graph", {})
     for member in set(refs(previous_graph)) - protected - root_members:
         files.pop(member, None)
-    by_platform = {"android": [], "ios": []}
+    by_platform = {platform: [] for platform in manifest["platforms"]}
     graph_paths = {region: {} for region in canonical}
     from costume_clone_assets import _rows
     for conn, records, _, _ in assets.catalogs:
         name = _catalog_name(conn)
         region = Path(next(row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main")).parent.name
         platform = "android" if name.startswith("asset_a_") else "ios"
+        if platform not in by_platform:
+            continue
         raw_by_old = {old: assets.plain_packs[pack] for old, _, pack, _ in records}
         ids = {old: "m" + _sha(raw)[:24] for old, raw in raw_by_old.items()}
         if len(set(ids.values())) != len(ids):
@@ -257,6 +259,8 @@ def resolve_canonical_clone_source(suit_id, *, root="."):
                 raise ValueError("The canonical clone's installed HOME/MV routes changed.")
             for catalog in catalogs:
                 platform = "android" if catalog.startswith("asset_a_") else "ios"
+                if platform not in manifest["platforms"]:
+                    continue
                 graph = manifest["execution_model_graph"][platform]
                 bindings = scene["graph_model_paths"][region][platform]
                 if (set(bindings) != set(graph["nodes"]) or len(set(bindings.values())) != len(bindings) or

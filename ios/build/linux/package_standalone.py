@@ -75,6 +75,8 @@ def verify_signed_app(app):
         with binary.open('rb') as src:
             if not is_macho(src.read(4)): continue
         data=binary.read_bytes()
+        if data[:4]==b'\xcf\xfa\xed\xfe' and struct.unpack_from('<I',data,12)[0]==10:
+            continue  # Debug symbols (MH_DSYM) carry no signature; the resource envelope above holds their hash.
         result[binary.relative_to(app).as_posix()]=[msg for raw in images(data) for msg in verify_image(raw,related.get(binary,{}),require_adhoc=True)]
     if not result or not all(executable.relative_to(app).as_posix() in result for executable in related):
         raise ValueError('Signed app code inventory incomplete')
@@ -130,20 +132,21 @@ def preserve_single_fat_wrappers(source, stage, app, bundle_id, signer):
                         '--code-resources-file',str(resources),str(executable)],check=True)
     return sorted(adjusted)
 
-def package(repo, source, compile_dir, work, output, version, signer):
+def package(repo, source, compile_dir, work, output, version, signer, region='GL'):
     repo, source, compile_dir, work, output, signer = map(
         lambda path: Path(path).resolve(), (repo, source, compile_dir, work, output, signer)
     )
     sys.path.insert(0,str(repo/'ios/build'))
     import build_standalone_mv as official
-    from common import macho,require,sha256,verify_file,write_json
+    from common import macho,region_lock,require,sha256,verify_file,write_json
     from package_ipa import archive_stage,extract_original,zip_inventory
     require(not work.exists() and not output.exists() and not work.is_relative_to(repo) and not output.is_relative_to(repo),
             'Fresh paths outside source are required')
     require(sha256(signer)==SIGNER_SHA256,'Unexpected Linux signer bytes')
-    lock=json.loads((repo/'ios/build/inputs.lock.json').read_text()); pin=lock['game']
+    pin=region_lock(repo,region)['game']
     verify_file(source,pin)
     compile_proof=json.loads((compile_dir/'compile-proof.json').read_text())
+    require(compile_proof['region']==region,'The library was compiled for the other game')
     for key in ('source_sha256','project_dependencies_sha256'):
         for rel,digest in compile_proof[key].items(): require(sha256(safe_member(repo,rel))==digest,'Sources changed after compile: '+rel)
     dylib=compile_dir/official.LIBRARY
@@ -153,8 +156,8 @@ def package(repo, source, compile_dir, work, output, version, signer):
     with zipfile.ZipFile(source) as archive:
         zip_inventory(archive,pin)
         patched,patch_proof=official.patched_main(archive.read(original_main),pin)
-        info=official.standalone_info(plistlib.loads(archive.read(pin['app']+'Info.plist')),version)
-        require(info['CFBundleIdentifier']==pin['bundle_id'] and info['CFBundleShortVersionString']==pin['preserve_game_short_version'],
+        info=official.standalone_info(plistlib.loads(archive.read(pin['app']+'Info.plist')),version,region)
+        require(info['CFBundleIdentifier']==pin['bundle_id']+official.IDENTITY[region]['suffix'] and info['CFBundleShortVersionString']==pin['preserve_game_short_version'],
                 'Original game identity or protocol version differs')
         require(hashlib.sha256(archive.read(pin['app']+'Frameworks/SIFASFeatures.dylib')).hexdigest()==pin['feature_sha256'],
                 'Original features library differs')
@@ -166,7 +169,7 @@ def package(repo, source, compile_dir, work, output, version, signer):
     (app/'Info.plist').write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY,sort_keys=False))
     command=[str(signer),'sign','-C','/dev/null',str(app)]
     with (work/'signer.log').open('w') as log: subprocess.run(command,check=True,stdout=log,stderr=subprocess.STDOUT)
-    wrappers=preserve_single_fat_wrappers(source,stage,app,pin['bundle_id'],signer)
+    wrappers=preserve_single_fat_wrappers(source,stage,app,info['CFBundleIdentifier'],signer)
     signature=verify_signed_app(app)
     preservation=official.preservation(source,stage,pin,info,patched)
     require(original_main in preservation['MachO_signing_only_or_exact_main_patch_proofs'],'Main executable preservation missing')
@@ -187,7 +190,7 @@ def package(repo, source, compile_dir, work, output, version, signer):
                     require(hashlib.file_digest(stream,'sha256').hexdigest()==sha256(stage_file),'Packaged member differs: '+row.filename)
     verify_file(source,pin)
     digest=sha256(output)
-    report=dict(status='LINUX_CROSS_BUILD_ADHOC_PLAYCOVER_RUNTIME_UNTESTED',build=info['SIFASBuildVersion'],original=pin,
+    report=dict(status='LINUX_CROSS_BUILD_ADHOC_PLAYCOVER_RUNTIME_UNTESTED',build=info['SIFASBuildVersion'],region=region,original=pin,
          source_commit=compile_proof['source_commit'],compile=compile_proof,patch=patch_proof,
          signature=signature,preservation=preservation,signer=str(signer),signer_sha256=SIGNER_SHA256,
          restored_original_fat_wrappers=wrappers,
@@ -201,5 +204,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for option in ('repo','source','compile-dir','work','output'): parser.add_argument('--'+option,required=True,type=Path)
     parser.add_argument('--version',required=True)
+    parser.add_argument('--region', choices=('GL','JP'), default='GL')
     parser.add_argument('--signer', required=True, type=Path, help='Pinned rcodesign 0.29.0 Linux x86_64 musl executable')
     package(**vars(parser.parse_args()))

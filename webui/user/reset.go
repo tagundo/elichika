@@ -1,17 +1,20 @@
 package user
 
 import (
+	"elichika/i18n"
 	"elichika/router"
 	"elichika/subsystem/reset_progress"
 	"elichika/subsystem/user_account"
+	"elichika/subsystem/user_tower"
 	"elichika/userdata"
-	"elichika/userdata/database"
 	"elichika/utils"
 	"elichika/webui/form/object_form"
 	"elichika/webui/webui_utils"
 
 	"encoding/json"
+	"html"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -22,25 +25,39 @@ type ResetRequest struct {
 	StoryMember  bool `of_label:"Member story (bond episode)"`
 	StoryLinkage bool `of_label:"Linkage story (anime tie-in)"`
 	StoryEvent   bool `of_label:"Event story"`
-	Tower        bool `of_label:"DLP"`
+	Tower        bool `of_label:"DLP (floors, used cards and ranking scores)"`
 }
 
 // dangerous full-account reset section, shown below the per-aspect reset form.
 // This is deliberately a SEPARATE button (not mixed with the checkboxes above) and carries
 // a strong confirm dialog because it wipes the whole account and cannot be undone.
-const resetAccountSection = `<hr>
-<div><label><b>Danger zone &mdash; reset this ACCOUNT:</b></label></div>
-<div><label>This is an ACCOUNT reset: it resets your ENTIRE account back to a brand-new-account state. ALL progress, cards, items, decks, costumes and story unlocks will be wiped and this CANNOT be undone. Your login (authentication) is preserved, so the game will keep talking to the server &mdash; it will just look like a fresh account. If you might want your data back, export a backup from "Import / Export account" first.</label></div>
-<div><label>Note: installed mod costumes are SERVER data, not account data, so they are NOT removed by this. To remove installed mods and restore the original game data, use "Reset server" in the app console instead.</label></div>
-<div><button type="button" onclick="if (confirm('WARNING: This PERMANENTLY resets your ENTIRE account to a fresh new-account state.\n\nALL progress, cards, items, decks, costumes and story unlocks will be lost and this CANNOT be undone.\n\nYour login is kept, so the game will keep working, but everything will be back to a new account.\n\n(Installed mod costumes are server data and are NOT removed - use the app console\'s Reset server for that.)\n\nAre you absolutely sure?')) submit_form(null, 'reset_account')">Reset account to initial state (keep login)</button></div>
+func resetAccountSection(lang string) string {
+	return `<hr>
+<div><label><b>` + i18n.T(lang, "Danger zone: reset this ACCOUNT") + `</b></label></div>
+<div><label>` + i18n.T(lang, "This resets your ENTIRE account back to a brand-new-account state. ALL progress, cards, items, decks, costumes and story unlocks will be wiped and this CANNOT be undone. Your login and your take-over password are kept, so the game will keep talking to the server; it will just look like a fresh account. If you might want your data back, export a backup from \"Import / Export account\" first.") + `</label></div>
+<div><label>` + i18n.T(lang, "Note: installed mod costumes are SERVER data, not account data, so they are NOT removed by this. To remove installed mods and restore the original game data, use \"Reset server and accounts\" in the app instead (that also resets every account).") + `</label></div>
+<div><button type="button" data-confirm="` + html.EscapeString(i18n.T(lang, resetAccountWarning)) + `" onclick="if (confirm(this.dataset.confirm)) submit_form(null, 'reset_account' + window.location.search)">` +
+		i18n.T(lang, "Reset account to initial state (keep login)") + `</button></div>
 `
+}
+
+const resetAccountWarning = "WARNING: This PERMANENTLY resets your ENTIRE account to a fresh new-account state.\n\nALL progress, cards, items, decks, costumes and story unlocks will be lost and this CANNOT be undone.\n\nYour login and your take-over password are kept, so the game will keep working, but everything will be back to a new account.\n\n(Installed mod costumes are server data and are NOT removed. Use \"Reset server and accounts\" in the app for that; it also resets every account.)\n\nAre you absolutely sure?"
 
 func resetForm(ctx *gin.Context) {
+	lang := webui_utils.Lang(ctx)
 	form := object_form.GenerateWebForm(&ResetRequest{}, "reset_form",
-		` onclick="if (confirm('Reset progress?')) submit_form('reset_form', 'reset')"`, "Clear", "Reset progress")
+		` data-confirm="`+html.EscapeString(i18n.T(lang, "Reset the progress of the selected items? This cannot be undone."))+`" onclick="if (confirm(this.dataset.confirm)) submit_form('reset_form', 'reset' + window.location.search)"`, i18n.T(lang, "Clear"), i18n.T(lang, "Reset progress"))
+	form = object_form.Translated(form, i18n.T(lang, object_form.EnterHint))
+	for _, label := range []string{"Main story", "Side story (card story)", "Member story (bond episode)", "Linkage story (anime tie-in)",
+		"Event story", "DLP (floors, used cards and ranking scores)"} {
+		form = strings.Replace(form, "<label>"+label+"</label>", "<label>"+html.EscapeString(i18n.T(lang, label))+"</label>", 1)
+	}
 
 	ctx.HTML(http.StatusOK, "logged_in_user.html", gin.H{
-		"body": `<div><label>Choose aspect(s) to reset: </label></div>` + "\n" + form + "\n" + resetAccountSection,
+		"lang": lang,
+		"body": `<div><label>` + i18n.T(lang, "Choose aspect(s) to reset: ") + `</label></div>` + "\n" + form + "\n" +
+			`<div><label>` + i18n.T(lang, "Resetting DLP removes the cleared floors, the used cards and the ranking scores of this account. The ranking scores can't be restored.") + `</label></div>` + "\n" +
+			resetAccountSection(lang),
 	})
 }
 
@@ -55,35 +72,35 @@ func ResetHandler(ctx *gin.Context) {
 	}
 
 	if req.StoryMain {
-		*resp.Response += "Main story progress was reset\n"
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "Main story progress was reset") + "\n"
 		reset_progress.RemoveUserProgress(session, "u_story_main")
 		reset_progress.RemoveUserProgress(session, "u_story_main_part_digest_movie")
 		reset_progress.RemoveUserProgress(session, "u_story_main_selected")
 	}
 	if req.StorySide {
-		*resp.Response += "Side story progress was reset\n"
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "Side story progress was reset") + "\n"
 		reset_progress.MarkIsNew(session, "u_story_side", true)
 	}
 	if req.StoryMember {
-		*resp.Response += "Bond story progress was reset\n"
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "Bond story progress was reset") + "\n"
 		reset_progress.MarkIsNew(session, "u_story_member", true)
 	}
 	if req.StoryLinkage {
-		*resp.Response += "Linkage story progress was reset\n"
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "Linkage story progress was reset") + "\n"
 		reset_progress.RemoveUserProgress(session, "u_story_linkage")
 	}
 	if req.StoryEvent {
-		*resp.Response += "Event story unlock progress was reset, memory keys added\n"
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "Event story unlock progress was reset, memory keys added") + "\n"
 		reset_progress.RemoveUserProgress(session, "u_story_event_history")
 	}
 	if req.Tower {
-		*resp.Response += "DLP progress was reset\n"
-		reset_progress.RemoveUserProgress(session, "u_tower")
+		*resp.Response += i18n.T(webui_utils.Lang(ctx), "DLP progress, used cards and ranking scores were reset") + "\n"
+		user_tower.ResetUserTowers(session)
 	}
 	session.Finalize()
 
 	if *resp.Response == "" {
-		*resp.Response = "There was nothing to reset!\n"
+		*resp.Response = i18n.T(webui_utils.Lang(ctx), "There was nothing to reset!") + "\n"
 	}
 
 	jsonBytes, err := json.Marshal(resp)
@@ -93,51 +110,39 @@ func ResetHandler(ctx *gin.Context) {
 }
 
 // ResetAccountHandler resets the CURRENT logged-in account back to a fresh new-account state
-// while preserving the client's login, so the game keeps talking to the server.
+// while preserving the client's login and the take-over password, so the game keeps talking
+// to the server and the account can still be moved to another device.
 //
 // Correctness notes:
 //   - We delete every user table EXCEPT u_authentication, so the account's identity and its
 //     AuthorizationKey survive. The client authenticates with that key, so it keeps validating.
+//     The password (u_pass_word and the managed credential) is kept too: without it anyone who
+//     knows the user id could take over the account.
 //   - We set the request session to SessionTypeDirectDbWrite BEFORE Finalize. With that type,
 //     Session.Finalize() skips ALL finalizers (which would otherwise write the stale in-memory
-//     u_status/etc. back and corrupt the reset) and only commits the raw deletes. This mirrors
+//     u_status/etc. back and corrupt the reset) and only commits. This mirrors
 //     userdata.(*Session).ImportDatabaseData.
-//   - The userdata engine is SQLite with MaxOpenConns(1): the request session holds that single
-//     connection via its open transaction. We MUST commit (Finalize) to release it before
-//     calling CreateNewAccount, which opens its own sessions on userdata.Engine. This mirrors the
-//     take_over.setTakeOver flow, which only calls CreateNewAccount once no session holds the
-//     connection.
-//   - CreateNewAccount re-seeds a fresh account for the SAME userId. Internally it loads the
-//     preserved u_authentication row (userdata.GetSession -> fetchAuthenticationData) and writes
-//     back the SAME AuthorizationKey; nothing calls GenerateNewAuthorizationKey, so the key is
-//     unchanged and the client's saved login stays valid.
+//   - The new account is created in the same transaction as the deletes. If the server stops or
+//     something fails in between, the old account is still there. The userdata engine also has
+//     only one connection (SQLite with MaxOpenConns(1)), which this request already holds.
+//   - The new account is created for the SAME userId. It loads the preserved u_authentication
+//     row and writes back the SAME AuthorizationKey; nothing calls GenerateNewAuthorizationKey,
+//     so the key is unchanged and the client's saved login stays valid.
 func ResetAccountHandler(ctx *gin.Context) {
 	session := ctx.MustGet("session").(*userdata.Session)
-	userId := session.UserId
 
-	// Prevent the normal finalizers from writing stale in-memory data (old u_status, ...) back;
-	// with SessionTypeDirectDbWrite, Finalize only commits the raw deletes below.
+	// Prevent the normal finalizers from writing stale in-memory data (old u_status, ...) back.
 	session.SessionType = userdata.SessionTypeDirectDbWrite
-	for table := range database.UserDataTableNameToInterface {
-		if table == "u_authentication" {
-			// Preserve identity + AuthorizationKey so the client's login keeps working.
-			continue
-		}
-		// Some tables (e.g. u_member_guild_daily_coop_point) have no user_id column, so this
-		// Delete errors on them. Ignore the error per-table (a failed statement does not abort
-		// the surrounding SQLite transaction) instead of letting utils.CheckErr panic.
-		session.Db.Table(table).Where("user_id = ?", session.UserId).Delete()
-	}
-	// Commit the deletes and release the single SQLite connection so CreateNewAccount can run.
+	session.DeleteUserGameData()
+
+	// Re-seed a fresh account for the same userId, which keeps the password it finds. The
+	// preserved u_authentication row is loaded and its AuthorizationKey re-saved unchanged,
+	// so the game client is unaffected.
+	user_account.CreateNewAccountInTransaction(ctx, session.Db, session.UserId, "")
 	session.Finalize()
 
-	// Re-seed a fresh account for the same userId with an empty WebUI password (new-account
-	// default). The preserved u_authentication row is loaded and its AuthorizationKey re-saved
-	// unchanged, so the game client is unaffected.
-	user_account.CreateNewAccount(ctx, userId, "")
-
-	webui_utils.CommonResponse(ctx,
-		"Account was reset to its initial state. Your login was preserved, so the game client can keep talking to the server.\n", "")
+	webui_utils.CommonResponse(ctx, i18n.T(webui_utils.Lang(ctx),
+		"Account was reset to its initial state. Your login and your take-over password were kept, so the game can keep talking to the server.")+"\n", "")
 }
 
 func init() {

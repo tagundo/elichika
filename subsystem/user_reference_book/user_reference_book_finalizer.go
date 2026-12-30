@@ -5,9 +5,11 @@ import (
 )
 
 func userReferenceBookFinalizer(session *userdata.Session) {
-	// guaranteed to be unique
 	for _, userReferenceBook := range session.UserModel.UserReferenceBookById.Map {
-		userdata.GenericDatabaseInsert(session, "u_reference_book", *userReferenceBook)
+		// a new account already owns the books that the tutorial gives, and the client can save a book again
+		if !userdata.GenericDatabaseExist(session, "u_reference_book", *userReferenceBook) {
+			userdata.GenericDatabaseInsert(session, "u_reference_book", *userReferenceBook)
+		}
 	}
 }
 

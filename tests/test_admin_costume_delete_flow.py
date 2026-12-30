@@ -233,7 +233,7 @@ class AdminCostumeDeleteFlowTests(unittest.TestCase):
             self.assert_installed(2)
 
     def test_each_language_exposes_two_distinct_tool_labels_and_clone_fields(self):
-        labels = {"en": ("Remove Costume", "Remove Clone"), "ko": ("코스튬 삭제", "클론 삭제"),
+        labels = {"en": ("Remove Costume", "Remove Clone"), "ko": ("의상 삭제", "복제 의상 삭제"),
                   "ja": ("衣装の削除", "クローンの削除")}
         for lang, expected in labels.items():
             tools = {item["id"]: item for item in self.request("/api/tools?lang=" + lang)["tools"]}
@@ -265,7 +265,7 @@ class AdminCostumeDeleteFlowTests(unittest.TestCase):
         self.assertTrue(complete["contains_legacy"])
         self.assertTrue(Path(complete["backup"]).is_dir())
         self.assertEqual(self.fx.execute(fixtures.cm.MASTERS[0], "SELECT id FROM m_suit ORDER BY id"), [(100,), (901,)])
-        self.assertTrue((self.root / "static/privatepack").exists(), "Unowned legacy packs remain cached")
+        self.assertFalse((self.root / "static/privatepack").exists(), "Nothing else uses its pack")
         self.assertTrue((self.root / "static/privatepack2").exists(), "Unselected clone packs are preserved")
 
 

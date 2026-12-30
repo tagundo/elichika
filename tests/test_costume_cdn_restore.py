@@ -105,6 +105,38 @@ class CostumeCdnRestoreTests(unittest.TestCase):
         self.assertEqual({row["sha256"] for row in receipt["verified_models"]},
                          {hashlib.sha256(value).hexdigest() for value in f.plaintext.values()})
 
+    def test_explicit_region_downloads_only_its_own_models_in_both_caches(self):
+        f = self.fixture
+        # Give the same suit and model ids different pack names in JP. A wrong
+        # region must be visible even when both regions carry identical bytes.
+        folders = (f.library / "packs", f.root / "static")
+        for source in (f.source, f.root / "assets"):
+            for path in (source / "db/jp").glob("asset_*.db"):
+                with sqlite3.connect(path) as db:
+                    for table in ("member_model", "m_asset_package_mapping"):
+                        db.execute(f"UPDATE {table} SET pack_name='jp-'||pack_name "
+                                   "WHERE pack_name IN ('body','body-ios','viewbody','viewbody-ios')")
+        catalog.build_index(f.source, f.root / catalog.INDEX_PATH, COMMIT)
+        for name, content in list(f.original.items()):
+            f.original["jp-" + name] = content
+            for directory in folders:
+                shutil.copyfile(directory / name, directory / ("jp-" + name))
+        before = self.files()
+        for region, language, prefix in (("gl", "ja", ""), ("jp", "ko", "jp-")):
+            for platform, suffix in (("android", ""), ("ios", "-ios"), ("both", None)):
+                with self.subTest(region=region, platform=platform):
+                    for path, data in before.items():
+                        Path(path).write_bytes(data)
+                    self.remote.reset_mock()
+                    result = restore.restore_costume(RestoreJob(), root=f.root, suit="suit:10",
+                                                     region=region, language=language, platform=platform)
+                    wanted = {prefix + model + ext for model in ("body", "viewbody")
+                              for ext in (("", "-ios") if suffix is None else (suffix,))}
+                    self.assertCountEqual([call.args[0]["pack_name"] for call in self.remote.call_args_list], wanted)
+                    self.assertEqual(result["changed_files"], 2 * len(wanted))
+                    expected = {str(folder / name): f.original[name] for name in wanted for folder in folders}
+                    self.assertEqual(self.files(), {**before, **expected})
+
     def test_shared_pack_preserves_every_unselected_section_byte(self):
         f = self.fixture
         for source in (f.source, f.root / "assets"):

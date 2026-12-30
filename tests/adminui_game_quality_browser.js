@@ -59,7 +59,8 @@ async function open(page, url, language = 'ko') {
 async function state(url, region = 'gl') { return await (await fetch(url + '/api/game-quality?region=' + region + '&lang=en')).json(); }
 async function save(page, button = '#game-quality-save') {
   await page.locator(button).click();
-  await page.waitForFunction(() => !document.getElementById('game-quality-save').disabled && /저장했습니다|Saved\.|保存しました|변경한 항목이 없습니다/.test(document.getElementById('game-quality-status').textContent));
+  if (button === '#game-quality-reset') await page.locator('#game-quality-reset-confirm').click();
+  await page.waitForFunction(() => !document.getElementById('game-quality-save').disabled && /저장했습니다|Saved\.|保存しました|변경한 항목이 없습니다|되돌렸습니다/.test(document.getElementById('game-quality-status').textContent));
 }
 (async () => {
   try {
@@ -83,7 +84,8 @@ async function save(page, button = '#game-quality-save') {
     let after = await state(url);
     const expected = initial.profiles.map(row => row.set_id === 3 && row.quality_mode === 10 ? { ...row, rendering_resolution: 2160, member_rim_light: 0 } : row);
     assert.deepEqual(after.profiles, expected); assert.deepEqual((await state(url, 'jp')).profiles, jp.profiles);
-    assert(after.can_reset); assert.match(await page.locator('#game-quality-status').innerText(), /\.game-quality/);
+    assert(after.can_reset); assert.doesNotMatch(await page.locator('#game-quality-status').innerText(), /\.game-quality|\.json/);
+    assert.match(await page.locator('.game-quality-operation-log pre').textContent(), /\.game-quality/);
     report.cases.push('Actual save/SSE/SQLite changes only selected fields/profile; JP, future text/blob values and other presets preserved');
     await page.locator('#game-quality-scope').selectOption('quality');
     await page.locator('#game-quality-rendering_resolution').fill('720'); await save(page);
@@ -105,7 +107,15 @@ async function save(page, button = '#game-quality-save') {
     assert.equal((await state(url)).profiles.find(r => r.set_id === 3 && r.quality_mode === 10).rendering_resolution, 720);
     report.cases.push('A real external DB edit causes stale-revision refusal; no unreviewed overwrite');
     await page.locator('#game-quality-reload').click(); await page.waitForFunction(() => !document.getElementById('game-quality-reset').disabled);
+    await page.locator('#game-quality-reset').click();
+    assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'game-quality-reset-cancel');
+    assert.match(await page.locator('#game-quality-reset-dialog').innerText(), /처음 편집 전 값으로 되돌릴까요/);
+    await page.locator('#game-quality-reset-cancel').click();
+    assert.equal(await page.locator('#game-quality-reset-dialog').count(), 0);
+    assert.equal((await state(url)).profiles.find(r => r.set_id === 3 && r.quality_mode === 10).rendering_resolution, 720);
     await save(page, '#game-quality-reset');
+    assert.match(await page.locator('#game-quality-status').innerText(), /처음 편집 전 값으로 되돌렸습니다/);
+    for (const text of await page.locator('#game-quality-profile option').allInnerTexts()) assert.doesNotMatch(text, /\(\d+\)$/);
     after = await state(url); const reset = after.profiles.find(r => r.set_id === 3 && r.quality_mode === 10);
     assert.equal(reset.rendering_resolution, 1080); assert.equal(reset.member_rim_light, 1); assert.equal(reset.future_note, 'external edit');
     report.cases.push('Restore-before-first-edit resets selected known values and retains new unknown-column edits');

@@ -25,7 +25,8 @@ TODO(docs): Add specific docs for specific contents if necessary.
     - [x] You can start from fresh and progress through the story, unlocking things that would be unlocked by story normally.
 - [ ] Gacha
     - [x] Working gacha with one banner for each group.
-    - [ ] Things like scouting tickets are not implemented as of now.
+    - [x] One banner for the normal scouting tickets.
+    - [ ] The SR and UR scouting tickets are not implemented as of now.
 - [x] Training
     - [x] Training drops insight skills the way the real server did: at most one per run,
       out of the skills the combination of the 3 lessons can give, and more often when the
@@ -67,8 +68,8 @@ TODO(docs): Add specific docs for specific contents if necessary.
     - [x] Working goals tracking for free goals that are available at EOS
     - [ ] Some other event exclusive goals are not implemented, they might be revived later on.
 - [x] Notices / news
-    - [x] Always empty, works by returning fixed data.
-    - [ ] There is no plan for now, but this section can be used to put tutorial and suchs.
+    - [x] The server owner can write notices with a title and a text in the admin WebUI.
+    - [x] The details of a scouting banner show its rates.
 - [x] Social (friends)
     - [x] Working social system.
     - [x] Working bad word checker.
@@ -83,13 +84,14 @@ TODO(docs): Add specific docs for specific contents if necessary.
     - [x] Working daily theater server code. 
     - [x] Working Global client with the feature enabled.
     - [x] Japanese text use network log or transcript, English text use translation (thanks to [SIFAStheatre](https://twitter.com/SIFAStheatre) and [Idol Story](https://twitter.com/idoldotst))
-    - [ ] Korean and Chinese (zh) translation is not avaialble.
+    - [x] A different episode every day.
+    - [ ] Korean and Chinese (zh) translation is not avaialble, the English text is used instead.
 - [x] User model
     - [x] Working user model.
     - [x] Working LP and AP recovery system (in original resource setting)
 - [x] DLP
     - [x] Working DLP that also track voltage ranking
-    - [x] User can reset DLP progress using the WebUi.
+    - [x] User can reset DLP progress, the used cards and the ranking scores using the WebUi.
 - [ ] Event
     - [x] Working marathon (story/point reward) event handling, with the first event available.
     - [ ] Event goals / gacha are not available.

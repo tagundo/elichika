@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the GL Local MP4 dylib and package a fresh standalone, ad-hoc IPA.
+"""Build the MP4 dylib for the pinned GL Local or Japanese game and package a fresh standalone, ad-hoc IPA.
 
 Uses only the SHA-pinned existing game, Apple frameworks, and native sources.
 No server, Python runtime, unified host, release publishing, or device claim.
@@ -20,20 +20,30 @@ import struct
 import zipfile
 from zoneinfo import ZoneInfo
 
-from common import ROOT, macho, macho_bytes, require, run, sha256, verify_file, write_json
+from common import (REGIONS, ROOT, has_sifac_render, macho, macho_bytes, region_lock, require, run, sha256, sifac_evaluator, sifac_inputs,
+                    verify_file, write_json)
 from mv_export_patch import Reader, generated_header, load_profile, patch_main, prepare
-from package_ipa import archive_stage, extract_original, sign_app, zip_inventory
+from package_ipa import PHOTOS, archive_stage, extract_original, sign_app, zip_inventory
 from signature_proof import is_macho, prove
 
 LOAD = '@executable_path/Frameworks/SIFASMVExport.dylib'
+# The unified IPA keeps the game's identifier and with it the data of existing installs. PlayCover stores an app under
+# its identifier and its alias under its name, so both must differ here. The game's llas-patcher.dylib recognizes the
+# global game by the start of the identifier: it may only be extended.
+IDENTIFIER_SUFFIX = '.playcover'
+DISPLAY_NAME = 'SIFAS PlayCover'
+# The Japanese client keeps the game's identifier and name, so it replaces the released one and finds its settings and
+# downloads. There the unified IPA has names of its own (package_ipa.py).
+IDENTITY = {'GL': {'suffix': IDENTIFIER_SUFFIX, 'name': DISPLAY_NAME, 'variant': 'GL_LOCAL_STANDALONE_MV'},
+            'JP': {'suffix': '', 'name': None, 'variant': 'JP_STANDALONE_MV'}}
 LIBRARY = 'SIFASMVExport.dylib'
 SOURCES = ('ElichikaMVEncoder.mm', 'SIFASMVExportBindings.mm',
            'SIFASMVExportBootstrap.mm', 'SIFASMVExportSession.mm',
            'SIFASMVStandaloneAdapter.mm', 'SIFASMVStandaloneMenu.mm',
-           'SIFASMVCornerHold.mm')
+           'SIFASMVCornerHold.mm', 'SIFACRuntimeSync.mm', 'SIFASMVDeviceCheck.mm')
 
 
-def standalone_info(original, version):
+def standalone_info(original, version, region='GL'):
     # Preserve an explicitly requested build identity when a CI retry crosses
     # midnight. The date and numeric Apple bundle version are still validated.
     version = version or datetime.datetime.now(ZoneInfo('Asia/Seoul')).strftime('%Y.%m.%d') + '.13'
@@ -42,11 +52,13 @@ def standalone_info(original, version):
     datetime.date(int(match[1]), int(match[2]), int(match[3]))
     versions = {'canonical': version, 'CFBundleVersion': match[1][2:] + match[2] + '.' + match[3] + '.' + match[4]}
     info = copy.deepcopy(original)
-    # Keep the game's 3.12.0 protocol version, identity and all existing settings.
-    info.update(CFBundleVersion=versions['CFBundleVersion'],
+    # Keep the game's 3.12.0 protocol version and all existing settings.
+    info.update(CFBundleIdentifier=original['CFBundleIdentifier'] + IDENTITY[region]['suffix'],
+                CFBundleDisplayName=IDENTITY[region]['name'] or original['CFBundleDisplayName'], CFBundleVersion=versions['CFBundleVersion'],
                 SIFASBuildVersion=versions['canonical'],
                 SIFASMVExportBuildVersion=versions['canonical'],
-                UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True)
+                UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
+                NSPhotoLibraryAddUsageDescription=PHOTOS[region])
     require(not info.get('ElichikaUnifiedHostEnabled'), 'Standalone input contains the unified host')
     info['MinimumOSVersion'] = '13.0'
     return info
@@ -83,8 +95,9 @@ def patched_main(original, pin):
     return result, proof
 
 
-def source_inputs(repo):
+def source_inputs(repo, region='GL'):
     native = repo / 'ios/native'
+    suffix = REGIONS[region]['suffix']
     sources = [native / name for name in SOURCES]
     decoder = repo / 'ci/sifas_mv_export/android/mv_audio_codec/clhca.c'
     inputs = sources + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
@@ -94,22 +107,29 @@ def source_inputs(repo):
                decoder.parent.parent / 'android_mv_audio_provider.h',
                decoder.parent.parent / 'mv_capture_camera.h',
                decoder.parent.parent / 'mv_particle_culling.h']
+    sources += sifac_evaluator(repo)
+    inputs += sifac_inputs(repo)
     require(all(p.is_file() and not p.is_symlink() for p in inputs),
             'Standalone native source closure is incomplete')
-    require((native / 'SIFASMVExportPatchProfile.h').read_text() == generated_header(load_profile()),
+    profile, static = load_profile(region), native / f'SIFASMVStaticProfile{suffix}.json'
+    require((native / f'SIFASMVExportPatchProfile{suffix}.h').read_text() == generated_header(profile),
             'Native shim header differs from the verified generated patch profile')
+    require(json.loads(static.read_text())['image_sha256'] == profile['source_main_sha256'] and
+            (native / f'SIFASMVStaticBindings{suffix}.hpp').read_text().startswith(
+                f'// Generated; exact profile SHA256 {sha256(static)}\n'),
+            'Native calls were generated for another game executable')
     return sources, decoder, inputs
 
 
-def compile_library(repo, work):
+def compile_library(repo, work, region='GL'):
     require(platform.system() == 'Darwin', 'Actual standalone compilation requires macOS and Xcode')
-    sources, decoder, inputs = source_inputs(repo)
+    sources, decoder, inputs = source_inputs(repo, region)
     pins = {p.relative_to(repo).as_posix(): sha256(p) for p in inputs}
     sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], capture=True).strip()
     cc = run(['xcrun', '--sdk', 'iphoneos', '--find', 'clang'], capture=True).strip()
     cxx = run(['xcrun', '--sdk', 'iphoneos', '--find', 'clang++'], capture=True).strip()
     flags = ['-target', 'arm64-apple-ios13.0', '-isysroot', sdk, '-O2',
-             '-fvisibility=hidden', '-DSIFAS_STANDALONE=1']
+             '-fvisibility=hidden', '-DSIFAS_STANDALONE=1', *REGIONS[region]['flags']]
     obj = work / 'clhca.o'
     c_command = [cc, *flags, '-std=c11', '-c', decoder, '-o', obj]
     run(c_command, cwd=repo)
@@ -121,7 +141,7 @@ def compile_library(repo, work):
     for framework in ('Foundation', 'CoreFoundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',
                       'VideoToolbox', 'AudioToolbox', 'CoreGraphics'):
         command += ['-framework', framework]
-    command += [*sources, obj, '-o', binary]
+    command += [*sources, obj, '-lz', '-o', binary]
     run(command, cwd=repo)
     image = macho(binary, platform=2, kind=6)
     require(image['install_name'] == LOAD, 'Standalone dylib install name differs')
@@ -135,7 +155,7 @@ def compile_library(repo, work):
     return binary, {'target': 'arm64-apple-ios13.0', 'sdk': sdk,
                     'compiler': run([cxx, '--version'], capture=True).splitlines()[0],
                     'commands': [[str(x) for x in c_command], [str(x) for x in command]],
-                    'source_sha256': pins, 'MachO': image,
+                    'source_sha256': pins, 'sifac_render': has_sifac_render(pins), 'MachO': image,
                     'actual_Apple_SDK_compile': True}
 
 
@@ -178,10 +198,9 @@ def preservation(source, stage, pin, intended_info, expected_main):
             'original_FOV_and_material_executable_payloads_preserved': True}
 
 
-def build(source, output, work, report, *, repo=ROOT, version=None, preflight=False):
+def build(source, output, work, report, *, repo=ROOT, version=None, preflight=False, region='GL'):
     repo, source, output, work = map(lambda p: Path(p).resolve(), (repo, source, output, work))
-    lock = json.loads((repo / 'ios/build/inputs.lock.json').read_text())
-    pin = lock['game']
+    pin = region_lock(repo, region)['game']
     verify_file(source, pin)
     require(not output.exists() and not work.exists(), 'Fresh standalone output/work paths are required')
     require(source != output and source != work, 'Pinned input cannot be overwritten')
@@ -207,19 +226,19 @@ def build(source, output, work, report, *, repo=ROOT, version=None, preflight=Fa
     require(original_info['CFBundleIdentifier'] == pin['bundle_id'] and
             original_info['CFBundleShortVersionString'] == pin['preserve_game_short_version'],
             'Pinned game identity/protocol version differs')
-    info = standalone_info(original_info, version)
-    result = {'schema': 1, 'build': info['SIFASBuildVersion'], 'variant': 'GL_LOCAL_STANDALONE_MV',
-              'input': pin, 'input_lock_sha256': sha256(repo / 'ios/build/inputs.lock.json'),
+    info = standalone_info(original_info, version, region)
+    result = {'schema': 1, 'build': info['SIFASBuildVersion'], 'variant': IDENTITY[region]['variant'],
+              'input': pin, 'input_lock_sha256': sha256(repo / 'ios/build' / REGIONS[region]['lock']),
               'patch': patch_proof, 'unified_host': False, 'Python_or_Go_runtime_added': False,
               'physical_device_gameplay_tested': False, 'PlayCover_gameplay_tested': False}
     if preflight:
-        _sources, _decoder, inputs = source_inputs(repo)
+        _sources, _decoder, inputs = source_inputs(repo, region)
         result.update(preflight_only=True, actual_Apple_SDK_compile=False)
         result['native_source_sha256'] = {p.relative_to(repo).as_posix(): sha256(p) for p in inputs}
         write_json(report, result)
         return result
     work.mkdir(parents=True)
-    binary, native_proof = compile_library(repo, work)
+    binary, native_proof = compile_library(repo, work, region)
     stage = work / 'stage'
     stage.mkdir()
     extract_original(source, stage, pin)
@@ -253,10 +272,11 @@ def main():
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--repo', type=Path, default=ROOT)
     parser.add_argument('--version')
+    parser.add_argument('--region', choices=REGIONS, default='GL')
     parser.add_argument('--preflight', action='store_true', help='Check exact input and patches without Apple compilation')
     args = parser.parse_args()
     result = build(args.input_ipa, args.output, args.work, args.report,
-                   repo=args.repo, version=args.version, preflight=args.preflight)
+                   repo=args.repo, version=args.version, preflight=args.preflight, region=args.region)
     print(json.dumps({'build': result['build'], 'preflight_only': args.preflight,
                       'output': result.get('output'), 'device_tested': False}))
 

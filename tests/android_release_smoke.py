@@ -221,6 +221,8 @@ class Android:
 
 
 class Client:
+    server = "http://127.0.0.1:18080"
+
     def __init__(self, language, public_key):
         self.language, self.public_key = language, public_key
         self.uid, self.auth, self.session, self.auth_count, self.command = None, None, None, 0, 0
@@ -243,7 +245,7 @@ class Client:
                if startup else self.auth if login else self.session)
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
         signature = hmac.new(key, (path + " " + body).encode(), hashlib.sha1).hexdigest()
-        request = urllib.request.Request("http://127.0.0.1:18080" + path,
+        request = urllib.request.Request(self.server + path,
                                         data=("[" + body + "," + json.dumps(signature) + "]").encode(),
                                         headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=45) as response:

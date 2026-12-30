@@ -118,6 +118,21 @@ incomplete."로 설치를 거부하고 아무것도 바꾸지 않습니다.
 조립과 설치는 별도 새 슬롯 fixture에서 검증했습니다. 0550의 완성 무대는 효과 연결과
 원본 엔진 재생 확인을 거쳐야 합니다.
 
+## iOS 클라이언트의 무대 큐 자료
+
+iOS 클라이언트는 SIFAC 곡의 무대 큐를 앱 번들 대신 서버의 `sifac-runtime` 폴더에서 읽습니다.
+통합형 IPA와 Mac 앱은 필요한 파일을 앱에 담고 있어, 시작할 때와 곡이나 무대를 바꾼 뒤에
+설치된 masterdata에 맞춰 자동으로 게시합니다. 단독형 IPA는 게임 서버 주소에서 이를 내려받습니다.
+PC나 Docker 서버는 `ci/prepare_sifac.py`가 만든 `sifac-runtime.zip`으로 한 번 게시합니다.
+
+```sh
+python3 ci/prepare_sifac.py --client 351b4fa6….sifasmv --output sifac
+python3 sifac_runtime_data.py publish --root <서버 폴더> --source sifac/sifac-runtime.zip
+```
+
+그 뒤 관리 화면에서 설치 작업이 끝날 때마다 새 무대 배정이 자동으로 반영됩니다. 게임이 읽은 무대와
+게시된 무대가 다르면 클라이언트는 추측하지 않고 그 곡의 큐를 사용하지 않습니다.
+
 ## 3D 무대의 SIFAC 변환 점검표
 
 완성한 GL Android 팩에 원본의 무대 큐와 검증 시점을 넣을 수 있습니다. 먼저 원본 PAC,

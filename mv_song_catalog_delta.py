@@ -41,6 +41,8 @@ for _language in ("en", "ko", "zh"):
     _SUPPORTED[f"dictionary_{_language}_k.db"] = frozenset({"m_dictionary"})
     for _platform in ("a", "i"):
         _SUPPORTED[f"asset_{_platform}_{_language}.db"] = _ASSET_TABLES
+IOS_CATALOGS = frozenset(name for name in _SUPPORTED if name.startswith("asset_i_"))
+UNITY_TABLES = frozenset({"live_timeline", "stage", "stage_effect", "live_prop_skeleton", "member_model"})
 _ROLLBACK_JOURNALS = {"delete", "truncate", "persist"}
 _MAX_ROWS = 512
 _MAX_MEMBER_SLOTS = 10
@@ -583,9 +585,116 @@ def _no_pack_song_yet(connection):
                    for (live,) in connection.execute(f"SELECT live_id FROM {_SONGS}"))
 
 
-def _apply_table(connection, schema, filename, table, entry, proof, previous=None, found=None):
+# ---------------------------------------------------------------- iOS files
+
+def ios_name(pack):
+    """The iOS file made from an MV file's Android pack, named as the SIFAC songs name theirs."""
+    return pack + "_i"
+
+
+def _android_name(name):
+    """An MV file's Android name for either of its names; any other value as it is."""
+    plain = name.removesuffix("_i") if isinstance(name, str) else name
+    return plain if _managed(plain) else name
+
+
+def _ios_key(key):
+    """A row key with the iOS file of the MV file it names."""
+    return tuple(ios_name(value) if _managed(value) else value for value in key)
+
+
+def _new_rows(tables, table):
+    entry = tables.get(table)
+    return [dict(zip(entry["columns"], new)) for old, new in entry["rows"] if old is None] if entry else []
+
+
+def ios_references(delta):
+    """{MV file: [(table, row)]} of the rows that name it in the iOS catalogs."""
+    result = {}
+    for filename, tables in delta.get("catalogs", {}).items():
+        for table in _PACK_TABLES if filename in IOS_CATALOGS else ():
+            for row in _new_rows(tables, table):
+                for name in {row.get(field) for field in _PACK_FIELDS} - {None}:
+                    if _managed(name):
+                        result.setdefault(name, []).append((table, row))
+    return result
+
+
+def _with_ios_files(tables, sizes):
+    """An iOS catalog's rows with the iOS files. ``sizes``: {Android pack: bytes of its iOS file}."""
+    mapped = {}
+
+    def changed(table, row):
+        for field in _PACK_FIELDS:
+            if row.get(field) in sizes:
+                row.update({name: sizes[row[field]] for name in ("size", "file_size") if name in row})
+                row[field] = ios_name(row[field])
+        if table == "m_asset_package_mapping":
+            mapped.setdefault(row["package_key"], []).append(row)
+        elif table == "m_asset_package" and row["package_key"] in mapped:
+            row["version"] = mv_studio_manage._package_version(mapped[row["package_key"]])
+        return list(row.values())
+
+    result = {}
+    for table in sorted(tables, reverse=True):  # m_asset_package needs its mappings first
+        entry = tables[table]
+        result[table] = {**entry, "rows": [[old, changed(table, dict(zip(entry["columns"], new))) if old is None else new]
+                                           for old, new in entry["rows"]]}
+    return result
+
+
+def _ios_rows_in_game(connection, schema, tables, previous):
+    """{table: {key: row or None}}: how an iOS catalog holds these rows now.
+
+    An MV installed before iOS files were made has the Android files there, and another MV that uses
+    the same stage may since have brought the iOS ones. A row counts as the same with either file.
+    None: the game has the previous version's row under the key of its iOS file.
+    """
+    def same(current, row):
+        plain = {name: _android_name(value) if name in _PACK_FIELDS else value for name, value in current.items()}
+        if plain != current:
+            plain.update({name: row[name] for name in ("size", "file_size") if name in row})
+        return plain == row
+
+    def same_package(current, packs):
+        rows = [{"pack_name": name, "file_size": size} for name, size in connection.execute(
+            f"SELECT pack_name,file_size FROM {schema}.m_asset_package_mapping WHERE package_key=?",
+            (current["package_key"],))]
+        return ({_android_name(row["pack_name"]) for row in rows} == packs and current["pack_num"] == len(rows)
+                and current["version"] == mv_studio_manage._package_version(rows))
+
+    result, definitions = {}, _table_definitions(connection, schema)
+    for snapshot in (previous, tables):
+        packages = {}
+        for row in _new_rows(snapshot, "m_asset_package_mapping"):
+            packages.setdefault(row["package_key"], set()).add(row["pack_name"])
+        for table, entry in snapshot.items():
+            columns, pk = entry["columns"], entry["primaryKey"]
+            if table == "m_asset_pack" or table not in definitions or _columns(connection, schema, table) != (columns, pk):
+                continue
+            query = (f"SELECT {','.join(map(_quote, columns))} FROM {schema}.{_quote(table)} WHERE "
+                     + " AND ".join(f"{_quote(name)} IS ?" for name in pk))
+            found = result.setdefault(table, {})
+            for row in _new_rows(snapshot, table):
+                key = tuple(row[name] for name in pk)
+                for name in dict.fromkeys((key, _ios_key(key))):
+                    current = connection.execute(query, name).fetchone()
+                    if current is None:
+                        continue
+                    values = dict(zip(columns, current))
+                    if same_package(values, packages.get(key[0])) if table == "m_asset_package" else same(values, row):
+                        found[name] = current
+                        if name != key and snapshot is previous:
+                            found.setdefault(key, None)
+    return result
+
+
+# ---------------------------------------------------------------- applying the rows
+
+def _apply_table(connection, schema, filename, table, entry, proof, previous=None, found=None, installed=None):
     """Apply one table's rows. ``found`` collects the keys of wanted rows that were already present
-    (``present``) or that replaced a previous version's row (``updated``)."""
+    (``present``) or that replaced a previous version's row (``updated``). ``installed`` are rows that
+    may be replaced as they are in the game (see _ios_rows_in_game)."""
     definitions = _table_definitions(connection, schema)
     if filename == _MASTER and table == _SONGS and table not in definitions:
         connection.execute(_NEW_TABLE)
@@ -611,7 +720,7 @@ def _apply_table(connection, schema, filename, table, entry, proof, previous=Non
         _require(previous["columns"] == columns and previous["primaryKey"] == pk,
                  f"Previous MV schema differs at {filename}/{table}.")
     # Packs can still be referenced by other catalogs. Keep their immutable rows.
-    old = rows(previous) if previous is not None and table != "m_asset_pack" else {}
+    old = {**(rows(previous) if previous is not None and table != "m_asset_pack" else {}), **(installed or {})}
     wanted = rows(entry)
     for key in sorted(wanted.keys() | old.keys(), key=repr):
         new = wanted.get(key)
@@ -953,13 +1062,14 @@ def _repair_mv_deck_costumes(connection, song, tables, replacements):
 
 
 def _added_keys(catalogs):
-    """{(filename, table): {key}} of the rows a catalog adds."""
+    """{(filename, table): {key}} of the rows a catalog adds, in an iOS catalog with either file of a pack."""
     result = {}
     for filename, tables in catalogs.items():
         for table, entry in tables.items():
             indexes = [entry["columns"].index(column) for column in entry["primaryKey"]]
-            result[(filename, table)] = {tuple(_decoded(new, len(entry["columns"]))[index] for index in indexes)
-                                         for old, new in entry["rows"] if old is None and new is not None}
+            keys = {tuple(_decoded(new, len(entry["columns"]))[index] for index in indexes)
+                    for old, new in entry["rows"] if old is None and new is not None}
+            result[(filename, table)] = keys | (set(map(_ios_key, keys)) if filename in IOS_CATALOGS else set())
     return result
 
 
@@ -1027,8 +1137,6 @@ def _install_claims(connection, song, digest, installed, prior_digest, prior, fo
                 continue
             if key in previous.get(place, ()):
                 name = kind(previous_claims, place, key) if previous_claims is not None else "unverified"
-            elif key in keys.get("updated", ()):
-                name = "unverified"
             else:
                 shared = [kind(claims, place, key) for added, claims in others if key in added.get(place, ())]
                 if None in shared:
@@ -1044,12 +1152,13 @@ def _install_claims(connection, song, digest, installed, prior_digest, prior, fo
 
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
                 catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
-                stage_motion_sha256=None, install_record=None) -> dict:
+                stage_motion_sha256=None, install_record=None, ios_packs=None) -> dict:
     """Check and apply touched rows under the caller's stopped-server maintenance lock.
 
     ``install_record`` (from mv_song_pack) is kept with the receipt in the same transaction: the
     exact catalog bytes, the versions it replaces and the files the install published, so
-    Remove MV can later take out exactly this song.
+    Remove MV can later take out exactly this song. ``ios_packs`` {Android pack: bytes of its iOS file}
+    puts these iOS files into the rows of the iOS catalogs; a pack that is not in it keeps its own name there.
     """
     _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
     _require(install_record is None or catalog_sha256 is not None and isinstance(install_record, dict),
@@ -1062,6 +1171,9 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
     _require(stage_motion_sha256 is None or catalog_sha256 is not None and isinstance(stage_motion_sha256, str)
              and (not stage_motion_sha256 or _SHA256.fullmatch(stage_motion_sha256)),
              "Invalid MV stage motion digest.")
+    ios_packs = ios_packs or {}
+    _require(ios_packs.keys() <= set(identity["packNames"]) and all(map(_positive, ios_packs.values())),
+             "Invalid iOS files for this MV.")
     _require((previous is None) == (previous_sha256 is None), "Invalid previous MV catalog digest.")
     _require(predecessors is None or (previous is None and isinstance(predecessors, dict)
              and 2 <= len(predecessors) <= MAX_PREDECESSORS), "Invalid alternate MV catalog predecessors.")
@@ -1128,12 +1240,15 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                 if install_record is not None and (filename in main_headers or filename in prior_headers):
                     # The header before the first pack song changed it, to restore it on removal.
                     mv_song_ledger.capture_main_origin(connection, schemas[filename], filename)
-                prior_tables = prior.get(filename, {})
+                prior_tables, installed_rows = prior.get(filename, {}), {}
+                if filename in IOS_CATALOGS:
+                    installed_rows = _ios_rows_in_game(connection, schemas[filename], tables, prior_tables)
+                    tables = _with_ios_files(tables, ios_packs)
                 for table in sorted(tables.keys() | prior_tables.keys()):
                     old = prior_tables.get(table)
                     entry = tables.get(table) or {**old, "rows": []}
                     _apply_table(connection, schemas[filename], filename, table, entry, proof, old,
-                                 found.setdefault((filename, table), {}))
+                                 found.setdefault((filename, table), {}), installed_rows.get(table))
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
             # Old packages carry no Beginner and Intermediate aliases; an update can change the Advanced row.

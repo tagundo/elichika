@@ -1,4 +1,10 @@
 # elichika3
+
+[2026.12.29.3 source map and verification](ci/official/2026.12.29.3/README.md) · [Release downloads](https://github.com/tagundo/elichika/releases/tag/v2026.12.29.3)
+
+The Android Elichika manager supports both GL and JP. The original download
+name includes GL for compatibility. Select a separate GL or JP game client.
+
 This is a fork of [[tatara_hisoka/elichika]](https://gitlab.com/tatara_hisoka/elichika), which is based on [[arina999999997/elichika]](https://github.com/arina999999997/elichika) and originally derived from [[YumeMichi/elichika]](https://github.com/YumeMichi/elichika).
 
 **Note**: This repository is intended for my personal use.
@@ -255,7 +261,12 @@ Detailed explanations of some config options:
 
     - The amount of items to give a player to start with.
     - Default to a generous amount, but you can set it to 0 to have a more true experience.
-    - Note that you have to obtain the item in game first before you are given the "default item count" amount of that item.
+    - A new account has this amount of every item from the start. On an older or imported account, an item that is missing gets this amount when it is obtained for the first time.
+
+- Timezone:
+
+    - The timezone for the daily reset, the birthdays and the login bonuses, as a name from the tz database such as `Asia/Seoul`.
+    - Leave it empty (default) to use the timezone of the device the server runs on. In a container that has none, set the `TZ` environment variable or this setting.
 
 - Game-data language(s) to load at startup (`locales`):
 
@@ -270,7 +281,7 @@ The user WebUI has features to help you with playing the game:
 - Doing things quickly in your account, or setting up a maxed account.
 - Adding resources to skip the grind.
 - Import / export data.
-- Reset progress (per aspect: main / side / member / linkage / event story, DLP), or — in the **Danger zone** at the bottom of the Reset Progress page — **reset the whole account to a fresh new-account state while keeping your login** (an *account* reset). Your saved login (authentication) is preserved, so the game client keeps talking to the server; only the account data is wiped. Installed mod costumes are server data and are NOT removed by this — use the app console's **Reset server** for that. This cannot be undone, so export a backup first if you might want it back.
+- Reset progress (per aspect: main / side / member / linkage / event story, DLP with its used cards and ranking scores), or — in the **Danger zone** at the bottom of the Reset Progress page — **reset the whole account to a fresh new-account state while keeping your login** (an *account* reset). Your saved login (authentication) and the take-over password are preserved, so the game client keeps talking to the server; only the account data is wiped. Installed mod costumes are server data and are NOT removed by this — use the app console's **Reset server** for that. This cannot be undone, so export a backup first if you might want it back.
 
 It can be located at: `<server_address>/webui/user`, which default to http://127.0.0.1:8080/webui/user
 
@@ -284,9 +295,12 @@ Besides the server Web UI, the Android app bundles two tool panels (also reachab
 **Dev tools (`:8772`)** — database & content helpers:
 
 - Extract / decrypt costume models out of the game packs into the shared `extracted/` folder (pick several costumes at once; an irochi colour variant comes out as a ready-to-use recoloured model). A disk index cache makes repeat extractions fast.
-- Install costume / live / card / tower / camera-timeline / DB add-on zips (multi-select for costume & camera-timeline).
+- Install costume / live / card / tower / DB add-on zips (multi-select for costume).
+  A costume works in the Android and in the iOS game (iPhone, iPad, Mac) after its installation, whichever of the two its files were made for: Elichika makes the other version. Installing the ZIP again adds a version that an earlier installation left out. Cards are added to the Japanese game only, on Android and iOS.
+- Install MV timeline packs and old live camera timeline zips (Install MV timeline pack). They are checked against the original MV, work in the Android and in the iOS game, and Restore MV timeline undoes them.
+- Make costumes that earlier versions installed for one game only work in both: a line above the costume tools says how many there are. The ZIPs are not needed.
 - Clone a costume onto another character.
-- Back up and restore all databases, and clear the downloaded pack cache.
+- Back up and restore all databases, and clear the downloaded pack cache (installed mods are kept).
 
 **Console (advanced)** — **Reset server (remove mods)**: restores the original (vanilla) game data bundled with the APK, removing every installed or cloned mod costume / live / card, and resets all accounts to a new-account state. Logins are kept, so the game client keeps working against the freshly reset server. Settings, downloaded game packs and your files under `Download/sukusta` are untouched. This cannot be undone — make a DB backup and export your account first if unsure.
 

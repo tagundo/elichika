@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "release": {
+    "filename": "Elichika-2026.12.10.1-AppleSilicon.app.zip",
+    "url": "https://github.com/tagundo/elichika/releases/download/v2026.12.10.1/Elichika-2026.12.10.1-AppleSilicon.app.zip",
+    "sha256": "6f66937dbf8026740163923cfeb7717fd5ec3753eea559d67aba16738d312367",
+    "bytes": 312594621,
+    "version": "2026.12.10.1",
+    "source": {
+      "modtools_commit": "28282e0d49cf53b082010e9ec194439e0ae1c9d4",
+      "parent_commit": "e7351c18d6a7e56c861088f1551e44ff68924680",
+      "parent_tree": "5c204e638d7683c908956d900350a594a4e6b992"
+    }
+  },
+  "go": {
+    "filename": "go1.22.12.linux-amd64.tar.gz",
+    "url": "https://go.dev/dl/go1.22.12.linux-amd64.tar.gz",
+    "sha256": "4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43",
+    "bytes": 68995422
+  },
+  "swift": {
+    "filename": "swift-6.1.2-RELEASE-ubuntu24.04.tar.gz",
+    "url": "https://download.swift.org/swift-6.1.2-release/ubuntu2404/swift-6.1.2-RELEASE/swift-6.1.2-RELEASE-ubuntu24.04.tar.gz",
+    "sha256": "d749d5fe2d6709ee988e96b16f02bca7b53304d09925e31063fd5ec56019de9f",
+    "bytes": 878041817
+  },
+  "api_notes": [
+    {
+      "filename": "Dispatch.apinotes",
+      "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.1.2-RELEASE/apinotes/Dispatch.apinotes",
+      "sha256": "b354c48b4da0c515870e9e1c5280b0cb62e7cdb1302b91957048c17ff657481a",
+      "bytes": 9795
+    },
+    {
+      "filename": "os.apinotes",
+      "url": "https://raw.githubusercontent.com/swiftlang/swift/swift-6.1.2-RELEASE/apinotes/os.apinotes",
+      "sha256": "297defcedbf6f0077f29b0552871ce6d7c879b9323b20a64c861f49b48242f9f",
+      "bytes": 1658
+    }
+  ],
+  "sdk": {
+    "filename": "MacOSX15.5.sdk.tar.xz",
+    "url": "https://github.com/joseluisq/macosx-sdks/releases/download/15.5/MacOSX15.5.sdk.tar.xz",
+    "sha256": "c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd",
+    "bytes": 78401020
+  },
+  "oldest_sdk": {
+    "filename": "MacOSX13.0.sdk.tar.xz",
+    "url": "https://github.com/joseluisq/macosx-sdks/releases/download/13.0/MacOSX13.0.sdk.tar.xz",
+    "sha256": "6e9bd8683866afb310f538757744c606a924f5ba9baa71550ce337eb2695d1a2",
+    "bytes": 58749968
+  },
+  "signer": {
+    "filename": "apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz",
+    "url": "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002",
+    "bytes": 10704555,
+    "executable_sha256": "dab9a7465f96aba3c81e793775510f745b91a46b6418e89f7317b5d8fc7bcea2"
+  },
+  "linux_python": {
+    "filename": "cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "ce4f6d0a6cfdb3bed6e44c2f9affd85943c76a42e25ad3a259002f31d6fb8a20",
+    "bytes": 34505639
+  }
+}

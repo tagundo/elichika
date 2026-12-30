@@ -7,7 +7,7 @@ import (
 	"elichika/utils"
 
 	"os"
-	"time"
+	_ "time/tzdata" // Windows has no zone files unless Go is installed
 
 	_ "modernc.org/sqlite"
 )
@@ -71,7 +71,5 @@ func initialize() {
 	os.MkdirAll(UserDataBackupPath, 0755)
 	Conf = Load(DataPath("config.json"))
 	applyHostOptions()
-	loc, err := time.LoadLocation(*Conf.TimeZone)
-	utils.CheckErr(err)
-	time.Local = loc
+	utils.CheckErr(setTimeZone(*Conf.TimeZone))
 }

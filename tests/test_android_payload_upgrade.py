@@ -164,8 +164,10 @@ object Bus {
     val logs=mutableListOf<String>()
     internal val payloadProgressEvents=mutableListOf<PayloadProgress.State?>()
     fun log(value: String) { logs.add(value) }; fun toolsStateChanged() {}
+    var serverStarting=false
+    val serverReady get()=serverRunning
     fun setRunning(value: Boolean) { serverRunning=value }
-    fun setStarting(value: Boolean) {}
+    fun setStarting(value: Boolean) { serverStarting=value }
     fun setPreparationPhase(value: AssetInstaller.PreparationPhase) {}
     internal fun setPayloadProgress(value: PayloadProgress.State?) { payloadProgressEvents.add(value) }
 }
@@ -408,7 +410,9 @@ server.server_close()
         runtime = os.pathsep.join([sdk, *(str(p) for p in jars if p.name.startswith(('kotlin-stdlib-', 'annotations-', 'json-', 'junit-')))])
         names = ('AssetInstaller.kt', 'PayloadFiles.kt', 'PayloadUpgrade.kt', 'PayloadProgress.kt', 'PayloadPreparation.kt', 'EmbeddedPython.kt',
                  'PyServers.kt', 'ServerConfig.kt', 'AndroidServerController.kt', 'ServerService.kt',
-                 'ServerProcess.kt', 'ServerReadiness.kt', 'ServerSettings.kt', 'Bus.kt', 'PayloadFileHasher.kt', 'ManagementServer.kt')
+                 'ServerProcess.kt', 'ServerReadiness.kt', 'ServerSettings.kt', 'Bus.kt', 'PayloadFileHasher.kt', 'ManagementServer.kt',
+                 'ConnectionCheck.kt', 'ConnectionMemory.kt', 'GameContact.kt', 'ArchiveDownloadCallbacks.kt', 'ArchiveWorkerFence.java',
+                 'JobEnd.kt')
         sources = [KOTLIN / name for name in names]
         sources.append(ROOT / 'android/app/src/androidTest/java/com/tagundo/elichika/PayloadRevisionTest.kt')
         resources = {}

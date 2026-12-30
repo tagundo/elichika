@@ -10,56 +10,74 @@ import (
 	"elichika/utils"
 )
 
-// Check the previous member guild for potential reward
-// - we only check once and mark the check
-// - then we create a trigger for this
-// - the trigger is only removed once reward are delivered
-// - return the trigger and whether it's valid
+// Check the finished member guilds for potential reward
+//   - we only check each member guild once and mark the check
+//   - for the previous member guild we create a trigger, the reward is paid when the user sees the result
+//   - if the user missed results before that, then the reward of the latest one of them is sent to the
+//     present box right away. The ones before it are not paid
+//   - the triggers are only removed once the reward is delivered or can't be claimed anymore
+//   - return the trigger of the previous member guild and whether it's valid
 func CheckPreviousMemberGuildReward(session *userdata.Session) (int64, bool) {
 	previousMemberGuildId := GetCurrentMemberGuildId(session) - 1
 	if previousMemberGuildId <= 0 {
 		return 0, false
 	}
 
-	lastReceived := database.UserMemberGuildRankingRewardReceived{}
-	exist, err := session.Db.Table("u_member_guild_ranking_reward_received").
-		Where("user_id = ?", session.UserId).Get(&lastReceived)
+	lastChecked := database.UserMemberGuildRankingRewardReceived{}
+	hasChecked, err := session.Db.Table("u_member_guild_ranking_reward_received").
+		Where("user_id = ?", session.UserId).Get(&lastChecked)
 	utils.CheckErr(err)
-	if lastReceived.MemberGuildId < previousMemberGuildId { // there might be reward
-		lastReceived.MemberGuildId = previousMemberGuildId
-		// always update so we don't check again, then we check the actual reward
-		if exist {
-			_, err := session.Db.Table("u_member_guild_ranking_reward_received").Where("user_id = ?", session.UserId).
-				AllCols().Update(&lastReceived)
-			utils.CheckErr(err)
-		} else {
-			userdata.GenericDatabaseInsert(session, "u_member_guild_ranking_reward_received", lastReceived)
-		}
-
-		// requirement for reward is that the point gained > 0
-		userMemberGuild := GetUserMemberGuild(session, previousMemberGuildId)
-		if userMemberGuild.TotalPoint > 0 {
-			_, resultAt := GetMemberGuildStartAndEnd(session, previousMemberGuildId)
-			limitAt := resultAt + session.Gamedata.MemberGuildPeriod.OneCycleSecs
-			triggerId := session.NextUniqueId()
-			user_info_trigger.AddTriggerBasic(session, client.UserInfoTriggerBasic{
-				TriggerId:       triggerId,
-				InfoTriggerType: enum.InfoTriggerTypeMemberGuildRankingShowResult,
-				LimitAt:         generic.NewNullable(limitAt),
-			})
-			return triggerId, true
-		}
-
-	} else { // the trigger might still be here
-		resultTriggers := []client.UserInfoTriggerBasic{}
-		err := session.Db.Table("u_info_trigger_basic").Where("user_id = ? AND info_trigger_type = ?",
-			session.UserId, enum.InfoTriggerTypeMemberGuildRankingShowResult).Find(&resultTriggers)
-		utils.CheckErr(err)
-		for _, trigger := range resultTriggers {
-			if trigger.LimitAt.Value >= session.Time.Unix() {
-				return trigger.TriggerId, true
-			}
+	previousTriggerId := int64(0)
+	missedTriggers := map[int32]bool{}
+	for _, trigger := range getRankingResultTriggers(session) {
+		memberGuildId := getRankingResultMemberGuildId(session, trigger)
+		if memberGuildId == previousMemberGuildId {
+			previousTriggerId = trigger.TriggerId
+		} else if memberGuildId < previousMemberGuildId {
+			missedTriggers[memberGuildId] = true
+			user_info_trigger.DeleteTriggerBasic(session, trigger.TriggerId)
 		}
 	}
-	return 0, false
+	if len(missedTriggers) == 0 && lastChecked.MemberGuildId >= previousMemberGuildId {
+		// this is the case most of the time
+		return previousTriggerId, previousTriggerId != 0
+	}
+
+	isChecked := func(memberGuildId int32) bool {
+		if !hasChecked {
+			// The check is done whenever the home screen is loaded, so the points of an account without a
+			// mark are not from this server. Only the previous member guild can still be claimed.
+			return memberGuildId < previousMemberGuildId
+		}
+		return memberGuildId <= lastChecked.MemberGuildId
+	}
+
+	// requirement for reward is that the point gained > 0
+	for _, memberGuildId := range getRankedMemberGuildIds(session) {
+		if memberGuildId == previousMemberGuildId {
+			if previousTriggerId == 0 && !isChecked(memberGuildId) {
+				previousTriggerId = session.NextUniqueId()
+				user_info_trigger.AddTriggerBasic(session, client.UserInfoTriggerBasic{
+					TriggerId:       previousTriggerId,
+					InfoTriggerType: enum.InfoTriggerTypeMemberGuildRankingShowResult,
+					LimitAt:         generic.NewNullable(getRankingResultLimitAt(session, memberGuildId)),
+				})
+			}
+		} else if missedTriggers[memberGuildId] || !isChecked(memberGuildId) {
+			payRankingReward(session, memberGuildId)
+			break
+		}
+	}
+
+	if lastChecked.MemberGuildId < previousMemberGuildId {
+		lastChecked.MemberGuildId = previousMemberGuildId
+		if hasChecked {
+			_, err = session.Db.Table("u_member_guild_ranking_reward_received").Where("user_id = ?", session.UserId).
+				AllCols().Update(&lastChecked)
+			utils.CheckErr(err)
+		} else {
+			userdata.GenericDatabaseInsert(session, "u_member_guild_ranking_reward_received", lastChecked)
+		}
+	}
+	return previousTriggerId, previousTriggerId != 0
 }

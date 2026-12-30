@@ -1,0 +1,40 @@
+{
+  "adminui/jobs.py": [
+    [
+      259,
+      261,
+      [
+        "    with _catalog_http().open(_CHANNEL+name) as f:\n"
+      ]
+    ],
+    [
+      428,
+      429,
+      []
+    ],
+    [
+      430,
+      431,
+      [
+        "    with _catalog_http().open(_CHANNEL+name) as src,f.open('xb') as dst:\n"
+      ]
+    ],
+    [
+      440,
+      440,
+      [
+        "\n",
+        "\n",
+        "def _catalog_http():\n",
+        "    # iOS embeds its trust store with certifi. Custom urllib openers do not\n",
+        "    # inherit the platform adapter installed for urlopen.\n",
+        "    import certifi, ssl, urllib.request\n",
+        "    from archive_profile_download import PublicHTTP, ArchiveRedirects\n",
+        "    client=PublicHTTP()\n",
+        "    client.opener=urllib.request.build_opener(ArchiveRedirects(),urllib.request.HTTPSHandler(\n",
+        "        context=ssl.create_default_context(cafile=certifi.where())))\n",
+        "    return client\n"
+      ]
+    ]
+  ]
+}

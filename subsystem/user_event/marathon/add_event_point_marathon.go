@@ -15,6 +15,7 @@ func AddEventPoint(session *userdata.Session, gainedPoint int32, result *client.
 	userEventMarathon := GetUserEventMarathon(session)
 
 	ranking := GetRanking(session.Db, event.EventId)
+	session.MarkRankingChanged()
 	ranking.AddScore(session.UserId, gainedPoint)
 
 	beforePoint := userEventMarathon.EventPoint
@@ -36,6 +37,12 @@ func AddEventPoint(session *userdata.Session, gainedPoint int32, result *client.
 
 			// permanantly unlock this in the story history too
 			// official server would do this when the event disappear
+			user_story_event_history.UnlockEventStory(session, story.EventMarathonStoryId)
+		}
+	}
+	// the first episode is open from the start, so it never passes the check above
+	for _, story := range event.TopStatus.StoryStatus.Stories.Slice {
+		if story.RequiredEventPoint == 0 {
 			user_story_event_history.UnlockEventStory(session, story.EventMarathonStoryId)
 		}
 	}

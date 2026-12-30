@@ -6,6 +6,7 @@ import (
 	"elichika/router"
 	"elichika/subsystem/managedcredential"
 	"elichika/userdata"
+	"elichika/webui/webui_utils"
 	_ "embed"
 
 	"net"
@@ -39,10 +40,11 @@ func nativeAccounts(ctx *gin.Context) {
 	}
 	accounts := []account{}
 	if err := userdata.Engine.Table("u_status").Cols("user_id", "rank").Asc("user_id").Find(&accounts); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Could not read local accounts."})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"code": "accounts_unavailable", "language": webui_utils.Lang(ctx), "error": "Could not read local accounts."})
 		return
 	}
-	ctx.JSON(http.StatusOK, gin.H{"accounts": accounts})
+	// the language of the server is what the page uses when the app didn't ask for one with ?l=
+	ctx.JSON(http.StatusOK, gin.H{"accounts": accounts, "language": webui_utils.Lang(ctx)})
 }
 
 func nativeSession(ctx *gin.Context) *userdata.Session {
@@ -51,7 +53,7 @@ func nativeSession(ctx *gin.Context) *userdata.Session {
 	}
 	session, _ := ctx.MustGet("session").(*userdata.Session)
 	if session == nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Choose a local account first."})
+		ctx.JSON(http.StatusBadRequest, gin.H{"code": "choose_account", "error": "Choose a local account first."})
 	}
 	return session
 }
@@ -89,7 +91,7 @@ func nativePasswordSet(ctx *gin.Context) {
 		return
 	}
 	if ctx.PostForm("confirm_password_change") != "yes" {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Explicitly confirm changing the client login password."})
+		ctx.JSON(http.StatusBadRequest, gin.H{"code": "confirm_change", "error": "Explicitly confirm changing the client login password."})
 		return
 	}
 	password := ctx.PostForm("new_password")
@@ -101,7 +103,7 @@ func nativePasswordSet(ctx *gin.Context) {
 		err = managedcredential.Set(session.Db, session.UserId, password, credentialKeyPath())
 	}
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Could not save the password. Use 8–16 ASCII letters or digits and check that the private credential key is writable."})
+		ctx.JSON(http.StatusBadRequest, gin.H{"code": "save_failed", "error": "Could not save the password. Use 8–16 ASCII letters or digits and check that the private credential key is writable."})
 		return
 	}
 	// Do not run gameplay/status/authentication finalizers: password changes
@@ -118,7 +120,7 @@ func nativePasswordReveal(ctx *gin.Context) {
 	}
 	password, err := managedcredential.Reveal(session.Db, session.UserId, credentialKeyPath())
 	if err != nil {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "No current managed password is available. Old bcrypt passwords cannot be recovered; explicitly set or generate a new password."})
+		ctx.JSON(http.StatusConflict, gin.H{"code": "no_password", "error": "No current managed password is available. Old bcrypt passwords cannot be recovered; explicitly set or generate a new password."})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"password": password})
@@ -129,7 +131,7 @@ func init() {
 		if !requireNativeLocal(ctx) {
 			return
 		}
-		ctx.HTML(http.StatusOK, "logged_in_user.html", gin.H{"body": nativeConnectionHTML})
+		ctx.HTML(http.StatusOK, "logged_in_user.html", gin.H{"body": nativeConnectionHTML, "lang": webui_utils.Lang(ctx)})
 	})
 	router.AddHandler("/webui/user", "GET", "/native_accounts", nativeAccounts)
 	router.AddHandler("/webui/user", "POST", "/native_connection", nativeConnection)

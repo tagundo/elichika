@@ -11,29 +11,48 @@
         <div id="native-account-list"></div>
         <p id="native-account-empty" hidden data-native-text="No accounts yet. Create an account in the game client first.">No accounts yet. Create an account in the game client first.</p>
     </section>
+    <section id="native-account-retry" hidden>
+        <p role="alert" data-native-text="Could not read local accounts.">Could not read local accounts.</p>
+        <button type="button" data-native-text="Try again" onclick="location.reload()">Try again</button>
+    </section>
     <form id="login_form" method="POST" enctype="multipart/form-data" hidden>
-        <div><label>User Id</label><input type="number" id="user_id" name="user_id" min="0" max="999999999"></div>
-        <div><label>Password</label><input type="password" id="user_password" name="user_password"></div>
-        <div><label>Stay logged-in</label><input type="checkbox" id="keep_login"></div>
-        <div><input type="button" onclick="login()" value="Login" /></div>
-        <div><label>If you don't have an account, create one using the client (on android / ios)
-            first!</label></div>
+        <div><label data-native-text="User Id">User Id</label><input type="number" id="user_id" name="user_id" min="0" max="999999999"></div>
+        <div><label data-native-text="Password">Password</label><input type="password" id="user_password" name="user_password"></div>
+        <div><label data-native-text="Stay logged-in">Stay logged-in</label><input type="checkbox" id="keep_login"></div>
+        <div><button type="button" onclick="login()" data-native-text="Login">Login</button></div>
+        <div><label data-native-text="Create an account in the game first.">Create an account in the game first.</label></div>
     </form>
 </body>
 </html>
 <script>
+    function login_text(text) {
+        try { return native_text(text) } catch (_) { return text }
+    }
+
     async function try_login() {
         try {
             const result = await fetch('/webui/user/native_accounts', {cache: 'no-store'})
+            // Only the authorized local endpoint returns this code. An
+            // ordinary remote 403 must still reach password login below.
+            if (result.status === 500) {
+                const failure = await result.json()
+                if (failure.code === 'accounts_unavailable') {
+                    if (failure.language) document.documentElement.lang = failure.language
+                    document.getElementById('native-account-retry').hidden = false
+                    try { apply_native_language() } catch (_) {}
+                    return
+                }
+            }
             if (result.ok) {
                 const data = await result.json()
+                if (data.language) document.documentElement.lang = data.language
                 document.getElementById('login_form').hidden = true
                 document.getElementById('native-account-picker').hidden = false
                 document.getElementById('native-account-empty').hidden = data.accounts.length > 0
                 data.accounts.forEach(function(account) {
                     const button = document.createElement('button')
                     button.type = 'button'
-                    button.textContent = 'ID ' + account.user_id + ' · Rank ' + account.rank
+                    button.textContent = 'ID ' + account.user_id + ' · ' + login_text('Rank') + ' ' + account.rank
                     button.dataset.userId = String(account.user_id)
                     button.onclick = function() {
                         document.getElementById('user_id').value = account.user_id
@@ -48,6 +67,7 @@
                 return
             }
         } catch (_) {}
+        try { apply_native_language() } catch (_) {}
         delete document.body.dataset.elichikaLocalAccess
         document.getElementById('login_form').hidden = false
         // try to login with existing data
@@ -89,7 +109,12 @@
         }
         var formData = new FormData(document.getElementById("login_form"))
         var req = new XMLHttpRequest()
-        req.open("POST", "/webui/user/login")
+        let url = "/webui/user/login"
+        try {
+            const language = native_language("")
+            if (["ko", "ja", "en"].includes(language)) url += "?l=" + language
+        } catch (_) {}
+        req.open("POST", url)
         req.send(formData)
         req.onreadystatechange = function () {
             if (req.readyState != 4) return
@@ -107,7 +132,7 @@
             } else {
                 // no clear response from server
                 clear_login_data()
-                alert("unexpected error, status: " + req.status)
+                alert(login_text("Request failed.") + " (" + req.status + ")")
             }
         }
     }

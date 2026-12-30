@@ -1,4 +1,5 @@
 """The MV ZIP uses the normal add-on picker and one managed AdminUI job."""
+from contextlib import nullcontext
 import io
 import json
 import os
@@ -16,6 +17,7 @@ from adminui import addon_files, serverctl
 from adminui.jobs import JobManager
 from adminui.server import Handler, ThreadingHTTPServer
 from adminui.tools import installers, mv_timeline
+import mv_song_pack
 
 TOOL = "install_mv_song_pack"
 NAME = "0540.sifasmv"
@@ -75,6 +77,32 @@ class MVSongPackRouteTests(unittest.TestCase):
                 self.assertFalse((old.parent / NAME).exists())
                 self.assertEqual(installers._locate("mvsong", old.name), str(old))
 
+    def test_the_result_names_the_games_that_can_play_the_mv(self):
+        problem = "mvstudio_0: No Metal programs for Test/Unknown"
+        for platforms, expected, missing in ((("android", "ios"), "GL 게임", None), (("android",), "GL Android 게임", problem)):
+            log = []
+            result = {"target": "standalone", "platforms": platforms, "iosProblem": missing}
+            package = SimpleNamespace(describe=lambda path: {"name": "MV", "region": "gl", "liveId": 1},
+                                      install_package=lambda root, path: result)
+            job = SimpleNamespace(log=log.append, progress=lambda done, total: None, should_stop=lambda: False)
+            with self.subTest(platforms=platforms), patch.object(mv_timeline, "_locate", return_value=NAME), \
+                    patch.object(mv_timeline, "_song_pack_module", return_value=package), \
+                    patch.object(mv_timeline, "installation_server", return_value=nullcontext()), \
+                    patch("adminui.jobs.MANAGER", SimpleNamespace(_runtime_root=".")):
+                message = mv_timeline.run_install_song(job, {"addon": NAME, "lang": "ko"})
+                self.assertIn(expected, message)
+                self.assertEqual("GL iOS 게임에서는 이 MV를 재생할 수 없습니다" in message, missing is not None)
+                self.assertEqual(any(problem in line for line in log), missing is not None)
+
+    def test_the_iphone_app_says_why_an_mv_is_refused(self):
+        refused, log = mv_song_pack.PackError(mv_song_pack.NO_IOS), []
+        refused.labels = ("mvstudio_0: No Metal programs for Test/Unknown",)
+        with patch.object(mv_timeline, "_locate", return_value=NAME), \
+                patch.object(mv_timeline, "install_song_path", side_effect=refused), \
+                self.assertRaisesRegex(ValueError, "iPhone 게임용으로 변환할 수 없어"):
+            mv_timeline.run_install_song(SimpleNamespace(log=log.append), {"addon": NAME, "lang": "ko"})
+        self.assertEqual(log, list(refused.labels))
+
     def test_uploaded_zip_runs_one_managed_install_on_the_active_data_root(self):
         with TemporaryDirectory() as temp:
             root = Path(temp) / "runtime"
@@ -132,7 +160,7 @@ class MVSongPackRouteTests(unittest.TestCase):
                     (expected.parent / "0540.zip").write_bytes(ZIP_BYTES)
                     (expected.parent / "older.sifasmv").write_bytes(b"an older or damaged timeline-only suffix")
                     with zipfile.ZipFile(expected.parent / "camera.zip", "w") as legacy:
-                        legacy.writestr("target.txt", "1012001")
+                        legacy.writestr("target.txt", "live_timeline_file = 'timeline.unity'\nlive_timeline_num = 1012001")
                         legacy.writestr("timeline.unity", b"old timeline bundle")
                     choices = json.loads(request(f"/api/options/{TOOL}"))["options"]
                     self.assertEqual({choice["value"] for choice in choices}, {NAME, "0540.zip"})

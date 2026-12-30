@@ -1,4 +1,9 @@
-"""Install a single data-only MV package into the local Elichika catalog."""
+"""Install a single data-only MV package into the local Elichika catalog.
+
+The package holds the files of the Android game. Its Unity bundles are converted for the iOS game too
+(<pack>_i, as the SIFAC songs do it) and the iOS catalogs name the converted files; audio and images
+are the same file for both. A song with a bundle that cannot be converted is installed for Android only.
+"""
 
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,6 +14,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import sys
 from tempfile import TemporaryDirectory
 import zipfile
 from zlib import error as ZlibError
@@ -16,7 +22,8 @@ from zlib import error as ZlibError
 from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
 from live_install_core import encrypt_bytes
-from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
+from mv_song_catalog_delta import (IOS_CATALOGS, MAX_PREDECESSORS, UNITY_TABLES, apply_delta, installed_catalog_digest,
+                                   ios_name, ios_references, validate_delta)
 import mv_song_ledger
 import mv_song_stage_review
 from mv_studio_native_assets import jacket_format
@@ -47,6 +54,7 @@ LEGACY_FILES = {"install.py", "database_maintenance.py", "stage_0540_catalog_del
 # (mv_song_catalog_delta._repair_mv_deck_costumes).
 CAPABILITIES = frozenset({"retired-costume-repair/1"})
 NEWER = "This MV needs a newer Elichika."
+NO_IOS = "This MV cannot be converted for the iPhone game, so it was not installed."
 
 
 class PackError(ValueError):
@@ -393,15 +401,16 @@ def _selected_target(root, archive, package, requested):
     raise PackError(f"This MV requires an Android original-engine build with native stage motion version {version}.")
 
 
+def _file_content(path):
+    with path.open("rb") as source:
+        return Content(os.fstat(source.fileno()).st_size, file_digest(source, "sha256").hexdigest())
+
+
 def _installed(path, item):
     if not path.exists():
         return False
     _require(path.is_file() and path.stat().st_size == item.bytes, f"An installed MV file differs: {path.name}.")
-    digest = sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(CHUNK), b""):
-            digest.update(block)
-    _require(digest.hexdigest() == item.sha256, f"An installed MV file differs: {path.name}.")
+    _require(_file_content(path) == item, f"An installed MV file differs: {path.name}.")
     return True
 
 
@@ -428,7 +437,61 @@ def _stage_payload(root, archive, package, profile, workspace, destinations):
     return staged
 
 
-def _publish(root, staged, files):
+def _convert(source, target, content, references):
+    """The iOS file made from an Android bundle, or None for a file that is the same for both games."""
+    import sifac_ios_pack
+    import sifac_metal_shaders
+
+    unity = [row for table, row in references if table in UNITY_TABLES]
+    with source.open("rb") as stream:
+        if not sifac_ios_pack.Source(stream).bundle:
+            _require(not unity, "This is not a Unity bundle.")
+            return None
+    digest, size = sifac_ios_pack.to_ios_file(source, target, shaders=sifac_metal_shaders)
+    if digest == content.sha256:
+        target.unlink()  # an iOS bundle already
+        return None
+    _require(all((row["head"], row["size"], row["key1"], row["key2"]) == (0, content.bytes, 0, 0) for row in unity),
+             "The catalog names a part of this bundle.")
+    target.chmod(0o644)
+    return Content(size, digest)
+
+
+def _ios_files(root, delta, profile, staged, workspace):
+    """({Android pack: Content of its iOS file}, [(new file, destination)], why not every bundle has one or None).
+
+    A file that an earlier install recorded is used again. When a bundle cannot be converted, the song
+    keeps only the iOS files that are there already: another MV can share a stage with it.
+    """
+    references, sources = ios_references(delta), {dest: stage for stage, dest in staged}
+    recorded = mv_song_ledger.published_files(root)
+    files, made, present = {}, {}, {}
+    for pack in references:
+        relative = f"static/{ios_name(pack)}"
+        dest = _destination(root, relative)
+        if dest.is_file():
+            content = present[pack] = _file_content(dest)
+            if (content.bytes, content.sha256) in recorded.get(relative, ()):
+                files[pack] = content
+    if not IOS_CATALOGS <= delta.get("catalogs", {}).keys():
+        return files, [], "The MV has no rows for the iOS game."
+    try:
+        for pack in sorted(references.keys() - files.keys()):
+            source = _destination(root, f"static/{pack}")
+            content = _convert(sources.get(source, source), workspace / ios_name(pack), profile.files[f"static/{pack}"],
+                               references[pack])
+            if content is not None:
+                made[pack] = content
+    except Exception as error:  # noqa: BLE001 - whatever stops a conversion, the Android song can be installed
+        for path in workspace.glob("mvstudio_*"):
+            path.unlink()
+        return files, [], f"{pack}: {error or type(error).__name__}"
+    return {**files, **made}, [(workspace / ios_name(pack), _destination(root, f"static/{ios_name(pack)}"))
+                               for pack, content in made.items() if content != present.get(pack)], None
+
+
+def _publish(root, staged, files, converted=()):
+    """Put the files in their places. A converted file replaces an earlier conversion of the same pack."""
     folders = {path.parent for path, _ in staged}
     # Earlier interrupted installs can leave verified files in place. Flush
     # their directories too before the catalog starts pointing at those files.
@@ -439,6 +502,8 @@ def _publish(root, staged, files):
         for stage, dest in staged:
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.rename(stage, dest)  # Windows refuses an existing destination.
+        for stage, dest in converted:
+            os.replace(stage, dest)
         return
 
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
@@ -446,6 +511,8 @@ def _publish(root, staged, files):
         for stage, dest in staged:
             dest.parent.mkdir(parents=True, exist_ok=True)
             _rename_no_replace(root_fd, stage.relative_to(root), dest.relative_to(root))
+        for stage, dest in converted:
+            os.replace(stage, dest)
         for path in sorted(folders, key=lambda folder: len(folder.parts), reverse=True):
             fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -486,12 +553,13 @@ def _revision(delta):
     return revision if type(revision) is int else None
 
 
-def _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256):
+def _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256, ios):
     """What Remove MV needs later: the exact catalogs and every file this install publishes."""
     if expected_sha256 is None:
         archive.fp.seek(0)
         expected_sha256 = file_digest(archive.fp, "sha256").hexdigest()
     files = {destinations[relative]: [item.bytes, item.sha256] for relative, item in profile.files.items()}
+    files.update({f"static/{ios_name(pack)}": [item.bytes, item.sha256] for pack, item in ios.items()})
     review = package.stage_reviews.get(target)
     if review is not None:
         raw = mv_song_stage_review.encode(review)
@@ -515,7 +583,11 @@ def _recover_removals(root):
 
 
 def install_package(root, path, *, target=None, expected_sha256=None):
-    """Install the selected archive while the calling application holds the server stopped."""
+    """Install the selected archive while the calling application holds the server stopped.
+
+    The result names the ``platforms`` whose game can play the song. Without iOS, ``iosProblem`` says why;
+    the iPhone app has no Android game, so there such an MV is refused before anything is written.
+    """
     root = Path(root).resolve(strict=True)
     with _archive(path, expected_sha256) as archive, guard(root):
         _recover_removals(root)
@@ -535,21 +607,29 @@ def install_package(root, path, *, target=None, expected_sha256=None):
             scope["stage_motion_sha256"] = ""
         with TemporaryDirectory(prefix=".mv-song-install-", dir=root) as directory:
             staged = _stage_payload(root, archive, package, profile, Path(directory), destinations)
+            ios, converted, problem = _ios_files(root, delta, profile, staged, Path(directory))
+            if problem and sys.platform == "ios":
+                refused = PackError(NO_IOS)
+                refused.labels = (problem,)
+                raise refused
+            scope["ios_packs"] = {pack: item.bytes for pack, item in ios.items()}
             apply_delta(root, delta, dry_run=True, **scope)
             if reviewed_stat is not None:
                 current = os.fstat(archive.fp.fileno())
                 _require((current.st_size, current.st_mtime_ns, current.st_ctime_ns) ==
                          (reviewed_stat.st_size, reviewed_stat.st_mtime_ns, reviewed_stat.st_ctime_ns),
                          "The selected MV package has changed. Open it again to review it.")
-            record = _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256)
+            record = _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256, ios)
             # Remembered before any file appears, so an install that stops halfway can still be removed.
             mv_song_ledger.record_pending(root, package.live_id, profile.catalog.sha256, record)
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
-            _publish(root, staged, destinations.values())
+            _publish(root, staged, destinations.values(), converted)
             _publish_stage_review(root, Path(directory), package, target, profile)
             changes = apply_delta(root, delta, install_record=record, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target,
-            "pickerStageId": picker_stage, "nativeDifficultyId": package.stage_id, "filesAdded": len(staged),
+            "platforms": ("android",) if problem else ("android", "ios"), "iosProblem": problem,
+            "pickerStageId": picker_stage, "nativeDifficultyId": package.stage_id,
+            "filesAdded": len(staged) + len(converted),
             "catalog": changes}

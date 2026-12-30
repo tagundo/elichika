@@ -5,6 +5,7 @@
 static constexpr uintptr_t kSIFASMVBase=0x100000000ULL;
 static constexpr uintptr_t kSIFASMVRX=0x105b80000ULL;
 static constexpr uintptr_t kSIFASMVRW=0x105b84000ULL;
+static constexpr uint64_t kSIFASMVFileInsertion=91455488;
 static constexpr size_t kSIFASMVHookCount=16;
 static constexpr size_t kSIFASMVRXSize=1024;
 static constexpr size_t kSIFASMVSidecarSize=384;

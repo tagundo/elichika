@@ -12,9 +12,24 @@ import (
 	"elichika/subsystem/user_present"
 	"elichika/subsystem/user_tower"
 	"elichika/userdata"
+	"elichika/utils"
 
 	"fmt"
+
+	"xorm.io/xorm"
 )
+
+// the title in gamedata is already translated, and the present box would drop the spaces of a translated text
+func getTowerTitleKey(session *userdata.Session, towerId int32) client.LocalizedText {
+	title := client.LocalizedText{}
+	var exist bool
+	var err error
+	session.Gamedata.MasterdataDb.Do(func(db *xorm.Session) {
+		exist, err = db.Table("m_tower").Where("tower_id = ?", towerId).Cols("title").Get(&title.DotUnderText)
+	})
+	utils.CheckErrMustExist(err, exist)
+	return title
+}
 
 func liveTypeTowerHandler(session *userdata.Session, req request.FinishLiveRequest, live client.Live, startReq request.StartLiveRequest) response.FinishLiveResponse {
 	gamedata := session.Gamedata
@@ -71,6 +86,7 @@ func liveTypeTowerHandler(session *userdata.Session, req request.FinishLiveReque
 				if (req.LiveScore.CurrentScore >= req.LiveScore.TargetScore) && (currentScore.Voltage < req.LiveScore.CurrentScore) {
 					additionalScore := req.LiveScore.CurrentScore - currentScore.Voltage
 					ranking := user_tower.GetRankingByTowerId(session, live.TowerLive.Value.TowerId)
+					session.MarkRankingChanged()
 					ranking.AddScore(session.UserId, additionalScore)
 
 					increasePlayCount = true
@@ -109,6 +125,7 @@ func liveTypeTowerHandler(session *userdata.Session, req request.FinishLiveReque
 		}
 	}
 	if awardFirstClearReward {
+		title := getTowerTitleKey(session, tower.TowerId) // this is resolved everytime user fetch present
 		if tower.Floor[live.TowerLive.Value.FloorNo].TowerClearRewardId != nil {
 			user_info_trigger.AddTriggerBasic(session,
 				client.UserInfoTriggerBasic{
@@ -120,7 +137,7 @@ func liveTypeTowerHandler(session *userdata.Session, req request.FinishLiveReque
 					Content:          reward,
 					PresentRouteType: enum.PresentRouteTypeTowerClearReward,
 					PresentRouteId:   generic.NewNullable(tower.TowerId),
-					ParamServer:      generic.NewNullable(tower.Title),
+					ParamServer:      generic.NewNullable(title),
 					ParamClient:      generic.NewNullable(fmt.Sprint(live.TowerLive.Value.FloorNo)),
 				}, user_present.Duration30Days)
 			}
@@ -136,7 +153,7 @@ func liveTypeTowerHandler(session *userdata.Session, req request.FinishLiveReque
 					Content:          reward,
 					PresentRouteType: enum.PresentRouteTypeTowerProgressReward,
 					PresentRouteId:   generic.NewNullable(tower.TowerId),
-					ParamServer:      generic.NewNullable(tower.Title),
+					ParamServer:      generic.NewNullable(title),
 					ParamClient:      generic.NewNullable(fmt.Sprint(live.TowerLive.Value.FloorNo)),
 				}, user_present.Duration30Days)
 			}

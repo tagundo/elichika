@@ -5,6 +5,9 @@ before any published file changes; the durable ownership intent precedes those
 changes.  Failed publication restores every replaced database, not just the last
 SQLite transaction.  An interrupted process leaves its intent and rollback files
 for inspection instead of making an incomplete role family look installed.
+
+A package for one game is installed for both: the models the game loads are made
+for the other one (costume_prepare). The preserved archive stays the author's.
 """
 from __future__ import annotations
 
@@ -23,6 +26,12 @@ import tempfile
 import uuid
 import zipfile
 import zlib
+
+from addon_zip import NO_SPACE, SPARE_BYTES, AddonError
+import costume_installed
+import costume_prepare
+from costume_management import _moved, note_archive, note_source
+from unity_platforms import NUMBERS, ONLY, CannotFit, other, platform_of
 
 
 ROLES = ("navi_board", "mv_board", "mv_unmasked")
@@ -86,7 +95,7 @@ def is_scene_package(path):
         return False
 
 
-def read_package(path, expected_sha256=None):
+def read_package(path, expected_sha256=None, **options):
     path = _safe_file(path)
     if not path.is_file() or not 0 < path.stat().st_size <= MAX_ARCHIVE_BYTES:
         raise ValueError("Choose a bounded, completed scene costume Mod ZIP.")
@@ -97,7 +106,7 @@ def read_package(path, expected_sha256=None):
     digest = _sha(raw)
     if expected_sha256 is not None and digest != expected_sha256:
         raise ValueError("The selected scene costume package changed before installation.")
-    decoded = _codec().read_package(raw)
+    decoded = _codec().read_package(raw, **options)
     return {**decoded, "raw": raw, "sha256": digest}
 
 
@@ -254,6 +263,79 @@ def _pack_destination(root):
     except (OSError, ValueError, AttributeError):
         pass
     return _safe_file(root / Path(destination).expanduser())
+
+
+def _reuses_face(manifest, platform):
+    """Whether the face of the archive is the game's own, kept for editing only."""
+    return bool(manifest.get("version", 1) == 2 and not manifest.get("execution_model_graph")
+                and manifest.get("dependencies", {}).get(platform, {}).get("facedynamic")
+                and not manifest.get("face_authoring", {}).get(platform))
+
+
+def _execution(manifest, platform):
+    """{role: reference} of the models a game loads."""
+    if manifest.get("execution_model_graph"):
+        # In graph mode the private runtime face is a graph node. The
+        # separate facedynamic resource remains canonical authoring input.
+        return {"graph:" + key: node["resource"]
+                for key, node in manifest["execution_model_graph"][platform]["nodes"].items()}
+    face = None if _reuses_face(manifest, platform) else manifest.get("dependencies", {}).get(platform, {}).get("facedynamic")
+    return {**{role: manifest["platforms"][platform][role] for role in ROLES}, **({"facedynamic": face} if face else {})}
+
+
+def for_both_games(decoded, versions, make_from=None):
+    """`decoded` with the models of each game.
+
+    "games": {game: the one whose part of the manifest counts for it}, "models": {(game, member): plain data},
+    "notes": what there is to say. `versions` is a costume_prepare.Session. Of two different models `make_from` names the
+    game whose one counts.
+    """
+    manifest, files = decoded["manifest"], decoded["files"]
+    own, differ = list(manifest["platforms"]), []
+    if len(own) > 1 and not manifest.get("execution_model_graph"):
+        android, ios = ({role: files[reference["member"]] for role, reference in _execution(manifest, platform).items()}
+                        for platform in NUMBERS)
+        for role in sorted(android.keys() & ios.keys() - {"navi_board"}):
+            differ += versions.differences(android[role], ios[role], role, (android.get("facedynamic"), ios.get("facedynamic")))
+        if make_from and not all(note.get("usual") for note in differ):
+            own = [make_from]
+    members = {platform: {reference["member"]: files[reference["member"]] for reference in _execution(manifest, platform).values()}
+               for platform in own}
+    if len(own) == 1:
+        made, notes = versions.models(members[own[0]])
+        if len(manifest["platforms"]) > 1:
+            notes = [note | {"kind": "remade"} if note["kind"] == "made" else note for note in notes]
+    else:
+        made, notes = {}, []
+        for platform in own:
+            made[platform] = {}
+            for member, raw in members[platform].items():
+                try:
+                    made[platform][member], more = versions.version(raw, platform)
+                    notes += [note | {"own": True} for note in more]
+                except CannotFit as error:
+                    if error.reason not in ONLY:
+                        raise
+                    made[platform][member] = raw
+                    notes.append(error.note | {"own": True})
+        notes += differ
+        if not any(note["kind"] in ONLY for note in notes):
+            notes.insert(0, {"kind": "finished"})
+    # The game of the archive comes first, because what is proven there counts for the other one.
+    games = {platform: platform if platform in own else own[0] for platform in sorted(made, key=lambda platform: platform not in own)}
+    return {**decoded, "games": games, "platforms": tuple(games), "notes": notes,
+            "models": {(platform, member): data for platform, found in made.items() for member, data in found.items()}}
+
+
+def prepare_versions(path, versions):
+    """Make the models a package lacks before the server stops. The installer checks the whole package again."""
+    decoded = read_package(path, native_validator=lambda raw: NUMBERS.get(platform_of(raw)))
+    known = costume_installed.installed_again(decoded["sha256"], ".")
+    # The models of a clone's archive get other names at the installation, and their versions are made there.
+    if _graph_contract(decoded["manifest"]) is None:
+        wish = versions.wish(Path(path).name)
+        if known is None or wish or costume_installed.gone(known[1]):
+            for_both_games(decoded, versions, wish or known and known[0]["source"].get("made_from"))
 
 
 def _check_source_provenance(manifest, source_models, region, platform, db):
@@ -466,8 +548,12 @@ def _private_face_contract(manifest, files):
                 raise ValueError("The bare runtime costume is not bound to its private edited face.")
 
 
-def prepare_package(decoded, root="."):
-    """Pure catalogue preflight; no pack, database or journal is written here."""
+def prepare_package(decoded, root=".", versions=None, make_from=None):
+    """Pure catalogue preflight; no pack, database or journal is written here. Whether the costume is there already is a
+    question for costume_installed.again.
+
+    Without `versions` (a costume_prepare.Session) the package stays for the games it was made for.
+    """
     manifest, files = decoded["manifest"], decoded["files"]
     shared, target, variant, aliases = _routing_contract(manifest)
     graph = _graph_contract(manifest)
@@ -479,6 +565,9 @@ def prepare_package(decoded, root="."):
         plan.decoded = decoded
         manifest, files = decoded["manifest"], decoded["files"]
         graph = _graph_contract(manifest)
+    if versions is not None:
+        plan.decoded = decoded = for_both_games(decoded, versions, make_from)
+    games, models = decoded.get("games") or {platform: platform for platform in manifest["platforms"]}, decoded.get("models", {})
     plan.target_member_id, plan.default_variant = target, variant
     historical_ids = set()
     for receipt_path in (plan.root / ".costume-management" / "receipts").glob("*.json"):
@@ -487,10 +576,6 @@ def prepare_package(decoded, root="."):
             raise ValueError("An installed costume receipt exceeds its size limit.")
         previous = json.loads(receipt_path.read_text(encoding="utf-8"))
         historical_ids.update(value for value in previous.get("suit_ids", []) if type(value) is int)
-        if (previous.get("kind") == "scene" and previous.get("state") == "committed"
-                and decoded.get("producer_package_sha256", decoded["sha256"]) in
-                (previous.get("source", {}).get("package_sha256"), previous.get("source", {}).get("producer_package_sha256"))):
-            raise ValueError("This exact scene costume package is already installed.")
     defaults = _defaults()
     master_connections = []
     try:
@@ -519,6 +604,7 @@ def prepare_package(decoded, root="."):
                 roots = {bindings["mv_board"]: plan.model_paths["mv_board"],
                          bindings["mv_unmasked"]: plan.model_paths["mv_unmasked"]}
                 graph_paths[platform] = {key: roots.get(key) or "scene" + uuid.uuid4().hex for key in family["nodes"]}
+            graph_paths = {platform: graph_paths[own] for platform, own in games.items()}
             plan.graph_model_paths = {region: graph_paths for region in REGION_LANGUAGES}
         face_path = "scene" + uuid.uuid4().hex
         thumbnail_path = "scene" + uuid.uuid4().hex if manifest.get("thumbnail") else defaults["DEFAULT_THUMBNAILS"][209]
@@ -565,17 +651,11 @@ def prepare_package(decoded, root="."):
                 plan.add(relative, "m_dictionary", {"id": key, "message": name})
         destination = _pack_destination(plan.root)
         pack_records = {}
-        for platform, role_refs in manifest["platforms"].items():
-            values = ({"graph:" + key: node["resource"] for key, node in graph[platform]["nodes"].items()}
-                      if graph else {role: role_refs[role] for role in ROLES})
-            # In graph mode the private runtime face is a graph node. The
-            # separate facedynamic resource remains canonical authoring input.
-            authoring_face = manifest.get("dependencies", {}).get(platform, {}).get("facedynamic")
-            face_authoring = manifest.get("face_authoring", {}).get(platform)
-            face_reuse = authoring_face if shared and not graph and not face_authoring else None
-            face = None if graph or face_reuse else authoring_face
-            if face:
-                values["facedynamic"] = face
+        for platform, own in games.items():
+            values = _execution(manifest, own)
+            face_authoring = manifest.get("face_authoring", {}).get(own)
+            face_reuse = manifest["dependencies"][own]["facedynamic"] if _reuses_face(manifest, own) else None
+            face = values.get("facedynamic")
             if manifest.get("thumbnail"):
                 values["thumbnail"] = manifest["thumbnail"]
             pack_records[platform] = {}
@@ -584,7 +664,7 @@ def prepare_package(decoded, root="."):
                 # roles by byte hash: equal bytes may have distinct identities.
                 if role in aliases and aliases[role] != role:
                     continue
-                raw = files[ref["member"]]
+                raw = models.get((platform, ref["member"]), files[ref["member"]])
                 namespace = plan.install_key + ":" + ("thumbnail" if role == "thumbnail" else platform + ":" + role)
                 pack_name, encrypted = _pack(raw, namespace)
                 if pack_name in plan.files and plan.files[pack_name]["data"] != encrypted:
@@ -599,24 +679,26 @@ def prepare_package(decoded, root="."):
                     if not path.is_file():
                         raise ValueError("Missing game asset catalogue: " + relative)
                     with closing(_connect(path, readonly=True)) as db:
-                        _check_source_provenance(manifest, source_models, region, platform, db)
-                        reused_face = None
-                        if face_reuse:
-                            from costume_scene_sources import face_preflight
-                            proof = face_preflight(db, files[face_reuse["member"]], root=plan.root,
-                                                   platform=platform, region=region, source_suit_id=source_suit)
-                            reused_face = proof["asset_path"]
-                            plan.authoring_face_reuse.append({"database": relative, **proof})
-                        private_face_source = None
-                        if face and face_authoring:
-                            # The edited face has a private runtime CAB. Admit
-                            # its public dependency closure only after proving
-                            # the separate immutable original against the CDN.
-                            from costume_scene_sources import face_preflight
-                            proof = face_preflight(db, files[face_authoring["original"]["member"]], root=plan.root,
-                                                   platform=platform, region=region, source_suit_id=source_suit)
-                            private_face_source = proof["asset_path"]
-                            plan.authoring_face_reuse.append({"database": relative, "runtime_private": True, **proof})
+                        if platform == own:
+                            _check_source_provenance(manifest, source_models, region, platform, db)
+                        reused_face = private_face_source = None
+                        if face_reuse or face and face_authoring:
+                            if platform == own:
+                                # The edited face has a private runtime CAB. Admit
+                                # its public dependency closure only after proving
+                                # the separate immutable original against the CDN.
+                                from costume_scene_sources import face_preflight
+                                original = face_reuse or face_authoring["original"]
+                                proof = face_preflight(db, files[original["member"]], root=plan.root,
+                                                       platform=platform, region=region, source_suit_id=source_suit)
+                                face_source = proof["asset_path"]
+                                plan.authoring_face_reuse.append({
+                                    "database": relative, **({} if face_reuse else {"runtime_private": True}), **proof})
+                            # The game's own face has the same name in the other game.
+                            if face_reuse:
+                                reused_face = face_source
+                            else:
+                                private_face_source = face_source
                         package_key = "suit:" + str(plan.suit_id)
                         mapping = {}
                         for role, (pack_name, size) in pack_records[platform].items():
@@ -660,7 +742,7 @@ def prepare_package(decoded, root="."):
                             dependencies[face_path] = [row[0] for row in db.execute(
                                 "SELECT dependency FROM member_model_dependency WHERE asset_path=?", (private_face_source,))]
                         if graph:
-                            for key, node in graph[platform]["nodes"].items():
+                            for key, node in graph[own]["nodes"].items():
                                 logical = graph_paths[platform][key]
                                 outgoing = [graph_paths[platform][dependency] for dependency in node["model_dependencies"]]
                                 for shader in node["shared_shader_dependencies"]:
@@ -715,6 +797,21 @@ def prepare_package(decoded, root="."):
             db.close()
 
 
+def _check_space(plan):
+    """Every database is copied before anything changes, which takes far more space than the costume."""
+    needed = {}
+    for folder, sizes in ((plan.root, (os.path.getsize(plan.root / relative) for relative in plan.db_paths)),
+                          *((Path(value["path"]).parent, (value["size"],)) for value in plan.files.values())):
+        while not folder.is_dir():
+            folder = folder.parent
+        device = needed.setdefault(os.stat(folder).st_dev, [folder, SPARE_BYTES])
+        device[1] += sum(sizes)
+    for folder, need in needed.values():
+        free = shutil.disk_usage(folder).free
+        if need > free:
+            raise AddonError(NO_SPACE, need=need >> 20, free=free >> 20)
+
+
 def _stage_databases(plan, stage):
     snapshots = {}
     for relative in sorted(plan.db_paths):
@@ -753,15 +850,98 @@ def _stage_databases(plan, stage):
     return snapshots
 
 
+def _plan_for_both_games(decoded, root, versions, log, make_from):
+    """The plan for both games, or for the game of the package when the catalogs of the other one lack what it needs."""
+    try:
+        return prepare_package(decoded, root, versions, make_from)
+    except CannotFit:
+        raise
+    except ValueError as error:
+        own = tuple(decoded["manifest"]["platforms"])
+        if len(own) > 1:
+            raise
+        plan = prepare_package(decoded, root)  # a refusal of the package itself comes again
+        log(str(error))
+        plan.decoded = {**plan.decoded, "notes": [{"kind": "no_data", "A": own[0], "B": other(own[0])}]}
+        return plan
+
+
+def _put_files_back(path, receipt):
+    """Write the files of an installed scene that are gone once more. The same package and the same name of the installation
+    give the same bytes, which the record knows."""
+    import addon_store
+    missing = {item["sha256"]: item["path"] for item in receipt["owned_files"] if not os.path.isfile(item["path"])}
+    source, key = receipt["source"], Path(receipt["source"]["archive_path"]).stem
+    kept = Path(source["archive_path"]).is_file()
+    decoded = read_package(source["archive_path"], source["package_sha256"]) if kept else _rebase_execution_graph(read_package(path), key)
+    with costume_prepare.session() as versions:
+        decoded = for_both_games(decoded, versions, source.get("made_from"))
+    manifest, files = decoded["manifest"], [decoded["raw"]]
+    for platform, own in decoded["games"].items():
+        files += [_encrypt(decoded["models"][platform, reference["member"]]) for reference in _execution(manifest, own).values()]
+    files += [_encrypt(decoded["files"][manifest["thumbnail"]["member"]])] if manifest.get("thumbnail") else []
+    for data in files:
+        name = missing.pop(_sha(data), None)
+        if name:
+            addon_store.store_file(name, data)
+    if source["archive_path"] in missing.values():  # the archive of a clone holds the time of its making
+        addon_store.store_file(source["archive_path"], decoded["raw"])
+        note_archive(receipt["install_id"], source["archive_path"], decoded["raw"])
+    addon_store.commit()
+
+
+def _made_from(notes):
+    return next((note["A"] for note in notes if note["kind"] == "remade"), None)
+
+
+def _rebuild(path, receipt, suit, wish, before):
+    """The files of an installed scene are gone, or the user wants the models of one game for both."""
+    if not wish:
+        _put_files_back(path, receipt)
+        return []
+    decoded = read_package(path)
+    if decoded["manifest"].get("execution_model_graph"):
+        return []  # the archive of a clone, whose models are not compared
+    with costume_prepare.session() as versions:
+        plan = prepare_package(decoded, Path.cwd(), versions, wish)
+    notes = [note for note in plan.decoded["notes"] if note["kind"] == "remade"]
+    if notes:
+        old, new = receipt["source"]["role_model_paths"], plan.model_paths
+        paths = {new[role]: old[role] for role in ROLES}
+        with costume_installed.reading() as query:
+            faces = {path for place in costume_installed.PLACES for path in costume_installed.models(suit, place, query)} - set(old.values())
+        paths.update(zip({item["row"]["asset_path"] for item in plan.rows if item["table"] == "member_model"} - set(new.values()), faces))
+        costume_installed.renew(suit, plan, paths, before)
+        note_source(receipt["install_id"], made_from=wish)
+    return notes
+
+
+def _differences(path):
+    with costume_prepare.session() as versions:
+        return [note for note in for_both_games(read_package(path), versions)["notes"] if note["kind"] in ("different", "unsure")]
+
+
 def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log=print):
     """Install one complete scene package; caller must hold its server pause."""
+    from costume_management import find_packages, in_lists, replaced
     from database_maintenance import guard
     root = Path(root).resolve()
     with guard(root):
+        digest, wish = _hash_file(_safe_file(path)), costume_prepare.wish(Path(path).name)
+        if expected_sha256 in (None, digest):
+            known = costume_installed.again(root, digest, do_backup, lambda *found: _rebuild(path, *found), wish, lambda: _differences(path))
+            if known:
+                return known
+        earlier = find_packages(digest, root)
+        if any(in_lists(receipt, root) for receipt in earlier) and root != Path.cwd().resolve():
+            raise ValueError("This exact scene costume package is already installed.")
         decoded = read_package(path, expected_sha256)
         producer_package_sha256 = decoded["sha256"]
-        plan = prepare_package(decoded, root)
-        return publish_plan(plan, path, producer_package_sha256, do_backup=do_backup, log=log)
+        with costume_prepare.session() as versions:
+            plan = _plan_for_both_games(decoded, root, versions, log, wish)
+        result = publish_plan(plan, path, producer_package_sha256, do_backup=do_backup, log=log)
+        replaced(earlier, root)
+        return {**result, "notes": plan.decoded["notes"]}
 
 
 def publish_plan(plan, path, producer_package_sha256, *, do_backup=True, log=print,
@@ -780,6 +960,7 @@ def publish_plan(plan, path, producer_package_sha256, *, do_backup=True, log=pri
             raise InterruptedError("Costume installation was cancelled.")
     with guard(root):
         check_cancelled()
+        _check_space(plan)
         decoded = plan.decoded
         if do_backup:
             if root != Path.cwd().resolve():
@@ -807,8 +988,14 @@ def publish_plan(plan, path, producer_package_sha256, *, do_backup=True, log=pri
                         "main_model_path": plan.main_model_path,
                         "authoring_face_reuse": plan.authoring_face_reuse,
                         "execution_identity_rebased": decoded.get("execution_identity_rebased", False),
+                        "made_from": _made_from(decoded.get("notes", ())),
                         "rollback_directory": str(stage), "publication": "staged-databases-v1"}
             ownership_source.update(source_metadata or {})
+            if sys.platform == "darwin" or os.environ.get("ELICHIKA_MAC_RECOVERY") == "1":
+                # Record both versions before publishing anything, including grants in userdata.db.
+                ownership_source["database_hashes"] = {
+                    relative: [digest, _hash_file(stage / "new" / relative)]
+                    for relative, digest in snapshots.items()}
             receipt = begin_install(kind=kind, label=label or decoded["manifest"]["display_name"],
                 source=ownership_source,
                 owned_rows=[item for item in plan.rows if item["db"] != "userdata.db"],
@@ -853,7 +1040,8 @@ def publish_plan(plan, path, producer_package_sha256, *, do_backup=True, log=pri
                     "source_archive": str(source_archive), "model_paths": plan.runtime_model_paths,
                     "canonical_model_paths": plan.canonical_model_paths,
                     "graph_model_paths": plan.graph_model_paths,
-                    "target_member_id": plan.target_member_id, "default_variant": plan.default_variant}
+                    "target_member_id": plan.target_member_id, "default_variant": plan.default_variant,
+                    "platforms": sorted(decoded.get("platforms") or decoded["manifest"]["platforms"])}
         except BaseException as error:
             if complete:
                 # An output/logging error cannot undo durable committed state.
@@ -941,7 +1129,7 @@ def installed_scene_source(suit_id, *, root="."):
             if _selected(databases[relative], item["table"], item["key"]) != [item["row"]]:
                 raise ValueError("The installed scene costume changed; reopen its preserved original archive explicitly.")
     for item in receipt["owned_files"]:
-        owned = _safe_file(item["path"])
+        owned = _safe_file(_moved(root, {"role": "pack", **item})["path"])
         if not owned.is_file() or owned.stat().st_size != item["size"] or _hash_file(owned) != item["sha256"]:
             raise ValueError("An installed scene costume file changed or is missing.")
     decoded = read_package(archive, source["package_sha256"])

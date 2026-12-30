@@ -12,7 +12,12 @@ func GetBootstrapLoginBonus(session *userdata.Session) client.BootstrapLoginBonu
 		NextLoginBonsReceiveAt: nextLoginBonusTime(session.Time).Unix(),
 	}
 
-	if session.UserStatus.TutorialPhase == enum.TutorialPhaseTutorialEnd && *config.Conf.TimeZone != "" {
+	// Leave the next reset visible to the client, but never advance reward
+	// history or add presents while login bonuses are disabled.
+	if disabled := config.Conf.DisableLoginBonus; disabled != nil && *disabled {
+		return res
+	}
+	if session.UserStatus.TutorialPhase == enum.TutorialPhaseTutorialEnd {
 		// users in tutorial mode shouldn't get login bonus
 		for _, loginBonus := range session.Gamedata.LoginBonus {
 			handler[loginBonus.LoginBonusHandler](loginBonus.LoginBonusHandlerConfig, session, loginBonus, &res)

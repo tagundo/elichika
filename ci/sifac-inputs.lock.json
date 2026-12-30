@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "purpose": "What the GL D88 client reads and draws SIFAC songs with, for the iOS client; the iOS cue evaluator is D88's and refuses songs with the shorter 17.39 effects",
+  "client": {
+    "repository": "tagundo/SIFAS-Client",
+    "commit": "908ff02df4b338edfee66978a4e534cd4470e446",
+    "name": "351b4fa6256b503fc30d8ad70b1e7e95973d109883f5d6c5c81016106061b89e.sifasmv",
+    "bytes": 145598218,
+    "sha256": "351b4fa6256b503fc30d8ad70b1e7e95973d109883f5d6c5c81016106061b89e",
+    "part_blobs": [
+      "6771a799a023dc3d9ff67a387b7353f6f8ca26ac",
+      "f6e304ca2ff633ed2c9e6070d1ce058d24258c7d",
+      "4072a7295994ca6b5751604743290ea71c1a115d",
+      "a3081410052a1ca8e755ea3119d8283c399304b4"
+    ]
+  },
+  "inputs": {
+    "name": "sifac-inputs.zip",
+    "bytes": 88495507,
+    "sha256": "5e82cdc43a871a4479bd6c2454fe7876727a86046290ecc788246a6bd2393d98"
+  },
+  "bank": {
+    "name": "sf59-ios.unity",
+    "bytes": 177975,
+    "sha256": "7a5f0885e7d7acf72c768b112ddb01e29f395b7fcb8fab0a49f331282832beb9"
+  },
+  "index_sha256": "100b467a06cacea50be37f0abe2aab2575b5caa83508bbc3011673a6bc41093c"
+}

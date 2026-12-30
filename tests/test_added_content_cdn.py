@@ -1,6 +1,6 @@
 """Added-content completion must preserve the user's source CDN configuration.
 
-The four interactive scripts execute their actual completion AST in disposable
+The three interactive scripts execute their actual completion AST in disposable
 folders, after the point where an installation succeeds. The shader path runs
 its real pack/SQLite registration on a private synthetic database; only shader
 platform detection is substituted. No game data, network or user DB is used.
@@ -20,13 +20,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import costume_prepare
 import elichika_costume_transparency_tool as shader
 
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLERS = (
     "costume_addon_installer.py", "live_addon_installer.py",
-    "card_addon_installer.py", "camera_live_timeline_replacer.py",
+    "card_addon_installer.py",
     "elichika_costume_transparency_tool.py",
 )
 HINT = "Added files are served automatically by Elichika; the source CDN setting is unchanged."
@@ -68,7 +69,7 @@ def forbid_config_writes(config):
 def completion_code(filename):
     """Compile original product completion statements, without interactive DB work."""
     tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"), filename=filename)
-    if filename in ("costume_addon_installer.py", "camera_live_timeline_replacer.py"):
+    if filename == "costume_addon_installer.py":
         nodes = [node for node in tree.body if isinstance(node, ast.If)
                  and isinstance(node.test, ast.Name) and node.test.id == "mod_installed"]
         assert nodes, "The install success guard must remain present"
@@ -102,19 +103,15 @@ class AddedContentCdnTests(unittest.TestCase):
                 (work / "asset.unity").write_bytes(b"private temporary extracted asset")
                 namespace = {"mod_installed": True, "nested_path_batch": str(nested),
                     "temp_directory": str(work), "check_json_config": str(config),
-                    "shutil": shutil, "sys": sys, "json": json}
+                    "shutil": shutil, "sys": sys, "json": json, "os": os,
+                    "costume_prepare": costume_prepare, "costume_notes": [], "picture_notes": [], "zip_file_path": "card.zip"}
                 output = io.StringIO()
                 with forbid_config_writes(config), contextlib.redirect_stdout(output):
-                    if filename == "live_addon_installer.py":
-                        with self.assertRaises(SystemExit) as ended:
-                            exec(code, namespace)
-                        self.assertEqual(ended.exception.code, 1, "Existing live installer exit behavior is preserved")
-                    else:
-                        exec(code, namespace)
+                    exec(code, namespace)  # an exit code here would report a finished installation as failed
                 self.assertEqual(output.getvalue().count(HINT), 1)
                 self.assertIn("FINISHED", output.getvalue())
                 self.assertNotIn("CDN server updated", output.getvalue())
-                cleaned = nested if filename in ("costume_addon_installer.py", "camera_live_timeline_replacer.py") else work
+                cleaned = nested if filename == "costume_addon_installer.py" else work
                 self.assertFalse(cleaned.exists(), "Existing successful-install cleanup still runs")
                 self.assert_config_unchanged(config, raw, modified)
 
@@ -127,11 +124,8 @@ class AddedContentCdnTests(unittest.TestCase):
     def test_card_completion_keeps_source_and_does_not_force_legacy_all_path_type(self):
         self.check_completion("card_addon_installer.py")
 
-    def test_camera_completion_keeps_every_source_cache_and_legacy_path_setting(self):
-        self.check_completion("camera_live_timeline_replacer.py")
-
     def test_unsuccessful_batch_does_not_claim_added_files_or_remove_nested_inputs(self):
-        for filename in ("costume_addon_installer.py", "camera_live_timeline_replacer.py"):
+        for filename in ("costume_addon_installer.py",):
             with self.subTest(installer=filename), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 config, raw, modified = write_config(root, SOURCES[0], False, "custom_mapping")
@@ -183,6 +177,27 @@ class AddedContentCdnTests(unittest.TestCase):
                     self.assertEqual(connection.execute("SELECT pack_num FROM m_asset_package WHERE package_key='main'").fetchone(), ("2",))
                 self.assertEqual((root / "static" / pack).read_bytes(), shader.xor_bytes(bundle.read_bytes()))
                 self.assert_config_unchanged(config, raw, modified)
+
+    def test_the_shader_is_installed_for_both_games(self):
+        """The tool brings a bundle for each game. One the user gives replaces the one for its game."""
+        own = {game: ROOT / name for game, name in shader.OWN_BUNDLES.items()}
+        for given in ([], [own["ios"]], [own["android"]], [own["android"], own["ios"]]):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                catalog = self.shader_database(root)
+                ios = catalog.with_name(catalog.name.replace("asset_a", "asset_i"))
+                ios.write_bytes(catalog.read_bytes())
+                arguments = [part for bundle in given for part in ("--shader", str(bundle))] or ["--shader"]
+                with patch.object(sys, "argv", ["tool", "-r", str(root), "--asset-path", "member-main", *arguments]), \
+                        contextlib.redirect_stdout(io.StringIO()) as said:
+                    shader.main()
+                self.assertEqual(said.getvalue().count("comes with this tool"), 2 - len(given))
+                for path, game in ((catalog, "android"), (ios, "ios")):
+                    with contextlib.closing(sqlite3.connect(path)) as connection:
+                        pack, = connection.execute("SELECT pack_name FROM shader WHERE asset_path='member-main'").fetchone()
+                    stored = shader.xor_bytes((root / "static" / pack).read_bytes())
+                    self.assertEqual(shader.bundle_platform(stored), game)
+                    self.assertEqual(stored, shader.apply_transparent_blend(own[game].read_bytes()))
 
     def test_shader_no_matching_row_retains_warning_and_does_not_claim_success(self):
         with tempfile.TemporaryDirectory() as temporary:

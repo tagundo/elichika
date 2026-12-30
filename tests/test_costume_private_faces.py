@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import random
 import sqlite3
-import struct
 import subprocess
 import sys
 import tempfile
@@ -22,24 +21,25 @@ from unittest.mock import patch
 import zipfile
 
 from costume_installer_defaults import DEPENDENCIES, DEFAULT_THUMBNAILS
+import unity_bundle_fixture
+import unity_platforms
 
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "costume_addon_installer.py"
-FIXTURE = ROOT / "modtools/tests/fixtures/viewer_textured_triangle.unity"
 
 
 def helpers():
     """Load actual helpers without starting the script's interactive main flow."""
     names = {"DEPENDENCIES", "CHARACTER_NAMES", "DEFAULT_THUMBNAILS", "ASSET_DB_PATHS",
              "PACKAGE_DB_PATHS", "DICTIONARY_DBS"}
-    functions = {"db_platform", "unique_asset_path", "insert_dependencies", "facedynamic_for_db",
+    functions = {"db_platform", "unique_asset_path", "insert_dependencies", "facedynamic_for_db", "insert_thumbnail", "map_thumbnail",
                  "insert_asset_records", "insert_package_records", "manipulate_file"}
     nodes = [node for node in ast.parse(SCRIPT.read_text()).body
              if isinstance(node, ast.FunctionDef) and node.name in functions
              or isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id in names
                                                      for target in node.targets)]
-    result = {"sqlite3": sqlite3, "random": random, "hashlib": hashlib,
+    result = {"database": sqlite3.connect, "random": random, "hashlib": hashlib,
               "DEPENDENCIES": DEPENDENCIES, "DEFAULT_THUMBNAILS": DEFAULT_THUMBNAILS}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SCRIPT), "exec"), result)
     return result
@@ -149,16 +149,10 @@ class PrivateFaceRoutingTests(unittest.TestCase):
                                 self.assertNotIn(dependency, {ctx["costume_path"], ctx["rina_path"], ctx["facedynamic_path"]})
 
 
-def platform_fixture(platform):
-    raw = bytearray(FIXTURE.read_bytes())
-    version = struct.unpack_from(">I", raw, 8)[0]
-    position = 20 + (28 if version >= 22 else 0)
-    position = raw.index(0, position) + 1
-    struct.pack_into(">i" if raw[16] else "<i", raw, position, 13 if platform == "android" else 9)
-    return bytes(raw)
+def platform_fixture(platform, **options):
+    return unity_bundle_fixture.model(platform=unity_platforms.NUMBERS[platform], **options)
 
 
-@unittest.skipUnless(FIXTURE.is_file(), "Pinned modtools serialized Unity fixture is required")
 class PrivateFaceInstallerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -261,7 +255,7 @@ class PrivateFaceInstallerTests(unittest.TestCase):
         for path, raw in self.original_packs.items():
             self.assertEqual(path.read_bytes(), raw)
 
-    def verify(self, member, fields, files, platforms, costume_id=900000001, *, check_untouched=True):
+    def verify(self, member, fields, files, platforms=("android", "ios"), costume_id=900000001, *, check_untouched=True, convertible=True):
         for relative in API["ASSET_DB_PATHS"]:
             native = "ios" if "/asset_i_" in relative else "android"
             path = self.root / relative
@@ -275,12 +269,14 @@ class PrivateFaceInstallerTests(unittest.TestCase):
                 self.assertEqual(owner, member)
                 if member == 209:
                     model = db.execute("SELECT model_asset_path FROM m_suit_view WHERE suit_master_id=?", (costume_id,)).fetchone()[0]
-            is_dual = bool(fields.get("costume_file_ios"))
-            field = "costume_facedynamic_file_ios" if native == "ios" and is_dual else "costume_facedynamic_file"
+            # The face the author made for this game, or the version of the other one.
+            faces = [files[fields[key]] for key in ("costume_facedynamic_file", "costume_facedynamic_file_ios") if fields.get(key)]
+            faces.sort(key=lambda raw: unity_platforms.platform_of(raw) != native)
+            face = unity_platforms.fit(faces[0], native)[0] if faces and (native == "android" or convertible) else None
             with closing(sqlite3.connect(path)) as db:
                 dependencies = [row[0] for row in db.execute("SELECT dependency FROM member_model_dependency WHERE asset_path=?", (model,))]
                 default = next(value for kind, _, value in API["DEPENDENCIES"][member] if kind == "face_or")
-                if not fields.get(field):
+                if face is None:
                     self.assertIn(default, dependencies)
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM m_asset_package_mapping WHERE package_key=?",
                                                 (f"suit:{costume_id}",)).fetchone()[0], 1 + (member == 209))
@@ -294,7 +290,7 @@ class PrivateFaceInstallerTests(unittest.TestCase):
                 face_path, pack, size = private[0]
                 encoded = bytearray((self.packs / pack).read_bytes())
                 API["manipulate_file"](encoded, 12345, 0, 0)
-                self.assertEqual(bytes(encoded), files[fields[field]])
+                self.assertEqual(bytes(encoded), face)
                 self.assertEqual(size, len(encoded))
                 self.assertEqual(list(db.execute("SELECT asset_path FROM member_model_dependency WHERE dependency=?", (face_path,))), [(model,)])
                 self.assertEqual(list(db.execute("SELECT package_key FROM m_asset_package_mapping WHERE pack_name=?", (pack,))), [(f"suit:{costume_id}",)])
@@ -305,7 +301,7 @@ class PrivateFaceInstallerTests(unittest.TestCase):
         before = archive.read_bytes()
         self.install()
         self.assert_preserved()
-        self.verify(1, fields, files, {platform})
+        self.verify(1, fields, files)
         self.assertEqual(archive.read_bytes(), before)
 
     def test_actual_cli_single_android_face_is_costume_local(self):
@@ -338,11 +334,20 @@ class PrivateFaceInstallerTests(unittest.TestCase):
 
     def test_actual_cli_older_dual_without_ios_face_keeps_public_ios_face(self):
         self.databases(201)
-        _, fields, files = self.archive("olddual", 201, dual=True, ios_face=False)
+        with patch(__name__ + ".platform_fixture", side_effect=[platform_fixture("android"), platform_fixture("android", trees=False),
+                                                                platform_fixture("ios")]):  # nobody can convert this face
+            _, fields, files = self.archive("olddual", 201, dual=True, ios_face=False)
         output = self.install()
-        self.assertIn("iOS keeps its public default face", output)
+        self.assertIn("In the iOS game this costume is shown with the normal face", output)
         self.assert_preserved()
-        self.verify(201, fields, files, {"android", "ios"})
+        self.verify(201, fields, files, convertible=False)
+
+    def test_older_dual_gets_the_ios_face_it_lacks(self):
+        self.databases(201)
+        _, fields, files = self.archive("olddual", 201, dual=True, ios_face=False)
+        self.assertNotIn("normal face", self.install())
+        self.assert_preserved()
+        self.verify(201, fields, files)
 
     def test_batch_omitted_faces_do_not_inherit_previous_archive_face(self):
         self.databases(1)
@@ -353,12 +358,12 @@ class PrivateFaceInstallerTests(unittest.TestCase):
         self.assertEqual(output.count("deleting temp folder"), 2)
         self.assert_preserved()
         self.verify(1, fields, files, {"android", "ios"})
-        self.verify(1, plain_fields, plain_files, {"android"}, costume_id=900000002, check_untouched=False)
+        self.verify(1, plain_fields, plain_files, costume_id=900000002, check_untouched=False)
         self.assertEqual([first.read_bytes(), second.read_bytes()], originals)
 
-    def test_suffix_face_without_dual_body_is_skipped_before_pack_or_database_writes(self):
+    def test_suffix_face_without_dual_body_reaches_both_games(self):
         self.databases(1)
-        path, _, files = self.archive("invalid", 1, face=False)
+        path, fields, files = self.archive("invalid", 1, face=False)
         with zipfile.ZipFile(path) as source:
             content = {name: source.read(name) for name in source.namelist()}
         content["modinstall.txt"] += b"costume_facedynamic_file_ios = 'invalidfaceios.unity'\n"
@@ -366,13 +371,11 @@ class PrivateFaceInstallerTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as target:
             for name, raw in content.items():
                 target.writestr(name, raw)
+        fields["costume_facedynamic_file_ios"], files["invalidfaceios.unity"] = "invalidfaceios.unity", content["invalidfaceios.unity"]
         original = path.read_bytes()
-        result = self.invoke()
-        self.assertIn("requires costume_file_ios", result.stdout)
-        self.assertIn("Nothing installed", result.stdout)
-        for db, rows in self.original_dbs.items():
-            self.assertEqual(snapshot(db), rows)
-        self.assertEqual({pack: pack.read_bytes() for pack in self.packs.iterdir()}, self.original_packs)
+        self.install()
+        self.assert_preserved()
+        self.verify(1, fields, files)
         self.assertEqual(path.read_bytes(), original)
 
 

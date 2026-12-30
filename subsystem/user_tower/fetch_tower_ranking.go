@@ -15,7 +15,7 @@ import (
 func FetchTowerRanking(session *userdata.Session, towerId int32) (*response.FetchTowerRankingResponse, *response.RecoverableExceptionResponse) {
 	resp := response.FetchTowerRankingResponse{}
 	ranking := GetRankingByTowerId(session, towerId)
-	records := ranking.GetRange(1, 100)
+	records := ranking.GetRange(1, 101) // the last rank is not included
 	// top ranking has 100 people, not really sure what the official numbers are
 	for i := range records {
 		voltage := records[i].Score
@@ -39,17 +39,14 @@ func FetchTowerRanking(session *userdata.Session, towerId int32) (*response.Fetc
 		if low < 1 {
 			low = 1
 		}
-		high := low + 200 - 1
+		high := low + 200
 		records = ranking.GetRange(low, high)
 		for i := range records {
 			voltage := records[i].Score
 			userId := records[i].Id
-			order := int32(i + low)
-			if (i > 0) && (resp.TopRankingCells.Slice[i-1].SumVoltage == voltage) {
-				order = resp.TopRankingCells.Slice[i-1].Order
-			}
+			order, _ := ranking.TiedRankOf(userId) // the first record can be tied with one before the range
 			resp.MyRankingCells.Append(client.TowerRankingCell{
-				Order:            order,
+				Order:            int32(order),
 				SumVoltage:       voltage,
 				TowerRankingUser: GetTowerRankingUser(session, userId),
 			})

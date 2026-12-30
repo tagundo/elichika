@@ -77,6 +77,10 @@ GitHub artifact export, and packages the actual monolithic SIFAS app. It refuses
 an incomplete runtime. Current native dependency failures remain build failures;
 they are never converted into successful packaging receipts.
 
+`--region JP` builds `sdk-compile` and `full-candidate` for the Japanese game
+instead: its input is the released client in `inputs_jp.lock.json`, and the app
+gets an identifier and a name of its own. The workflow does not offer it yet.
+
 The build uses the actual build day in `Asia/Seoul`, preserving the game short
 version `3.12.0` and mapping `YYYY.MM.DD.N` to Apple's `YYMM.DD.N` bundle version.
 The source, assets, tools, game, CPython and native codec identities are recorded
@@ -121,3 +125,28 @@ python3 -B ios/ci/run_build.py --mode sdk-compile --repo . \
   --work /tmp/elichika-ios-build --evidence /tmp/elichika-ios-evidence \
   --delivery /tmp/elichika-ios-candidate
 ```
+
+SIFAC stages need private inputs that are never committed. Prepare them first,
+with Python 3.13, UnityPy and lz4, and give the folder to the build:
+
+```sh
+python3 ci/prepare_sifac.py --client 351b4fa6….sifasmv --gl-contact ../GL/android --server elichika-17.39.apk --output /tmp/sifac
+python3 -B ios/ci/run_build.py … --sifac /tmp/sifac
+```
+
+For current GL and JP motion, supply the local GL Android directory with
+`--gl-contact` or set `SIFAC_GL_CONTACT_DIR`. Preparation also checks the sibling
+`GL/android` directory and previously prepared GL tables. Both the contact blob
+and index must match the GL hashes in the renderer manifest. A partial or mixed
+pair fails preparation. With neither file available a warning identifies the
+legacy D88 motion. D88 remains the source for the Metal shader conversion.
+These private inputs stay outside version control.
+
+This writes the renderer's tables into the checkout, which the compiler embeds,
+and `sifac-runtime.zip` (cue data and Metal stage shaders) and `sifac-kit.zip`
+(song and stage installer), which the app carries in `ElichikaResources`.
+`ci/sifac-inputs.lock.json` pins every input. `--server` is optional: without it
+the installer asks for `sifac-kit.zip`. The workflows read the client archive
+with the `SIFAS_CLIENT_TOKEN` secret and leave the kit out. A build without the
+tables warns and has no SIFAC stage rendering. At start and after each content
+install the app's server publishes the files for the installed SIFAC songs.

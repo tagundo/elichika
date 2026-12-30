@@ -8,6 +8,8 @@ import (
 	"elichika/utils"
 )
 
+// Add a present that can be received at any time. Use this for rewards that the player can only get once
+// or has paid for. Rewards that are given again and again need a duration, or they pile up without a limit.
 func AddPresent(session *userdata.Session, present client.PresentItem) {
 	if session.Gamedata.ContentType[present.Content.ContentType].IsUnique &&
 		(present.Content.ContentType != enum.ContentTypeEmblem) {

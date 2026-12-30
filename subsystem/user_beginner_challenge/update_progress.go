@@ -9,6 +9,14 @@ type Handler = func(*userdata.Session, []any, ...any)
 
 func UpdateProgress(session *userdata.Session, conditionType int32, conditionParam1, conditionParam2 *int32,
 	handler Handler, handlerParams ...any) {
+	// this is called for every mission event, and most of them are not used by any cell
+	isUsed := false
+	for _, cell := range session.Gamedata.BeginnerChallengeCell {
+		isUsed = isUsed || (cell.MissionClearConditionType == conditionType)
+	}
+	if !isUsed {
+		return
+	}
 
 	challengeState := GetBeginnerChallengeCells(session)
 	earliestUncleared := int32((1 << 31) - 1)

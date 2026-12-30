@@ -8,7 +8,6 @@ import (
 	"elichika/generic"
 	"elichika/runtimeinit"
 	"elichika/utils"
-	"io"
 	"os"
 	"reflect"
 
@@ -21,26 +20,33 @@ func init() {
 	registerTables()
 }
 
-func openDatabase() {
-	if config.NativePreview.Root == "" && !utils.PathExists(config.UserdataPath) {
-
-		if utils.PathExists(config.YumemichiPath) {
-
-			src, err := os.Open(config.YumemichiPath)
-			utils.CheckErr(err)
-			defer src.Close()
-
-			dst, err := os.Create(config.UserdataPath)
-			utils.CheckErr(err)
-			defer dst.Close()
-
-			_, err = io.Copy(dst, src)
-			utils.CheckErr(err)
-
-		}
+// Create the user database from the bundled one if there is none.
+//
+// An existing database is left alone, and so is its journal: a journal that is still there means
+// that the server was stopped in the middle of a write. SQLite uses it to undo the unfinished part
+// when the database is opened, without it the database is left half written.
+func prepareUserdata(path, bundledPath string) {
+	if utils.PathExists(path) {
+		return
 	}
-	if !runtimeinit.InProcess {
-		_ = os.Remove(config.UserdataPath + "-journal") // legacy standalone behavior
+	// this one belongs to a database that is gone, it must not be applied to a new one
+	err := os.Remove(path + "-journal")
+	if !os.IsNotExist(err) {
+		utils.CheckErr(err)
+	}
+	if !utils.PathExists(bundledPath) {
+		return
+	}
+	// copy under another name first, so that a copy that was cut short is never used
+	temporaryPath := path + ".new"
+	utils.CopyFile(bundledPath, temporaryPath)
+	err = os.Rename(temporaryPath, path)
+	utils.CheckErr(err)
+}
+
+func openDatabase() {
+	if config.NativePreview.Root == "" {
+		prepareUserdata(config.UserdataPath, config.YumemichiPath)
 	}
 
 	var err error

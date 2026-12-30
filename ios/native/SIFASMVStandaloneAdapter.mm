@@ -1,9 +1,10 @@
 #import "SIFASMVStandaloneAdapter.h"
 #if defined(SIFAS_MV_PLAYCOVER)
 #import "SIFASMVExportFOV.hpp"
+#import "SIFASMVDeviceLanguage.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
-#include "SIFASMVExportPatchProfile.h"
+#include "SIFASMVRegion.h"
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -36,7 +37,7 @@ static __weak UIViewController *SIFASMVPresenter;
 NSDictionary *SIFASMVStandaloneConfiguration(void) {
     NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     return @{@"data_root":documents ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"],
-             @"language":NSLocale.preferredLanguages.firstObject ?: @"en"};
+             @"language":SIFASMVDeviceLanguage()};
 }
 void SIFASMVStandaloneSetPresenter(UIViewController *presenter) {
     UIWindow *window=presenter.viewIfLoaded.window;
@@ -97,13 +98,8 @@ NSUserDefaults *fovDefaults;
 std::atomic<DefaultsObject> originalDefaultsObject;
 std::atomic<DefaultsDouble> originalDefaultsDouble;
 
-// Unchanged SIFASFeatures.dylib from the pinned 18.7 standalone IPA.
-constexpr uint8_t fovFeatureUUID[] = {0x4c, 0x4c, 0x44, 0x62, 0x55, 0x55, 0x31, 0x44,
-                                     0xa1, 0x10, 0xcb, 0x94, 0xf1, 0xba, 0x04, 0xb0};
-constexpr uintptr_t fovConfigAddress = 0x1057338a0;
-constexpr uintptr_t preferenceReader = 0x4a5c;
-constexpr uintptr_t objectMinCall = 0x4ab4, objectMaxCall = 0x4afc;
-constexpr uintptr_t doubleMinCall = 0x4adc, doubleMaxCall = 0x4b20;
+// SIFASFeatures.dylib of the pinned standalone IPA, unchanged.
+constexpr uint8_t fovFeatureUUID[] = {SIFAS_FEATURE_UUID};
 NSString *const fovMinKey = @"SIFASFOVMinimum";
 NSString *const fovMaxKey = @"SIFASFOVMaximum";
 
@@ -170,7 +166,7 @@ bool resolveFOVRuntime() {
     if (!hasFOVImageUUID(main, MH_EXECUTE, kSIFASMVUUID))
         return fovUnresolved("fov.main-image", "%s", "image 0 is not the pinned arm64 game executable (header or LC_UUID differs)");
     const auto *config = getsectbynamefromheader_64(main, "__DATA", "__sifas_cfg");
-    if (!config || config->addr != fovConfigAddress || config->size != sizeof(FOVConfig) ||
+    if (!config || config->addr != kFOVConfig || config->size != sizeof(FOVConfig) ||
         config->align != 4 || config->flags != 0)
         return fovUnresolved("fov.config-section", "__DATA,__sifas_cfg is %s", config ? "at a different address or size" : "missing");
     const auto *live = reinterpret_cast<const FOVConfig *>(config->addr + _dyld_get_image_vmaddr_slide(0));
@@ -189,10 +185,10 @@ bool resolveFOVRuntime() {
         const uintptr_t slide = _dyld_get_image_vmaddr_slide(index);
         const auto code = [slide](uintptr_t address) { return reinterpret_cast<const uint32_t *>(slide + address); };
         constexpr uint32_t readerStart[] = {0xd10283ff, 0x6d0323e9, 0xa9046ffc, 0xa90567fa};
-        if (!text || text->addr != 0x4000 || text->size != 0xb360)
+        if (!text || text->addr != kFeatureTextAddress || text->size != kFeatureTextSize)
             return fovUnresolved("fov.feature-code", "%s", "SIFASFeatures.dylib __TEXT,__text differs");
         const IMP implementation=method_getImplementation(poll);
-        const IMP pinnedPoll=reinterpret_cast<IMP>(slide + 0x4024);
+        const IMP pinnedPoll=reinterpret_cast<IMP>(slide + kFeaturePoll);
         bool pinnedImplementation=implementation==pinnedPoll;
 #if defined(ELICHIKA_UNIFIED_MV_EXPORT)
         // This host wraps the original poll solely to retain its initialized
@@ -202,12 +198,12 @@ bool resolveFOVRuntime() {
 #endif
         if (!pinnedImplementation)
             return fovUnresolved("fov.feature-poll", "%s", "-[SIFASFeatures poll:] is not the pinned implementation (replaced or hooked)");
-        if (std::memcmp(code(preferenceReader), readerStart, sizeof(readerStart)) ||
-            *code(0x4064) != 0x9400027e || *code(objectMinCall) != 0x94002a31 ||
-            *code(objectMaxCall) != 0x94002a1f || *code(doubleMinCall) != 0x94002a27 ||
-            *code(doubleMaxCall) != 0x94002a16)
+        if (std::memcmp(code(kFeatureReadPreferences), readerStart, sizeof(readerStart)) ||
+            *code(kFeaturePollCall) != kFeaturePollCallCode || *code(kFeatureObjectMinCall) != kFeatureObjectMinCallCode ||
+            *code(kFeatureObjectMaxCall) != kFeatureObjectMaxCallCode || *code(kFeatureDoubleMinCall) != kFeatureDoubleMinCallCode ||
+            *code(kFeatureDoubleMaxCall) != kFeatureDoubleMaxCallCode)
             return fovUnresolved("fov.feature-code", "%s", "the SIFASFeatures FOV preference reader differs");
-        fovRuntime = {live, reinterpret_cast<RefreshFOV>(slide + preferenceReader), slide};
+        fovRuntime = {live, reinterpret_cast<RefreshFOV>(slide + kFeatureReadPreferences), slide};
         return true;
     }
     return fovUnresolved("fov.feature-library", "no loaded image of %u has the pinned SIFASFeatures.dylib UUID", images);
@@ -241,13 +237,13 @@ NSNumber *queuedFOVValue(NSUserDefaults *defaults, NSString *key, uintptr_t call
 
 id exportFOVObjectForKey(NSUserDefaults *defaults, SEL selector, NSString *key) {
     NSNumber *value = queuedFOVValue(defaults, key, reinterpret_cast<uintptr_t>(__builtin_return_address(0)),
-                                     objectMinCall, objectMaxCall);
+                                     kFeatureObjectMinCall, kFeatureObjectMaxCall);
     return value ?: originalDefaultsObject.load()(defaults, selector, key);
 }
 
 double exportFOVDoubleForKey(NSUserDefaults *defaults, SEL selector, NSString *key) {
     NSNumber *value = queuedFOVValue(defaults, key, reinterpret_cast<uintptr_t>(__builtin_return_address(0)),
-                                     doubleMinCall, doubleMaxCall);
+                                     kFeatureDoubleMinCall, kFeatureDoubleMaxCall);
     return value ? value.doubleValue : originalDefaultsDouble.load()(defaults, selector, key);
 }
 

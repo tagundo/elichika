@@ -3,18 +3,21 @@
     <string name="app_name">elichika</string>
     <string name="start_server">Start server</string>
     <string name="stop_server">Stop server</string>
-    <string name="status_running">● 127.0.0.1:8080</string>
+    <string name="status_running">● On · you can open the game</string>
     <string name="status_stopped">○ Stopped</string>
+    <string name="status_working">Working… please wait until it finishes</string>
     <string name="tab_console">Console</string>
-    <string name="tab_webui">Server</string>
-    <string name="tab_user">Account</string>
+    <string name="tab_webui">Server settings</string>
+    <string name="tab_user">Accounts</string>
     <string name="tab_dev">Server content</string>
     <string name="tab_mod">Asset editing tools</string>
     <string name="tab_model">3D model</string>
     <string name="tab_mv" translatable="false">3D MV</string>
     <string name="notif_channel">elichika server</string>
     <string name="notif_running">elichika server running</string>
-    <string name="notif_text">Point the game at 127.0.0.1:8080. Tap to open the app.</string>
+    <string name="notif_working">elichika is working</string>
+    <string name="notif_working_text">The server is off while a download or data job runs. Start the server again when it finishes.</string>
+    <string name="notif_text">You can open the game now. Tap to open Elichika.</string>
     <string name="first_run_setup">First run: preparing server files…</string>
     <string name="perm_title">Storage permission needed</string>
     <string name="perm_msg">To keep game files in the shared Download/sukusta folder, this app needs the “All files access” permission. Please allow it in Settings.</string>
@@ -22,7 +25,8 @@
     <string name="perm_later">Later</string>
     <string name="advanced">Advanced ▾</string>
 
-    <string name="settings_title">Settings</string>
+    <string name="settings_title">App settings</string>
+    <string name="about_releases">View releases</string>
     <string name="about_title">About</string>
     <string name="language">Language</string>
     <string name="settings_ui_language">UI language</string>
@@ -33,34 +37,37 @@
     <string name="ui_size_slightly_large">Slightly large</string>
     <string name="ui_size_large">Large</string>
     <string name="settings_gamedata_language">Game-data language (server start speed)</string>
-    <string name="gamedata_all">All languages (ja, en, zh, ko)</string>
-    <string name="gamedata_ja">Japanese only (ja)</string>
-    <string name="gamedata_en">English only (en)</string>
-    <string name="gamedata_ko">Korean only (ko)</string>
-    <string name="gamedata_zh">Chinese only (zh)</string>
+    <string name="gamedata_all">All languages (choose this if unsure)</string>
+    <string name="gamedata_ja">Japanese only (for the Japanese game)</string>
+    <string name="gamedata_en">English only (Global game set to English)</string>
+    <string name="gamedata_ko">Korean only (Global game set to Korean)</string>
+    <string name="gamedata_zh">Chinese only (Global game set to Chinese)</string>
     <string name="lang_auto">Auto (follow system)</string>
     <string name="close">Close</string>
     <string name="restart_hint">Applied. Restart the server to update the web UIs.</string>
-    <string name="about_body">elichika is a private server for SIFAS (Love Live! School Idol Festival All Stars). This app runs the server, its WebUI, and the dev/modding tools on your phone — point the game at 127.0.0.1:8080.\n\nServer + dev tools by the elichika project (forks of YumeMichi / arina999999997 / tatara_hisoka). Modding tools: SIFAS-MODDING-HELPING-TOOLS.</string>
+    <string name="gamedata_saved">Saved. It takes effect the next time the server starts.</string>
+    <string name="about_body">elichika is a private server for SIFAS (Love Live! School Idol Festival All Stars). This app runs the server, its WebUI, and the dev/modding tools on your phone — start the server, then open the game; it connects by itself (address 127.0.0.1:8080).\n\nServer + dev tools by the elichika project (forks of YumeMichi / arina999999997 / tatara_hisoka). Modding tools: SIFAS-MODDING-HELPING-TOOLS.</string>
 
     <string name="act_download_archive">Download missing game files (archive.org)</string>
-    <string name="act_download_packs">Download missing…</string>
+    <string name="act_download_packs">Download missing game files (choose source)…</string>
     <string name="act_download_sifac_stages">Download all SIFAC stages</string>
     <string name="act_cdn_cache">CDN cache on/off</string>
     <string name="act_import_addon">Import addon zip</string>
     <string name="act_rebuild_assets">Rebuild master data</string>
     <string name="act_fix_training">Fix training trees</string>
-    <string name="act_reset_server">Reset server (remove mods) ⚠</string>
+    <string name="act_reset_server">Reset server and accounts ⚠</string>
     <string name="act_gamebanana">GameBanana mod page</string>
     <string name="act_ayakamods">AyakaMods mod page</string>
-    <string name="act_settings">Settings ⚙</string>
+    <string name="act_settings">App settings ⚙</string>
     <string name="act_about">About ℹ</string>
     <string name="cdn_on">CDN cache: ON ✓ (tap to turn off)</string>
     <string name="cdn_off">CDN cache: OFF (tap to turn on)</string>
 
     <!-- server state -->
     <string name="status_server_loading">Loading server…</string>
-    <string name="status_server_start_failed">Server startup failed · check the console</string>
+    <string name="status_server_start_failed">The server could not start · tap “Find connection problems” on the Console tab</string>
+    <string name="log_server_prepare_time">[server] Waiting for management tasks %1$d ms · File preparation %2$d ms</string>
+    <string name="log_server_start_time">[server] Process launch %1$d ms · HTTP readiness %2$d ms</string>
     <string name="log_server_ready">[server] ready to accept requests.</string>
     <string name="log_server_ready_timeout">[server] startup did not become ready within 5 minutes; the server was stopped. Check the console and configured address/port.</string>
     <string name="status_starting">◌ starting…</string>
@@ -76,14 +83,14 @@
     <string name="progress_publishing">Publishing verified data</string>
     <string name="progress_complete">Data update complete</string>
     <string name="status_updating_game_data">Updating game data while preserving installed mods…</string>
-    <string name="status_preparation_failed">Preparation failed · check the console log</string>
+    <string name="status_preparation_failed">Server files could not be prepared · tap “Find connection problems” on the Console tab</string>
 
     <!-- confirmations -->
     <string name="confirm_title">Please confirm</string>
     <string name="confirm_continue">Continue</string>
     <string name="cancel">Cancel</string>
-    <string name="confirm_download_archive">Check the current server catalog for game files in the selected scope, including shared files. Existing files are checked by SHA256. Matching files are reused and missing or different files are downloaded. The selected count and size appear during preparation.</string>
-    <string name="archive_download_scope">Archive scope</string>
+    <string name="confirm_download_archive">Checks the game files in the chosen range and downloads only the missing or damaged ones from archive.org. Good files are kept. The number of files and the size appear at the top once the check is done. Wi-Fi is recommended.</string>
+    <string name="archive_download_scope">What to download</string>
     <string name="archive_scope_gl_android">GL · Android</string>
     <string name="archive_scope_gl_ios">GL · iOS / PlayCover</string>
     <string name="archive_scope_gl_both">GL · Android + iOS</string>
@@ -94,33 +101,39 @@
     <string name="region_gl">GL (Global — EN / KO / ZH)</string>
     <string name="region_jp">JP (Japan)</string>
     <string name="region_both">Both (GL + JP)</string>
-    <string name="confirm_download_packs">Use the configured original CDN to download missing files for the selected region, game platform and game language, including required shared files. Selected and missing counts appear in the console after scanning. Wi-Fi is recommended.</string>
-    <string name="confirm_download_sifac_stages">Check all %1$d converted SIFAC stages and download the missing or changed ones (up to %2$s) from the Elichika stage library (archive.org, then GitHub if that fails). Each file is checked by size and SHA-256. Stages already present at their current version are skipped. Files are kept in the shared packs folder and survive app updates. Wi-Fi is recommended.</string>
-    <string name="confirm_download_sifac_stages_uncounted">Check every converted SIFAC stage that this build lists and download the missing or changed ones (about 1 GB at most) from the Elichika stage library (archive.org, then GitHub if that fails). Each file is checked by size and SHA-256. Stages already present at their current version are skipped. Files are kept in the shared packs folder and survive app updates. Wi-Fi is recommended.</string>
-    <string name="confirm_stops_server">The running server will be stopped first.</string>
-    <string name="reset_server_title">Reset server</string>
-    <string name="reset_server_msg">This restores the ORIGINAL (vanilla) game data and removes EVERY installed or cloned mod costume / live / card. It ALSO resets ALL accounts back to a new-account state.\n\nLogins are kept, so the game client keeps working — it will just see a fresh server.\n\nKept: settings (config), downloaded game packs, and your files in Download/sukusta (mod zips, extracted/modded bundles, backups).\n\nThis CANNOT be undone. If you might want your data back, make a DB backup (Server content tab) and export your account (Account tab) first.</string>
+    <string name="confirm_download_packs">Downloads only the missing game files needed for the chosen region, device type and game language. The activity log shows how many files are fetched. Wi-Fi is recommended.</string>
+    <string name="confirm_download_sifac_stages">Downloads only the SIFAC stages you do not have yet or that were updated, out of %1$d stages (up to %2$s), from the internet (archive.org). Stages you already have are skipped. The files stay when the app is updated. Wi-Fi is recommended.</string>
+    <string name="confirm_download_sifac_stages_uncounted">Downloads only the SIFAC stages you do not have yet or that were updated (about 1 GB at most), from the internet (archive.org). Stages you already have are skipped. The files stay when the app is updated. Wi-Fi is recommended.</string>
+    <string name="confirm_stops_server">The server will be stopped first and stays stopped after the action. Start it again when you are ready.</string>
+    <string name="confirm_cdn_off">Turn CDN cache off? Missing original files will be fetched without saving new local copies. Installed mods and downloaded files remain available.</string>
+    <string name="confirm_cdn_on">Turn CDN cache on? Missing game files download by themselves while you play and are saved on the phone.</string>
+    <string name="confirm_rebuild_assets">Rebuild master data now?</string>
+    <string name="confirm_fix_training">Repair training-tree data now?</string>
+    <string name="reset_server_title">Reset server and accounts</string>
+    <string name="reset_server_msg">This restores the ORIGINAL (vanilla) game data and removes EVERY installed or cloned mod costume / live / card. It ALSO resets ALL accounts back to a new-account state.\n\nLogins are kept, so the game client keeps working — it will just see a fresh server.\n\nKept: settings (config), downloaded game packs, and your files in Download/sukusta (mod zips, extracted/modded bundles, backups).\n\nThis CANNOT be undone. If you might want your data back, make a database backup (Server content tab) and export your account (Accounts tab) first.</string>
     <string name="reset_server_msg2">Really reset the server AND all accounts now? This CANNOT be undone.</string>
     <string name="reset_server_go">Reset everything</string>
 
     <!-- first-run guide -->
     <string name="act_guide">Guide ❓</string>
     <string name="guide_title">Getting started</string>
-    <string name="guide_body">1. Grant storage permission (for the shared Download/sukusta folder).\n2. Tap “Start server”.\n3. Point the game app at 127.0.0.1:8080 (see the LL-hax guide).\n4. (Optional) Use “Download game files” (archive.org) or “Download missing”. For missing files, choose CDN (default) or archive.org, then the region, game platform and language you need. Required shared files are included.\n\nAndroid game: In game, hold the top-right corner for 2 seconds to open FOV settings. iOS / PlayCover: Settings is shown initially. After hiding its button, hold the top-right corner for 2 seconds to reopen the menu.\n\nCDN cache: when on, missing packs download on demand while you play and are saved to packs/, so pre-downloading is optional. If you rely on it to fill packs/, keep elichika in the foreground (not the game) while it downloads so they finish.\n\nTabs: “Server” / “Account” = server web UI · “Server content” = dev tools · “Asset editing” = modding tools.\n\nFolders (Download/sukusta): extracted = decrypted models (edit input) · modded = edited bundles (edit output) · suit / live / card / livetimeline = add-on drop folders · sql = DB patches · packs = game pack cache · backup = DB backups · logs = elichika.log.\n\nInstalled mods are provided by Elichika automatically, with CDN cache on or off. When cache is off, missing original files use the source CDN without saving new local copies; downloaded files are kept. Keep the original game CDN address. Server settings and user management are available while the game server is stopped.</string>
+    <string name="guide_body">New here? Tap “First-time setup steps” and follow it one step at a time. If the game shows “Transmission Error”, tap “Find connection problems”.\n\n1. Tap “Start server” and wait until the top says “On”.\n2. Open the game. It connects to the server on this phone by itself.\n3. Game files download by themselves while you play (when CDN cache is on). While they download, keep Elichika in front instead of the game so they can finish. To get them in advance, use “Download missing game files (archive.org)” or “Download missing game files (choose source)” under “Game data”. Wi-Fi is recommended.\n\nTabs: “Accounts” = view and export accounts · “Server settings” = how the server behaves · “Server content” = install costumes and songs, back up and restore · “Asset editing tools”, “3D model”, “3D MV” = make costumes and MVs. “Accounts” and “Server settings” work without starting the server.\n\nIn the game, hold the top-right corner for 2 seconds to open the game settings (FOV and more).\n\nYour files are in the phone\'s Download/sukusta folder: packs = downloaded game files · backup = backups · logs = activity log · suit / live / card / livetimeline = mod files to install · sql = data patch files · extracted / modded = files used by the editing tools.\n\nInstalled mods are sent to the game by Elichika with CDN cache on or off. With the cache off, missing original files are fetched without saving new copies; files you already have are kept. Do not change the original CDN address in “Server settings”.</string>
 
     <!-- console controls -->
+    <string name="btn_copy_log">Copy log</string>
+    <string name="log_copied">Log copied</string>
     <string name="btn_share_log">Share log</string>
     <string name="btn_clear_log">Clear</string>
     <string name="toast_import_ok">Imported. Install it from the “Server content” tab.</string>
 
     <!-- console action groups -->
     <string name="grp_downloads">Game data</string>
-    <string name="grp_general">General</string>
+    <string name="grp_general">Settings &amp; Help</string>
     <string name="grp_pages">Mod pages</string>
 
     <!-- server offline overlay (web tabs) -->
     <string name="offline_msg">The server is not running. Start it to use this page.</string>
-    <string name="tools_preparing">Preparing editing tools…</string>
+    <string name="tools_preparing">Preparing the tools. This page opens by itself when they are ready…</string>
     <string name="tools_prepare_failed">Could not prepare the tools. Try again.</string>
     <string name="tools_open">Open tools</string>
     <string name="tools_retry">Retry</string>
@@ -130,7 +143,12 @@
     <string name="log_server_starting">[server] starting…</string>
     <string name="log_action_stop_first">[action] stopping the server first…</string>
     <string name="log_action_run">[action] run: %1$s</string>
-    <string name="log_action_done">[action] done (code %1$d). Restart the server.</string>
+    <string name="log_action_done">[action] finished (code %1$d). Tap “Start server” to turn the server back on.</string>
+    <string name="log_action_failed">[action] failed (code %1$d). Check this log.</string>
+    <string name="log_action_stopped">[action] stopped before it finished.</string>
+    <string name="toast_action_done">The job has finished. Tap “Start server”.</string>
+    <string name="toast_action_failed">The job failed. Open “Show activity log” to see why.</string>
+    <string name="toast_busy">Another job is still running. Try again when it has finished.</string>
     <string name="log_error_missing_binary">[error] libelichika.so not found: %1$s</string>
     <string name="log_error_exec_failed">[error] launch failed: %1$s</string>
     <string name="log_import_ok">[import] %1$s — install it from the “Server content” tab.</string>
@@ -153,8 +171,9 @@
     <string name="log_reset_removing">[reset] removing %1$s…</string>
     <string name="log_reset_restore">[reset] restoring the bundled original game data…</string>
     <string name="log_reset_accounts">[reset] resetting accounts (logins are kept)…</string>
-    <string name="log_reset_done">[reset] finished (code %1$d). Start the server to use the fresh data.</string>
+    <string name="log_reset_done">[reset] finished (code %1$d). Tap “Start server” to start with the fresh data.</string>
     <string name="log_reset_failed">[reset] failed: %1$s</string>
+    <string name="log_reset_failed_code">[reset] failed (code %1$d). Check this log.</string>
 
     <!-- foreground controls and timer -->
     <string name="save">Save</string>
@@ -171,7 +190,7 @@
     <!-- compact console disclosures -->
     <string name="show_advanced">Show advanced actions</string>
     <string name="hide_advanced">Hide advanced actions</string>
-    <string name="advanced_hint">Rebuild, repair, or reset server data.</string>
+    <string name="advanced_hint">You rarely need these. Use them only when told to while fixing a problem. They stop the server.</string>
     <string name="show_log">Show activity log</string>
     <string name="hide_log">Hide activity log</string>
     <string name="log_hint">Open or share this log when you need to check a task or report a problem.</string>
@@ -180,7 +199,7 @@
     <string name="notif_preparing_text">Preparing server files and tools. Stop cancels the pending server start.</string>
     <string name="log_setup_failed">[setup] preparation failed: %1$s</string>
     <string name="notif_preparing">elichika: preparing server</string>
-    <string name="management_preparing">Preparing server settings and user management…</string>
+    <string name="management_preparing">Preparing server settings and accounts. This page opens by itself when ready…</string>
     <string name="management_prepare_failed">Could not prepare management tools.</string>
     <string name="download_region">Region</string>
     <string name="download_platform">Game platform</string>
@@ -188,18 +207,47 @@
     <string name="download_game_language">Game language</string>
     <string name="download_language_all">All game languages</string>
     <string name="download_scope_selection">Selected: %1$s · %2$s · %3$s</string>
-    <string name="download_scope_note">Only files belonging to this selection are checked. Counts for the selected files and missing downloads appear in the log. Game language is independent of app language.</string>
+    <string name="download_scope_note">Only files belonging to this selection are checked. The number of selected files and of files to download appears in the activity log. Game language is independent of app language.</string>
     <string name="archive_download_progress">%1$d%% · %2$d / %3$d files</string>
     <string name="archive_download_bytes">%1$s / %2$s</string>
     <string name="archive_download_invalid_scope">Select an Archive scope to download.</string>
-    <string name="archive_download_unavailable">The archive.org publication is still pending verification. Choose CDN under Download missing.</string>
-    <string name="sifac_stages_unavailable">This build lists no SIFAC stages yet. Nothing was downloaded and the server was not stopped.</string>
+    <string name="archive_download_unavailable">The archive.org files are still being checked and cannot be used yet. Choose CDN under “Download missing game files (choose source)”.</string>
+    <string name="sifac_stages_unavailable">This app version has no SIFAC stages to download yet. Nothing was downloaded and the server was not stopped.</string>
     <string name="archive_download_start">[archive] Preparing %1$s / %2$s / %3$s…</string>
     <string name="archive_download_done">[archive] Complete. Selected files have been verified; the server remains stopped.</string>
     <string name="archive_download_cancelled">[archive] Cancelled. Verified files are kept for the next download.</string>
     <string name="archive_download_failed">[archive] %1$s</string>
     <string name="archive_download_preparing">Reading the selected archive file list…</string>
     <string name="download_source">Download source</string>
+    <string name="download_source_cdn">Default (CDN) — the usual choice</string>
+    <string name="download_source_archive">Archive (archive.org)</string>
     <string name="archive_download_cancelling">Canceling archive download… Waiting for current transfers to finish.</string>
     <string name="log_archive_draining">[archive] A previous download is canceling. Waiting for its workers to finish before continuing.</string>
+    <string name="settings_live_costume">Preview costumes in the game</string>
+    <string name="live_costume_about">Shows a costume you edited under “3D model” in the selected game. Game files and other costumes stay as they are. In an MV, leave and enter it again. Turn the preview off to change games.</string>
+    <string name="live_costume_switch">Allow the preview</string>
+    <string name="live_costume_off">Off. Once on, it turns itself off after 2 hours.</string>
+    <string name="live_costume_time_left">Turns off in %1$d min. Sending a costume starts the 2 hours again.</string>
+    <string name="live_costume_game_missing">The selected game is not installed on this device.</string>
+    <string name="live_costume_game_untrusted">The installed game has a different signature, so it cannot be connected. Install the released version of the selected game.</string>
+    <string name="live_costume_self_untrusted">This Elichika is not the released app, so the game will not accept it. Install the released Elichika to use this.</string>
+    <string name="live_costume_slot">Test costume: %1$s</string>
+    <string name="live_costume_slot_none">Test costume: not chosen yet. Choose it under “Asset editing tools”.</string>
+    <string name="live_costume_file">Sent: %1$s</string>
+    <string name="live_costume_file_none">Sent: nothing. The game shows the original costume.</string>
+    <string name="live_costume_waiting">The game has not picked it up yet. Open the game or return to it.</string>
+    <string name="live_costume_restore">Show original</string>
+    <string name="live_costume_report_ready">The game has the costume. It appears the next time this costume loads.</string>
+    <string name="live_costume_report_shown">The game is showing the edited costume.</string>
+    <string name="live_costume_report_restored">The game is back to the original costume.</string>
+    <string name="live_costume_report_rejected_transfer">The file did not arrive complete. Send it again.</string>
+    <string name="live_costume_report_rejected_bundle">The game could not open this file, so it keeps the original costume.</string>
+    <string name="live_costume_report_rejected_model">This file has no costume the game can use, so it keeps the original costume.</string>
+    <string name="live_costume_report_reload_failed">The home screen could not load this costume, so the original is back.</string>
+    <string name="live_costume_report_crashed">The game closed last time while using this costume, so the preview was turned off. The same file cannot be sent again.</string>
+    <string name="live_costume_report_crashed_earlier">The game closed last time while using a costume you sent earlier, so the preview was turned off. The costume sent after it is not the cause: turn the preview on and send it again.</string>
+    <string name="live_costume_report_unsupported">This version of the game cannot show previews, so the preview was turned off.</string>
+    <string name="act_reset_progress">Reset all account progress</string>
+    <string name="reset_progress_warning">Stop the server and reset progress for every account? Logins and installed mods stay. Export accounts first.</string>
+    <string name="reset_progress_final">Progress on every account will be lost. Reset now?</string>
 </resources>

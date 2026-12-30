@@ -1073,7 +1073,7 @@ func TestCDNBulkAndArchivePlanSkipSIFACStages(t *testing.T) {
 		mu.Unlock()
 		io.WriteString(w, "pack bytes")
 	})
-	err := downloadMissingFilesWithTimeout(context.Background(), 2, map[string]struct{}{stage.PackName: {}, "abc": {}}, nil, time.Minute)
+	err := downloadMissingFilesWithTimeout(context.Background(), 2, map[string]struct{}{stage.PackName: {}, "mvstudio_261b76ff9895fe59_db9b6ab70c88_i": {}, "abc": {}}, nil, time.Minute)
 	if err != nil || fmt.Sprint(paths) != "[/static/abc]" {
 		t.Fatalf("CDN bulk requested %v: %v", paths, err)
 	}

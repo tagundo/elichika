@@ -1,15 +1,15 @@
-<html>
+{{ $lang := "" }}{{ with .lang }}{{ $lang = . }}{{ end }}<html lang="{{ $lang }}">
 <head><meta name="viewport" content="width=device-width, initial-scale=1" charset="utf-8"/><link rel="stylesheet" href="/webui/webui.css"/></head>
-<body onload="check_login()">
-    <div>User Id: <label id="user_id_label"></label></div>
-    <div><button onclick="logout()">Logout</button></div>
-    <div>Client language: <select id="user_locale" onchange="update_locale()">
+<body data-save-error="{{ T $lang "Could not save the account file. Please try again." }}" data-saved="{{ T $lang "The account file was saved." }}" onload="check_login()" data-request-failed="{{ T $lang "The request failed (code %d). Check that the server is running and try again." }}">
+    <div>{{ T $lang "User Id:" }} <label id="user_id_label"></label></div>
+    <div><button onclick="logout()">{{ T $lang "Logout" }}</button></div>
+    <div>{{ T $lang "Client language:" }} <select id="user_locale" onchange="localStorage.setItem('user_locale_chosen', '1'); update_locale()">
             <option value="en">English</option>
-            <option value="ja">Japanese</option>
-            <option value="ko">Korean</option>
-            <option value="zh">Chinese (simplified)</option>
+            <option value="ja">日本語</option>
+            <option value="ko">한국어</option>
+            <option value="zh">简体中文</option>
         </select></div>
-    <div><button onclick="window.location.replace('/webui/user' + window.location.search)">Return to main menu</button>
+    <div><button onclick="window.location.replace('/webui/user' + window.location.search)">{{ T $lang "Return to main menu" }}</button>
     </div>
     {{ .body | noescape }}
 </body>
@@ -25,19 +25,23 @@
             render_page()
         } else {
             // otherwise force a login, the login page will process this and then redirect back with a valid session
-            window.location.replace("/webui/user/login")
+            window.location.replace("/webui/user/login" + window.location.search)
         }
     }
 
     function render_page() {
         document.getElementById("user_id_label").innerText = sessionStorage.getItem("user_id")
+        var known = ['en', 'ja', 'ko', 'zh']
         var requestedLocale = new URLSearchParams(location.search).get('l')
-        var locale = ['en', 'ja', 'ko', 'zh'].includes(requestedLocale) ? requestedLocale : localStorage.getItem("user_locale")
-        if (locale != null) {
-            document.getElementById("user_locale").value = locale
-        } else {
-            document.getElementById("user_locale").value = "en"
+        // Without ?l= the page used to store "en" by itself, so only a language the user picked counts.
+        // Otherwise the language of the server is used (the apps set it to their own language).
+        // A version before that mark never stored another language by itself, so the user picked it.
+        if (localStorage.getItem("user_locale_chosen") == null) {
+            localStorage.setItem("user_locale_chosen", (localStorage.getItem("user_locale") || "en") != "en" ? "1" : "")
         }
+        var chosen = localStorage.getItem("user_locale_chosen") ? localStorage.getItem("user_locale") : null
+        var locale = known.includes(requestedLocale) ? requestedLocale : (chosen || document.documentElement.lang)
+        document.getElementById("user_locale").value = known.includes(locale) ? locale : "en"
         update_locale()
     }
 
@@ -65,6 +69,11 @@
         localStorage.removeItem("keep_login")
     }
 
+    // the text for an answer that is not a result of the server (it is stopped, restarting or failed)
+    function request_failed(status) {
+        return (document.body.dataset.requestFailed || "The request failed (code %d).").replace("%d", status)
+    }
+
     function change_disable_state(disabled = false) {
         var all = document.getElementsByTagName("*")
         if (disabled) {
@@ -78,9 +87,59 @@
         }
     }
 
+    // Send only the authenticated response bytes. Wait for a write acknowledgement
+    // before sending another block so a slow document provider cannot fill the queue.
+    function save_account_file(req, target, callback) {
+        const failed = () => {
+            change_disable_state(false)
+            alert(document.body.dataset.saveError)
+        }
+        const saved = () => {
+            change_disable_state(false)
+            if (callback) callback()
+        }
+        const header = req.getResponseHeader("Content-Disposition") || ""
+        const match = /^attachment; filename=(backup_[0-9]+\.db|login_[0-9]+\.json)$/.exec(header)
+        if (!match || !req.response || !req.response.byteLength) return failed()
+        const filename = match[1]
+        const expected = target === "export_db" ? "backup_" + sessionStorage.getItem("user_id") + ".db"
+            : "login_" + sessionStorage.getItem("user_id") + ".json"
+        if (filename !== expected) return failed()
+        const bridge = window.ElichikaAccountExport
+        if (bridge) {
+            const bytes = new Uint8Array(req.response)
+            let offset = 0
+            bridge.onmessage = event => {
+                if (event.data === "next" && offset < bytes.length) {
+                    const block = bytes.subarray(offset, offset + 32768)
+                    offset += block.length
+                    bridge.postMessage("data:" + btoa(String.fromCharCode.apply(null, block)))
+                    return
+                }
+                bridge.onmessage = null
+                if (event.data === "cancel") return change_disable_state(false)
+                if (event.data !== "saved" || offset !== bytes.length) return failed()
+                saved()
+                alert(document.body.dataset.saved)
+            }
+            bridge.postMessage("save:" + filename + ":" + bytes.length)
+            return
+        }
+        const blob = new Blob([req.response], {type: req.getResponseHeader("Content-Type")})
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement("a")
+        link.href = url
+        link.download = filename
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 60000)
+        saved()
+    }
+
     // submit the form along with the verification from local storage
     function submit_form(formId, submitTo, isResponseFile = false, callback = null) {
-        console.log(callback)
+        const target = submitTo.split("?")[0]
         var formData
         if (formId != null) {
             if (!document.getElementById(formId).checkValidity()) {
@@ -91,90 +150,40 @@
         } else {
             formData = new FormData()
         }
+        // the server answers in the language of the page only if it gets the ?l= of the page
+        if (!submitTo.includes("?")) submitTo += window.location.search
         change_disable_state(true)
         formData.append("user_session_key", sessionStorage.getItem("user_session_key"))
         formData.append("user_id", sessionStorage.getItem("user_id"))
         var req = new XMLHttpRequest()
         req.open("POST", submitTo)
-        if (!isResponseFile) {
-            req.send(formData)
-            req.onreadystatechange = function () {
-                if (req.readyState != 4) return
-                if (req.status == 200) {
-                    console.log(req.responseText)
-                    const resp = JSON.parse(req.responseText)
-
-                    if (resp.error != null) {
-                        clear_login_data()
-                        alert(resp.error)
-                        window.location.replace("/webui/user/login")
-                    } else {
-                        alert(resp.response)
-                        if (callback != null) {
-                            change_disable_state(false)
-                            callback()
-                        } else {
-                            change_disable_state(false)
-                        }
-                    }
-                } else {
-                    // no clear response from server
+        if (isResponseFile) req.responseType = "arraybuffer"
+        req.onreadystatechange = function () {
+            if (req.readyState != 4) return
+            if (req.status != 200) {
+                change_disable_state(false)
+                alert(request_failed(req.status))
+                if (req.status === 401 || req.status === 403) {
                     clear_login_data()
-                    alert("unexpected error, status: " + req.status)
-                    window.location.replace("/webui/user/login")
+                    window.location.replace("/webui/user/login" + window.location.search)
                 }
+                return
             }
-        } else { // file, use this hack so there's a save dialog
-            req.responseType = 'arraybuffer'
-            req.send(formData)
-            req.onreadystatechange = function () {
-                if (req.readyState != 4) return
-                if (req.status == 200) {
-                    // https://gist.github.com/zynick/12bae6dbc76f6aacedf0
-                    var filename = "";
-                    var disposition = req.getResponseHeader('Content-Disposition');
-                    if (disposition && disposition.indexOf('attachment') !== -1) {
-                        var filenameRegex = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/;
-                        var matches = filenameRegex.exec(disposition);
-                        if (matches != null && matches[1]) filename = matches[1].replace(/['"]/g, '');
-                    }
-                    var type = req.getResponseHeader('Content-Type');
-
-                    var blob = new Blob([this.response], { type: type });
-                    if (typeof window.navigator.msSaveBlob !== 'undefined') {
-                        // IE workaround for "HTML7007: One or more blob URLs were revoked by closing the blob for which they were created. These URLs will no longer resolve as the data backing the URL has been freed."
-                        window.navigator.msSaveBlob(blob, filename);
-                    } else {
-                        var URL = window.URL || window.webkitURL;
-                        var downloadUrl = URL.createObjectURL(blob);
-
-                        if (filename) {
-                            // use HTML5 a[download] attribute to specify filename
-                            var a = document.createElement("a");
-                            // safari doesn't support this yet
-                            if (typeof a.download === 'undefined') {
-                                window.location = downloadUrl;
-                            } else {
-                                a.href = downloadUrl;
-                                a.download = filename;
-                                document.body.appendChild(a);
-                                a.click();
-                            }
-                        } else {
-                            window.location = downloadUrl;
-                        }
-
-                        setTimeout(function () { URL.revokeObjectURL(downloadUrl); }, 100); // cleanup
-                    }
-                    change_disable_state(false)
-                    callback()
-                } else {
-                    // no clear response from server
-                    clear_login_data()
-                    alert("unexpected error, status: " + req.status)
-                    window.location.replace("/webui/user/login")
-                }
+            if (isResponseFile) return save_account_file(req, target, callback)
+            change_disable_state(false)
+            let resp
+            try { resp = JSON.parse(req.responseText) }
+            catch (_) { return alert(request_failed(req.status)) }
+            if (resp.error != null) {
+                alert(resp.error)
+                if (target === "transfer" && resp.recoverable === true) return
+                clear_login_data()
+                window.location.replace("/webui/user/login" + window.location.search)
+                return
             }
+            alert(resp.response)
+            if (callback) callback()
         }
+        req.send(formData)
     }
 </script>

@@ -37,8 +37,9 @@ class CloneBatchTests(unittest.TestCase):
             path = Path(f"assets/db/{region}/masterdata.db")
             path.parent.mkdir(parents=True)
             with sqlite3.connect(path) as conn:
-                conn.execute("CREATE TABLE m_suit(id INTEGER PRIMARY KEY,member_m_id INTEGER,model_asset_path TEXT)")
-                conn.execute("INSERT INTO m_suit VALUES(5001,209,'original-model')")
+                conn.execute("CREATE TABLE m_suit(id INTEGER PRIMARY KEY,member_m_id INTEGER,model_asset_path TEXT,"
+                             "name TEXT,thumbnail_image_asset_path TEXT)")
+                conn.execute("INSERT INTO m_suit(id,member_m_id,model_asset_path) VALUES(5001,209,'original-model')")
 
     @staticmethod
     def successful_clone(source, suit, target, **kwargs):

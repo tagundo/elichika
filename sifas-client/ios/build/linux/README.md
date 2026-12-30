@@ -52,3 +52,21 @@ for test_file in test_mv_export_patch.py test_mv_job_handle_abi.py test_packagin
   SIFAS_MV_SOURCE_IPA="$BASE_IPA" python3 -B -m unittest discover -s ios/ci -p "$test_file"
 done
 ```
+
+## Japanese game
+
+The same sources build the client for the Japanese game. Take `scripts/fetch-build-input.sh playcover-jp "$BASE_IPA"` (the released `SIFAS_JP_3.12.0_PlayCover_v5.ipa`, pinned in [inputs_jp.lock.json](../inputs_jp.lock.json)) and pass `--region JP` to `compile_standalone.py` and `package_standalone.py`. The result keeps the identifier `com.klab.lovelive.allstars` and the name of the game, so it replaces the released client.
+
+Everything that depends on the game executable is listed in `ios/native/SIFASMVRegionPins.h`, `ios/native/SIFASMVStaticProfile.json` and `ios/build/mv_export_profile.json` for the Global game. The Japanese counterparts are never written by hand. After a change there, or with another game file, derive and prove them again (about two minutes; both games are only read):
+
+```bash
+python3 -B ios/build/region_pins.py --gl "$GL_IPA" --jp "$JP_IPA"
+python3 -I ci/sifas_mv_export/sifac/render/build_bindings.py --ipa "$JP_IPA" --region JP   # only when the renderer asks for other methods
+python3 -B ios/build/region_pins.py --gl "$GL_IPA" --jp "$JP_IPA"                             # proves the line above, too
+for folder in ios; do
+  python3 -B $folder/build/emit_mv_static_header.py --region JP
+  python3 -B $folder/build/mv_export_patch.py --region JP --generate-header $folder/native/SIFASMVExportPatchProfileJP.h
+done
+```
+
+[region_pins.json](../region_pins.json) says for every pin what it is, where it is in both games and why. The script stops when a pin has no proven counterpart. `ios/ci/test_region_pins.py` checks the files, and with `SIFAS_MV_SOURCE_IPA` and `SIFAS_MV_SOURCE_IPA_JP` the derivation as well.

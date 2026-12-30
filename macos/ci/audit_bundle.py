@@ -40,9 +40,14 @@ def resolve_private(value, loader, executable, rpaths, app):
     raise RuntimeError(f"Private native dependency does not resolve inside bundle: {loader.name}: {value}")
 
 
-def audit(app, required_architectures):
+def codesign_verify(app):
+    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
+
+
+def audit(app, required_architectures, verify=codesign_verify):
+    """verify replaces Apple's codesign for a build on another host: see macos/build/linux."""
     app = Path(app).resolve()
-    require(sys.platform == "darwin", "The finished bundle audit must run on macOS")
+    require(sys.platform == "darwin" or verify is not codesign_verify, "The finished bundle audit must run on macOS")
     require(app.is_dir() and app.suffix == ".app", "A finished .app is required")
     contents = app / "Contents"
     require(app.stat().st_mode & 0o777 == 0o755, "The app container must allow normal relocation")
@@ -105,7 +110,7 @@ def audit(app, required_architectures):
     payload_revision.verify_packaged_manifest(resources / "payload", payload)
     for name, digest in manifest["shared_source_files"].items():
         require(sha256(resources / "python-app" / name) == digest, f"Shared source changed: {name}")
-    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
+    verify(app)
     return {"status": "PASS_SELF_CONTAINED_SIGNED_BUNDLE", "app": app.name,
             "architectures": architectures, "version": info["ElichikaVersion"],
             "source": manifest["source"], "data_revision": payload["revision"],

@@ -125,6 +125,11 @@ def _prepare_data(config):
     config_started = time.monotonic()
     ensure_config(root, library, config.get("language", "en"))
     timings["configuration_seconds"] = round(time.monotonic() - config_started, 6)
+    try:
+        import sifac_install
+        sifac_install.mend(root, lambda number, count: _event("installing", stage="merging", completed=number, total=count))
+    except Exception as error:  # The server can run without them; the SIFAC tool repairs them too.
+        print(f"[setup] The SIFAC stages were not repaired: {error}", flush=True)
     required = ("config.json", "assets/db/gl/masterdata.db", "assets/db/jp/masterdata.db", "publickey.pem", "privatekey.pem")
     missing = [name for name in required if not (root / name).is_file()]
     if missing:
@@ -209,7 +214,7 @@ def _start(config):
         library = Path(config.get("packs_root") or root / "sukusta/packs").parent
         library.mkdir(parents=True, exist_ok=True)
         if _scope is None:
-            _scope = ScopedImports(payload, root, library, config.get("language", "en"))
+            _scope = ScopedImports(payload, root, library, config.get("language", "en"), config.get("region"))
             _scope.install()
         import sys
         for directory in (payload, payload / "modtools"):
@@ -230,6 +235,8 @@ def _start(config):
             if time.monotonic() >= deadline:
                 raise TimeoutError("The previous server operation is still draining. Retry after it finishes.")
             _cancel.wait(0.05)
+        from elichika_ios.listeners import require_free_ports
+        require_free_ports(config.get("listen_address", "127.0.0.1:8080"), config.get("language", "en"))
         _probe_stage("payload_prepare")
         root = _prepare_data(config)
         if _cancel.is_set():
@@ -241,6 +248,8 @@ def _start(config):
                       "listen_address": config.get("listen_address", "127.0.0.1:8080"),
                       "region": config.get("region", "gl"), "language": config.get("language", "en"),
                       "ready_token": config["ready_token"], "local_webui_token": token, "web_token": token}
+        import sifac_runtime_data
+        sifac_runtime_data.configure(payload.parent / "sifac-runtime.zip")
         _probe_stage("go_start")
         start_result = start_go(_native, go_options)
         if isinstance(start_result, str):
@@ -268,13 +277,19 @@ def _start(config):
             raise InterruptedError("Setup cancelled")
         _probe_stage("tool_registries")
         modules = [importlib.import_module(name) for name in ("adminui.server", "webtools.server")]
+        if config.get("region") == "jp":
+            from elichika_ios import own_region
+            from webtools.tools import registry
+            own_region.forms(registry.TOOLS)
         _bind_managers(root, modules)
         from adminui.serverctl import register_controller
         controller = GoController(_native, go_options)
         register_controller(controller)
         from elichika_ios.management import Management
         from adminui.jobs import MANAGER
+        MANAGER.apple_costume_region = config.get("region", "gl")
         _management = Management(_native, controller, config, MANAGER)
+        _management.start_watch()
         mimetypes.add_type("application/javascript", ".js")
         try:
             _server_lock.acquire()
@@ -282,7 +297,7 @@ def _start(config):
                 raise InterruptedError("Setup cancelled")
             _probe_stage("tool_panels")
             _servers.extend(bind_panels(modules, token, config.get("language", "en"), config.get("experimental_device") is True,
-                                        management=_management))
+                                        management=_management, region=config.get("region")))
             for server in _servers:
                 thread = threading.Thread(target=_serve, args=(server,), daemon=True, name="ios-webtools")
                 thread.start()
@@ -303,14 +318,87 @@ def _start(config):
     except Exception as error:
         _close_servers()
         _native.go_stop()
+        from elichika_ios.listeners import PortInUse
+        if "address already in use" in str(error).lower():      # taken during the preparation
+            error = PortInUse(config.get("language", "en"))
         _event("cancelled" if isinstance(error, InterruptedError) else "failed", ready=False,
-               error="%s: %s" % (type(error).__name__, error))
+               error=str(error) if isinstance(error, PortInUse) else "%s: %s" % (type(error).__name__, error))
+
+
+# Invoked only by the embedded control thread. No HTTP endpoint can
+# produce a peer, read the key, or grant access to a different region.
+_costume_suspended = threading.Event()
+
+
+def _home_allowed(host, region):
+    return (host is not None and _management is host and not _cancel.is_set()
+            and not _costume_suspended.is_set() and _state.get("phase") == "ready"
+            and _state.get("ready") is True and region in ("gl", "jp")
+            and host.config.get("region", "gl") == region
+            and host.manager.apple_costume_region == region)
+
+
+def _offer_home_costume(region):
+    import os
+    import socket
+    from webtools.core import apple_costume_channel as channel
+
+    host = _management
+    if not _home_allowed(host, region):
+        return None
+    manager = host.manager
+    if getattr(manager, "apple_costume_channel", None) is not None:
+        return None
+    port, fd, key = channel.offer(manager, region, authorized=lambda r: r == region and _home_allowed(host, r))
+    try:
+        if port or fd < 0 or not _home_allowed(host, region):
+            channel.stop(manager)
+            return None
+        # The Python socket still owns the duplicate if the caller drops
+        # this result before detach(). Never put it in a status dictionary.
+        return socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM), key
+    except BaseException:
+        channel.stop(manager)
+        raise
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _home_costume_status():
+    host = _management
+    session = getattr(getattr(host, "manager", None), "apple_costume_session", None)
+    if session is not None and _home_allowed(host, session.region()):
+        from webtools.core import live_costume
+        try:
+            session.bridge()
+            return {"connected": True}
+        except live_costume.LiveCostumeError:
+            pass
+    return {"connected": False}
+
+
+def _disconnect_home_costume():
+    manager = getattr(_management, "manager", None)
+    if manager is not None and (getattr(manager, "apple_costume_channel", None) is not None
+                                or getattr(manager, "apple_costume_session", None) is not None):
+        from webtools.core import apple_costume_channel
+        apple_costume_channel.stop(manager)
+    return {"connected": False}
 
 
 def _close_servers():
     global _management
     management, _management = _management, None
     if management is not None:
+        manager = getattr(management, "manager", None)
+        channel = getattr(manager, "apple_costume_channel", None)
+        if channel is not None:
+            channel.close()
+        session = getattr(manager, "apple_costume_session", None)
+        if session is not None:
+            manager.apple_costume_session = None
+            session.close()
         management.close()
     with _server_lock:
         servers, threads = list(_servers), list(_threads)
@@ -368,6 +456,7 @@ def status():
 
 def cancel():
     _cancel.set()
+    _disconnect_home_costume()
     try:
         from adminui.jobs import MANAGER
         with MANAGER._lock:
@@ -389,6 +478,11 @@ def stop():
 
 
 def lifecycle(event):
+    if event in ("background", "terminate"):
+        _costume_suspended.set()
+        _disconnect_home_costume()
+    elif event == "foreground":
+        _costume_suspended.clear()
     if event == "memory_warning":
         try:
             from webtools.core import model_viewer

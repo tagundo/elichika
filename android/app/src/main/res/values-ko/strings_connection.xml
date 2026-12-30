@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Find connection problems". One plain sentence per cause; technical words belong in conn_d_* only. -->
+<resources>
+    <string name="grp_connection">게임 연결</string>
+    <string name="act_connection_help">연결 문제 찾기 (게임에 ‘네트워크 장애’가 떴을 때)</string>
+    <string name="act_setup_steps">처음 설치 순서</string>
+    <string name="conn_title">연결 문제 찾기</string>
+    <string name="conn_checking">확인하는 중…</string>
+    <string name="conn_last_contact">게임의 마지막 연결: %1$s</string>
+    <string name="conn_never">아직 없음</string>
+    <string name="conn_just_now">방금</string>
+    <string name="conn_minutes_ago">%1$d분 전</string>
+    <string name="conn_hours_ago">%1$d시간 전</string>
+    <string name="conn_show_details">자세히 보기</string>
+    <string name="conn_hide_details">자세히 접기</string>
+    <string name="conn_show_setup">처음 설치 순서 보기</string>
+    <string name="conn_show_check">연결 문제 찾기</string>
+    <string name="conn_choose_game">어느 게임을 켤까요?</string>
+    <string name="conn_game_gl">글로벌판</string>
+    <string name="conn_game_jp">일본판</string>
+    <string name="conn_cannot_open">화면을 열지 못했습니다. 휴대폰 설정에서 직접 열어 주세요.</string>
+    <string name="conn_fix_failed">고치지 못했습니다. 자세히 보기를 확인해 주세요.</string>
+
+    <!-- causes -->
+    <string name="conn_preparing">서버 파일을 준비하는 중이니 끝날 때까지 기다려 주세요.</string>
+    <string name="conn_loading">서버를 켜는 중이니 잠시만 기다려 주세요.</string>
+    <string name="conn_task_running">다른 작업을 하느라 서버를 잠시 멈췄으니 끝날 때까지 기다려 주세요.</string>
+    <string name="conn_not_started">서버가 꺼져 있습니다.</string>
+    <string name="conn_phone_stopped_it">휴대폰이 서버를 꺼 버렸습니다.</string>
+    <string name="conn_timer_stopped_it">설정해 둔 자동 종료 시간이 되어 서버가 꺼졌습니다.</string>
+    <string name="conn_task_stopped_it">파일 받기나 데이터 작업 때 멈춘 서버가 아직 꺼져 있습니다.</string>
+    <string name="conn_crashed">서버가 갑자기 멈췄습니다.</string>
+    <string name="conn_took_too_long">서버를 켜는 데 너무 오래 걸려서 멈췄습니다.</string>
+    <string name="conn_prepare_failed">서버 파일을 준비하지 못했습니다.</string>
+    <string name="conn_costume_recovery">의상 설치가 도중에 멈춰서 먼저 복구해야 합니다.</string>
+    <string name="conn_config_broken">서버 설정 파일이 깨져서 서버를 켤 수 없습니다.</string>
+    <string name="conn_data_broken">서버 데이터가 깨져서 게임을 이어 갈 수 없습니다.</string>
+    <string name="conn_other_elichika">다른 곳에서 켠 Elichika 서버(예: Termux)가 이미 돌고 있습니다.</string>
+    <string name="conn_other_app">다른 앱이 서버가 써야 할 연결 자리를 차지하고 있습니다.</string>
+    <string name="conn_disk_full">휴대폰 저장 공간이 부족합니다.</string>
+    <string name="conn_address_changed">서버 주소 설정이 바뀌어서 게임이 서버를 찾지 못합니다.</string>
+    <string name="conn_global_game_japanese_data">게임은 글로벌판인데 서버에는 일본판 데이터만 켜져 있습니다.</string>
+    <string name="conn_japanese_game_global_data">게임은 일본판인데 서버에는 글로벌판 데이터만 켜져 있습니다.</string>
+    <string name="conn_game_language">게임에서 고른 언어를 이 서버가 지원하지 않습니다.</string>
+    <string name="conn_wrong_game">설치된 게임 앱이 이 서버와 맞지 않습니다.</string>
+    <string name="conn_account_missing">게임에 저장된 계정이 이 서버에 없습니다.</string>
+    <string name="conn_account_refused">게임에 저장된 로그인 정보가 이 서버와 맞지 않습니다.</string>
+    <string name="conn_login_again">게임 접속이 오래되어 타이틀 화면부터 다시 들어가야 합니다.</string>
+    <string name="conn_too_slow">휴대폰이 바빠서 서버가 제때 대답하지 못했습니다.</string>
+    <string name="conn_server_error">서버가 게임의 요청을 처리하다가 실패했습니다.</string>
+    <string name="conn_feature_missing">이 서버가 아직 지원하지 않는 기능을 게임에서 열었습니다.</string>
+    <string name="conn_storage_denied">저장소 권한이 없어서 게임 파일을 읽을 수 없습니다.</string>
+    <string name="conn_offline">인터넷이 끊겨서 게임 파일을 받을 수 없습니다.</string>
+    <string name="conn_files_missing">게임에 필요한 파일이 없습니다.</string>
+    <string name="conn_file_source_down">게임 파일을 내려받는 곳이 응답하지 않습니다.</string>
+    <string name="conn_files_broken">받다 만 게임 파일이 있습니다.</string>
+    <string name="conn_game_missing">게임 앱을 찾지 못했습니다.</string>
+    <string name="conn_game_elsewhere">서버는 켜져 있는데 게임이 오지 않아, 게임 앱이 다른 서버를 찾는 것 같습니다.</string>
+    <string name="conn_game_silent">서버는 켜져 있는데 게임이 아직 연결하지 않았습니다.</string>
+    <string name="conn_ready">서버가 준비되었으니 이제 게임을 켜도 됩니다.</string>
+    <string name="conn_all_good">게임이 서버에 잘 연결되어 있고 문제를 찾지 못했습니다.</string>
+
+    <!-- one extra line where the button alone is not enough -->
+    <string name="conn_hint_phone_stopped_it">자주 꺼지면 휴대폰 설정에서 elichika의 배터리 사용을 ‘제한 없음’으로 바꾸세요.</string>
+    <string name="conn_hint_costume_recovery">‘서버 콘텐츠’ 탭에서 복구한 다음 서버를 시작하세요.</string>
+    <string name="conn_hint_config_broken">서버 설정만 처음 상태로 돌아가고 게임 계정은 그대로 있습니다.</string>
+    <string name="conn_hint_data_broken">‘서버 콘텐츠’ 탭에서 백업을 복원한 다음 서버를 시작하세요.</string>
+    <string name="conn_hint_close_other">그 앱을 강제로 멈춘 다음 서버를 시작하세요.</string>
+    <string name="conn_hint_game_language">게임 언어를 한국어·영어·중국어 중 하나로 바꾸세요.</string>
+    <string name="conn_hint_account">‘계정’ 탭에서 계정 번호와 이어하기 비밀번호를 확인한 뒤, 게임 타이틀 메뉴의 ‘비밀번호로 복구’에 입력하세요.</string>
+    <string name="conn_hint_game_silent">게임을 완전히 닫고 다시 켠 다음, 타이틀 화면을 눌러 보세요.</string>
+    <string name="conn_hint_ready">게임에 오류 창이 떠 있으면 ‘다시 시도’를 누르세요.</string>
+    <string name="conn_hint_all_good">그래도 오류가 뜨면 게임을 완전히 닫았다가 다시 켜세요.</string>
+
+    <!-- fix buttons -->
+    <string name="conn_fix_check_again">다시 확인</string>
+    <string name="conn_fix_start_server">서버 시작</string>
+    <string name="conn_fix_restart_server">서버 다시 시작</string>
+    <string name="conn_fix_grant_storage">저장소 권한 허용하기</string>
+    <string name="conn_fix_free_space">저장 공간 비우기</string>
+    <string name="conn_fix_open_internet">인터넷 연결하기</string>
+    <string name="conn_fix_get_files">누락 게임 파일 받기</string>
+    <string name="conn_fix_repair_files">게임 파일 검사하고 다시 받기</string>
+    <string name="conn_fix_load_all_languages">두 게임 모두 켜고 다시 시작</string>
+    <string name="conn_fix_reset_address">주소 되돌리고 다시 시작</string>
+    <string name="conn_fix_repair_config">설정 파일 새로 만들고 시작</string>
+    <string name="conn_fix_close_other">다른 앱 멈추러 가기</string>
+    <string name="conn_fix_open_accounts">계정 확인하기</string>
+    <string name="conn_fix_open_content">서버 콘텐츠 열기</string>
+    <string name="conn_fix_open_game">게임 켜기</string>
+    <string name="conn_fix_get_game">게임 앱 받는 곳 열기</string>
+
+    <!-- first installation -->
+    <string name="setup_step_of">%2$d단계 중 %1$d단계</string>
+    <string name="setup_finished">모두 끝났습니다</string>
+    <string name="setup_wait">아직 게임을 켜지 마세요.</string>
+    <string name="setup_go">이제 게임을 켜도 됩니다.</string>
+    <string name="setup_storage">저장소 권한 허용</string>
+    <string name="setup_game">게임 앱 설치</string>
+    <string name="setup_server">서버 시작</string>
+    <string name="setup_internet">인터넷 연결 (게임 파일은 자동으로 받습니다)</string>
+    <string name="setup_connect">게임을 켜서 연결 확인</string>
+    <string name="setup_state_done">끝남</string>
+    <string name="setup_state_now">지금 할 차례</string>
+    <string name="setup_state_later">나중에</string>
+    <string name="setup_do_storage">게임 파일을 보관할 수 있게 저장소 권한을 허용해 주세요.</string>
+    <string name="setup_do_game">Elichika용 게임 앱(글로벌판이나 일본판)을 설치해 주세요. 아래 단추로 열리는 페이지에서 게임 앱 설치 파일을 받아 설치한 다음 이 화면으로 돌아오면 다음 단계로 넘어갑니다.</string>
+    <string name="setup_do_internet">게임 파일을 받을 수 있게 인터넷에 연결해 주세요.</string>
+    <string name="setup_do_connect">게임을 켠 다음 타이틀 화면을 눌러 연결을 확인해 주세요.</string>
+    <string name="setup_all_done">게임이 서버에 연결된 것을 확인했습니다. 의상·곡 설치와 백업은 ‘서버 콘텐츠’ 탭에서 할 수 있습니다.</string>
+
+    <!-- details -->
+    <string name="conn_d_app">앱 %1$s · Android %2$s</string>
+    <string name="conn_d_result">판정: %1$s</string>
+    <string name="conn_d_server">서버 상태: %1$s · 지난 종료: %2$s</string>
+    <string name="conn_d_address">서버 주소 설정: %1$s · 포트 8080: %2$s</string>
+    <string name="conn_d_contact">게임의 마지막 요청: %1$s</string>
+    <string name="conn_d_success">마지막으로 성공한 요청: %1$s</string>
+    <string name="conn_d_games">설치된 게임: %1$s</string>
+    <string name="conn_d_languages">게임 데이터 언어: %1$s · CDN 캐시: %2$s</string>
+    <string name="conn_d_phone">저장소 권한: %1$s · 인터넷: %2$s · 남은 공간: %3$s</string>
+    <string name="conn_d_failures">실패한 요청</string>
+    <string name="conn_d_log">앱 기록</string>
+    <string name="conn_d_none">없음</string>
+</resources>

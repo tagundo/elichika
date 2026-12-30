@@ -2,6 +2,7 @@ package user
 
 import (
 	"elichika/locale"
+	"elichika/requestlog"
 	"elichika/router"
 	"elichika/shutdown"
 	"elichika/userdata"
@@ -36,7 +37,7 @@ func userInitial(ctx *gin.Context) {
 	var session *userdata.Session
 	defer func() { session.Close() }()
 	if ctx.Request.Method == "POST" {
-		log.Println("Accepting: ", ctx.Request.URL.String())
+		log.Println("Accepting: ", requestlog.Address(ctx.Request.URL))
 		form, err := ctx.MultipartForm()
 		utils.CheckErr(err)
 		ctx.Set("form", form)

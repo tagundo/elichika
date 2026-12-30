@@ -56,15 +56,6 @@ NSTimeInterval macLastDisplayTick = 0;
 NSTimeInterval macNextDisplayCheck = 0;
 NSTimeInterval macNextDrawableAttempt = 0;
 
-constexpr uintptr_t kUnityResign = 0x1000191ec;
-constexpr uintptr_t kUnityActivate = 0x100018ef8;
-constexpr uintptr_t kUnityTerminate = 0x100019290;
-constexpr uintptr_t kUnityDisplayLink = 0x10000de80;
-constexpr uintptr_t kUnityRepaint = 0x10000dedc;
-constexpr uintptr_t kUnityPresent = 0x10000e0a0;
-constexpr uintptr_t kDisplayManager = 0x100013580;
-constexpr uintptr_t kMainDisplay = 0x1000135c8;
-constexpr uintptr_t kMetalSurface = 0x100011e6c;
 constexpr NSTimeInterval kDisplayLinkTimeout = 0.15;
 constexpr NSTimeInterval kDrawableRetryInterval = 4.0;
 
@@ -83,18 +74,9 @@ void verifyMacRenderPins(intptr_t slide) {
     };
     // Lifecycle dispatch, nil drawable handling, and the alternative texture
     // are separate parts of the exact Unity contract.
-    macRenderPinsVerified =
-        matches(0x10000deb0, {0x39400108, 0x350000a8, 0xaa1303e0, 0x95043f31}) &&
-        matches(0x100019240, {0xaa1303e0, 0x9504124f, 0x52800020, 0x94307830}) &&
-        matches(0x100018f9c, {0x95040be1, 0x9002c228, 0x3902e11f}) &&
-        matches(0x1000192a4, {0xf002c208, 0x3942d508, 0x34000048, 0x9430775d}) &&
-        matches(0x10000dedc, {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f3}) &&
-        matches(0x10000e0b0, {0xd002c268, 0x9102dd08, 0x39400108, 0xd002c269}) &&
-        matches(0x100014de8, {0xf9404800, 0xf9004a7f, 0x9503db2c, 0xf9404e61, 0x9102c260, 0x9503db4a}) &&
-        matches(0x100014d74, {0xf9404800, 0xb5000160, 0xf9403660, 0x95041760}) &&
-        matches(0x100014d9c, {0xf9404a60, 0xb4000140, 0x95043dbf}) &&
-        matches(0x1000144e8, {0xf9403a60, 0xaa1403e2, 0x95041974, 0x8b170e78, 0xf9404f08, 0xf9004f00}) &&
-        matches(0x1000123bc, {0xf9401a60, 0x95041d10, 0xaa1d03fd, 0x9503e5c2, 0xf90036a0});
+#define SIFAS_MAC_MATCH(address, ...) matches(address, {__VA_ARGS__}) &&
+    macRenderPinsVerified = SIFAS_MAC_RENDER_PINS(SIFAS_MAC_MATCH) true;
+#undef SIFAS_MAC_MATCH
     if (macRenderPinsVerified) macImageSlide = slide;
 }
 

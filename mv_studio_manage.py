@@ -74,7 +74,7 @@ MAX_CREDIT = 200
 _INT32 = 2**31 - 1
 _SONG_KEY = "elichika_mv_studio_{}"
 _MUSIC_SHEET = re.compile(r"music_([0-9]{4,8})\Z")
-_PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
+_PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}(?:_i)?\Z")
 _BACKUP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_mv-studio-[a-z]+-[0-9]+(?:-[0-9]+)?\Z")
 _QUARANTINE = ".elichika-quarantine"
 # Hidden, so database_restore leaves it in the backup: the MV Studio packs the backup's catalogs name.
@@ -399,10 +399,10 @@ def _alias_select(columns):
     return ",".join(expressions), parameters
 
 
-def _alias_slot(database, schema, stages, live_id, identifier, kind, constants):
+def _alias_slot(database, schema, stages, live_id, identifier, kind, constants, converted=()):
     """'free', 'alias' (this song's chartless row of that type) or None when the id is not the alias's to use."""
     chart = stages / f"{identifier}.json"
-    if chart.exists() or chart.is_symlink():
+    if identifier not in converted and (chart.exists() or chart.is_symlink()):
         return None
     if constants and database.execute(f"SELECT 1 FROM {schema}.m_live_difficulty_const WHERE id=?",
                                       (identifier,)).fetchone():
@@ -424,13 +424,14 @@ def difficulty_alias_rows(database, repo_root, live_id, *, schema="main"):
             if _alias_slot(database, schema, stages, live_id, identifier, kind, constants) == "alias"}
 
 
-def sync_difficulty_aliases(database, repo_root, live_ids=None, *, schema="main"):
+def sync_difficulty_aliases(database, repo_root, live_ids=None, *, schema="main", converted=()):
     """Write the chartless aliases of MV-only songs inside the caller's transaction; return the rows written.
 
     Songs are the rows of the MV-only song table (``live_ids`` narrows them). A song needs its type-30 row at
     live*1000+301. A type that has another row of the song (a real chart) gets no alias, and an alias id with a
     chart file, a chart constant or another row is left alone. An existing alias is rewritten only when its
-    Advanced row changed, so a repeated run writes nothing.
+    Advanced row changed, so a repeated run writes nothing. The chart files of ``converted`` ids are the ones
+    sifac_charts shares between the regions; they do not keep an alias out (sifac_install._converted).
     """
     if not (_table_exists(database, schema, SONGS) and _table_exists(database, schema, "m_live_difficulty")):
         return 0
@@ -458,7 +459,7 @@ def sync_difficulty_aliases(database, repo_root, live_ids=None, *, schema="main"
             if database.execute(f"SELECT 1 FROM {table} WHERE live_id=? AND live_difficulty_type=? AND "
                                 "live_difficulty_id<>?", (live_id, kind, identifier)).fetchone():
                 continue
-            slot = _alias_slot(database, schema, stages, live_id, identifier, kind, constants)
+            slot = _alias_slot(database, schema, stages, live_id, identifier, kind, constants, converted)
             if slot is None:
                 continue
             values = [identifier if name == "live_difficulty_id" else kind for name in parameters]
@@ -537,18 +538,92 @@ def _timeline_override(database, asset_id):
     """The MV Studio timeline override of a stock 3D asset (mv_studio_stock), or None.
 
     ``stock_key`` is the asset's timeline before the first apply: the true stock that every
-    later apply, a restore and an MV-only song made from this base are checked against."""
-    if not _table_exists(database, "main", TIMELINES):
-        return None
-    row = database.execute(f"SELECT * FROM {TIMELINES} WHERE asset_id=?", (asset_id,)).fetchone()
+    later apply, a restore and an MV-only song made from this base are checked against. A timeline that another
+    tool put in has such a record too, see _foreign_override."""
+    row = None
+    if _table_exists(database, "main", TIMELINES):
+        row = database.execute(f"SELECT * FROM {TIMELINES} WHERE asset_id=?", (asset_id,)).fetchone()
     if row is None:
-        return None
+        return _foreign_override(database, asset_id)
     columns = row.keys()
     optional = {name: _json(row[name], {}) if name in columns else {} for name in ("source", "stage", "extras")}
     return {"asset_id": row["asset_id"], "stock_key": row["stock_key"], "timeline_key": row["timeline_key"],
             "revision": row["revision"] or 0, "updated_at": row["updated_at"], "packs": _json(row["packs"], {}),
             "content": _json(row["content"], {}), "fingerprints": _json(row["fingerprints"], {}),
             "packages": _json(row["packages"], {}), "lives": _json(row["lives"], []), **optional}
+
+
+def _rarest(database, schema, table, asset_id, skip=()):
+    """The assets of a table that the game's own package live:<asset> brings, those that the fewest MVs share."""
+    if not _table_exists(database, schema, table):
+        return []
+    rows = database.execute(
+        f"SELECT DISTINCT t.asset_path,t.pack_name FROM {schema}.{table} t JOIN {schema}.m_asset_package_mapping m ON m.pack_name=t.pack_name "
+        "WHERE m.package_key=? AND (CAST(t.key1 AS INTEGER)<>0 OR CAST(t.key2 AS INTEGER)<>0)", (f"live:{asset_id}",)).fetchall()
+    found = {path: pack for path, pack in rows if path not in skip}
+    shared = dict.fromkeys(found.values(), 0)
+    if len(found) > 1:
+        for pack, count in database.execute(f"SELECT pack_name,COUNT(*) FROM {schema}.m_asset_package_mapping WHERE package_key>='live:' "
+                                            f"AND package_key<'live;' AND pack_name IN ({_marks(shared)}) GROUP BY pack_name", tuple(shared)):
+            shared[pack] = count
+    fewest = min(shared.values(), default=0)
+    return [path for path, pack in found.items() if shared[pack] == fewest]
+
+
+def _foreign_override(database, asset_id):
+    """What _timeline_override returns for a stock 3D MV whose timeline another tool replaced, or None: the live camera
+    timeline tool of earlier versions, and the dance installer.
+
+    They noted nothing, but left the game's own rows and the package live:<asset> as they were. Its timeline is the one there
+    that no other timeline uses (the rest are the dances) and that the fewest MVs share: in the catalogs of both games
+    that is right for all 336 3D MVs. The same goes for the stage, which the tool replaced as well."""
+    schemas = [row[1] for row in database.execute("PRAGMA database_list") if row[1].startswith("asset_")]
+    asset = database.execute("SELECT * FROM m_live_3d_asset WHERE id=?", (asset_id,)).fetchone()
+    if not schemas or asset is None or not asset["timeline"]:
+        return None
+    keys = [database.execute(f"SELECT key1,key2 FROM {schema}.live_timeline WHERE asset_path=?", (asset["timeline"],)).fetchone() for schema in schemas]
+    if not any(row is not None and int(row[0] or 0) == int(row[1] or 0) == 0 for row in keys):
+        return None  # the game's own
+    if _table_exists(database, "main", SONGS) and database.execute(f"SELECT 1 FROM {SONGS} WHERE asset_3d_id=?", (asset_id,)).fetchone():
+        return None
+    schema = schemas[0]
+    dances = {row[0] for row in database.execute(f"SELECT DISTINCT dependency FROM {schema}.live_timeline_dependency")}
+    own = _rarest(database, schema, "live_timeline", asset_id, dances)
+    if len(own) != 1:
+        return None
+    stage = {name: asset[name] for name in ("live_stage_master_id", "stage_effect_asset_path", "live_prop_skeleton_asset_path",
+                                            "quality_setitng_set_id", "shader_variant_asset_path") if name in asset.keys()}
+    effects, shaders = _rarest(database, schema, "stage_effect", asset_id), _rarest(database, schema, "shader", asset_id)
+    if len(effects) == 1:
+        stage["stage_effect_asset_path"] = effects[0]
+    models = _rarest(database, schema, "stage", asset_id)
+    if models and _table_exists(database, "main", "m_live_stage"):
+        stages = [row[0] for row in database.execute(f"SELECT id FROM m_live_stage WHERE stage_model_asset_path IN ({_marks(models)})", models)]
+        if len(stages) == 1 and stages[0] != asset["live_stage_master_id"]:
+            stage["live_stage_master_id"] = stages[0]
+            qualities = {row[0] for row in database.execute("SELECT quality_setitng_set_id FROM m_live_3d_asset WHERE live_stage_master_id=? AND id<>?",
+                                                            (stages[0], asset_id))}
+            if len(qualities) == 1:  # the quality set belongs to the stage
+                stage["quality_setitng_set_id"], = qualities
+    if stage.get("shader_variant_asset_path") not in shaders:
+        named = {row[0] for row in database.execute("SELECT shader_variant_asset_path FROM m_live_3d_asset WHERE id<>?", (asset_id,))}
+        shaders = [path for path in shaders if path in named] or shaders
+        if len(shaders) < 2 or not asset["shader_variant_asset_path"]:
+            stage["shader_variant_asset_path"] = shaders[0] if len(shaders) == 1 else None  # most MVs have none
+    return {"asset_id": asset_id, "stock_key": own[0], "timeline_key": asset["timeline"], "revision": 0, "updated_at": None, "packs": {},
+            "content": {}, "fingerprints": {}, "packages": {}, "lives": [], "source": {}, "stage": {"original": stage}, "extras": {}, "foreign": True}
+
+
+def _drop_foreign_packages(database, schemas, key):
+    """The download package that such a tool made for its timeline goes with it. (Before _drop_timeline_key.)"""
+    for schema in schemas:
+        for pack, in database.execute(f"SELECT pack_name FROM {schema}.live_timeline WHERE asset_path=? AND CAST(key1 AS INTEGER)=0 "
+                                      "AND CAST(key2 AS INTEGER)=0", (key,)).fetchall():
+            for package, in database.execute(f"SELECT package_key FROM {schema}.m_asset_package_mapping WHERE pack_name=?", (pack,)).fetchall():
+                if database.execute(f"SELECT COUNT(*) FROM {schema}.m_asset_package_mapping WHERE package_key=?", (package,)).fetchone()[0] == 1:
+                    for table in ("m_asset_package_mapping", "m_asset_package"):
+                        database.execute(f"DELETE FROM {schema}.{table} WHERE package_key=?", (package,))
+            yield pack
 
 
 def _override_packs(record):
@@ -1117,8 +1192,8 @@ def _publish_audio(database, region, audio, publish, live_id, current=None):
     return result
 
 
-def _jacket_rows(database, region, key, pack):
-    for schema in _asset_schemas(region):
+def _jacket_rows(database, region, key, pack, *, schemas=None):
+    for schema in _asset_schemas(region) if schemas is None else schemas:
         database.execute(f"DELETE FROM {schema}.texture WHERE asset_path=?", (key,))
         database.execute(f"INSERT INTO {schema}.texture (asset_path,pack_name,head,size,key1,key2) VALUES (?,?,0,?,0,0)",
                          (key, pack[0], pack[1]))
@@ -1625,6 +1700,14 @@ def prune_mv_studio_backups(repo_root, keep=BACKUPS_KEPT, *, pending=()):
 _PACK_TABLES = ("_elichika_mv_song_pack_receipt", "_elichika_mv_song_pack_install")
 PACK_SONG = ("This MV was installed from an MV file. Remove it with Remove MV in Elichika (the Server content tab in "
              "the app, or the Database Admin page).")
+SIFAC_SONG = "This song belongs to the installed SIFAC songs. Remove it with the SIFAC tools in Elichika."
+
+
+def sifac_member(database, live_id, schema="main"):
+    """Whether the song belongs to the SIFAC songs, which are installed and removed as one set of rows."""
+    return all(_table_exists(database, schema, table) for table in ("_elichika_sifac_bank", "_elichika_sifac_song")) and (
+        database.execute(f"SELECT 1 FROM {schema}._elichika_sifac_song WHERE live_id=? AND "
+                         f"EXISTS (SELECT 1 FROM {schema}._elichika_sifac_bank)", (live_id,)).fetchone() is not None)
 
 
 def pack_installed(database, live_id, schema="main"):
@@ -1634,6 +1717,8 @@ def pack_installed(database, live_id, schema="main"):
     stage: MV Studio never adds a stage row, while an MV file brings its own stage that no other 3D
     asset or MV position uses.
     """
+    if sifac_member(database, live_id, schema):
+        return False
     for table in _PACK_TABLES:
         if _table_exists(database, schema, table) and database.execute(
                 f"SELECT 1 FROM {schema}.{table} WHERE live_id=? LIMIT 1", (live_id,)).fetchone():
@@ -1669,9 +1754,9 @@ def _describe(database, region, song):
               for row in database.execute("SELECT * FROM m_live_mv WHERE live_id=? ORDER BY position", (live_id,))]
     known = song["template_asset_id"] is not None
     actions = ["remove"] if not known else (["open", "remove"] if visible else ["fix", "remove"])
-    source = "pack" if pack_installed(database, live_id) else "studio"
-    if source == "pack":
-        actions = [action for action in actions if action == "open"]  # Remove MV takes the song out
+    source = ("sifac" if sifac_member(database, live_id) else "pack" if pack_installed(database, live_id) else "studio")
+    if source != "studio":
+        actions = [action for action in actions if action == "open"]  # its own tool takes the song out
     audio = state["audio"]
     return {"liveId": live_id, "region": region, "title": song["title"], "credit": song["credit"],
             "templateLiveId": song["template_live_id"], "templateAssetId": song["template_asset_id"],
@@ -2280,6 +2365,8 @@ def _deletions(database, region, live_id, walk):
 
 def _remove_plan(database, region, repo_root, live_id):
     song = _load_song(database, live_id)
+    if sifac_member(database, live_id):
+        raise ValueError(SIFAC_SONG)
     if pack_installed(database, live_id):
         raise ValueError(PACK_SONG)
     walk = _walk(database, region, live_id, song)
@@ -2418,6 +2505,7 @@ MESSAGES = native.MESSAGES + (
     "An MV position refers to an unknown stage.",
     "Select a song registered by MV Studio.",
     PACK_SONG,
+    SIFAC_SONG,
     "A game catalog is missing a complete package of the base MV.",
     "A game catalog is missing its main package.",
     "A game catalog is missing the base song's native cue sheet.",

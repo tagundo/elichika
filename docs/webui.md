@@ -31,6 +31,8 @@ This allow you to do things fast in the game, it also has a button to get you a 
 This allow you to get items in the game so you can progress faster, but it won't do the thing for you like the account builder.
 #### Reset progress
 This allow you to reset and play stuff again, while keeping the other data of your account.
+
+Resetting DLP also clears the used cards and your ranking scores. Resetting the whole account keeps the login and the take-over password.
 #### Import/Export account
 Allow you to export / import your account:
 
@@ -64,7 +66,10 @@ Detailed explanations of some config options:
 - Default item count:
     - The amount of items to give a player to start with.
     - Default to a generous amount, but you can set it to 0 to have a more true experience.
-    - Note that you have to obtain the item in game first before you are given the "default item count" amount of that item.
+    - A new account has this amount of every item from the start. On an older or imported account, an item that is missing gets this amount when it is obtained for the first time.
+- Timezone:
+    - The timezone for the daily reset, the birthdays and the login bonuses, as a name from the tz database such as `Asia/Seoul`.
+    - Leave it empty (default) to use the timezone of the device the server runs on. In a container that has none, set the `TZ` environment variable or this setting.
 - Mission progress multiplier:
     - How much progress you get for doing 1 thing in the mission.
     - If you want to complete mission faster, set this number to something big.
@@ -99,6 +104,14 @@ Modifying any other field is considered *[advanced usage](https://github.com/tag
         - Aside from that, you can also just use the address like normal.
         - You should look into this if you want to further develop the game/server, as doing so might require redownloading things a lot.
     - You can also use other CDNs, but keep in mind that there are some requirements that need to be met, otherwise some download will result in errors.
+
+### Notices
+
+Write notices that the players can read in the notice screen of the game: a title and a text. The notices are stored in `serverstate.db`.
+
+### User Manager
+
+Delete an account, or clean up the accounts that were created but never used. Nothing is deleted automatically, and a copy of the user database is saved first (the newest five copies are kept).
 
 ### Event Selector
 

@@ -132,8 +132,18 @@ func streamWholeFromCdn(ctx *gin.Context, fileName, dest string) {
 		return
 	}
 
+	want := catalogSize(fileName)
+	if want > 0 && res.ContentLength >= 0 && res.ContentLength != want {
+		log.Println(errOtherSize(fileName, res.ContentLength, want))
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
+
 	ctx.Header("Content-Type", "application/octet-stream")
-	if res.ContentLength >= 0 {
+	if want > 0 {
+		// also when the source does not tell the length: a shorter answer then ends as an error in the game
+		ctx.Header("Content-Length", fmt.Sprint(want))
+	} else if res.ContentLength >= 0 {
 		ctx.Header("Content-Length", fmt.Sprint(res.ContentLength))
 	}
 
@@ -161,6 +171,11 @@ func streamWholeFromCdn(ctx *gin.Context, fileName, dest string) {
 	closeErr := tmp.Close()
 	if copyErr != nil || closeErr != nil || written == 0 || (res.ContentLength >= 0 && written != res.ContentLength) {
 		os.Remove(tmpName) // empty/incomplete: don't keep a corrupt cache file
+		return
+	}
+	if want > 0 && written != want {
+		log.Println(errOtherSize(fileName, written, want))
+		os.Remove(tmpName)
 		return
 	}
 	// the bytes are downloaded; persist into the cache dir (may be slow shared storage).

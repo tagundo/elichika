@@ -9,12 +9,37 @@ import (
 	"elichika/subsystem/user_event/mining"
 	"elichika/subsystem/user_present"
 	"elichika/userdata"
+
+	"math"
 )
+
+// Return how many trades one request can deliver completely.
+// The rest is not traded at all, so that the player never pays for something that isn't delivered.
+func limitTradeCount(session *userdata.Session, product *client.TradeProduct, tradeCount int32) int32 {
+	if product.SourceAmount > 0 {
+		tradeCount = min(tradeCount, math.MaxInt32/product.SourceAmount)
+	}
+	for _, content := range product.Contents.Slice {
+		if content.ContentAmount <= 0 {
+			continue
+		}
+		limit := math.MaxInt32 / content.ContentAmount
+		if content.ContentType == enum.ContentTypeCard {
+			// each copy takes one place in the present box, so stop at one full page
+			limit = user_present.PresentsPerPageCount / content.ContentAmount
+		} else if session.Gamedata.ContentType[content.ContentType].IsUnique {
+			limit = 1
+		}
+		tradeCount = min(tradeCount, limit)
+	}
+	return tradeCount
+}
 
 // return whether the item is added to present box
 func ExecuteTrade(session *userdata.Session, productId, tradeCount int32) bool {
 	product := session.Gamedata.TradeProduct[productId]
 	trade := session.Gamedata.Trade[product.TradeId]
+	tradeCount = limitTradeCount(session, product, tradeCount)
 	// first modify the tracking amount
 	var totalTradeCount int32
 	var sourceContentType int32
@@ -49,15 +74,18 @@ func ExecuteTrade(session *userdata.Session, productId, tradeCount int32) bool {
 	// award items and take away source item
 	inPresentBox := false
 	for _, content := range product.Contents.Slice {
+		amount := content.ContentAmount * tradeCount
 		if content.ContentType == enum.ContentTypeCard {
-			tradeCount = 1
-			user_present.AddPresent(session, client.PresentItem{
-				PresentRouteType: enum.PresentRouteTypeTrade,
-				Content:          content.Amount(1),
-			})
-			inPresentBox = true
+			// a present can only hold a few copies of a card, so send every copy on its own
+			for ; amount > 0; amount-- {
+				user_present.AddPresent(session, client.PresentItem{
+					PresentRouteType: enum.PresentRouteTypeTrade,
+					Content:          content.Amount(1),
+				})
+				inPresentBox = true
+			}
 		} else {
-			user_content.AddContent(session, content.Amount(tradeCount))
+			user_content.AddContent(session, content.Amount(amount))
 		}
 	}
 	if config.Conf.ResourceConfig().ConsumeExchangeCurrency {

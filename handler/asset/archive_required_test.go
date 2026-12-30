@@ -28,3 +28,11 @@ func TestArchiveRequiredPlanUsesExactPreviewPinsAndKeepsIndependentParents(t *te
 		t.Fatalf("unexpected plan or mutated input: %+v, %v", plan, input)
 	}
 }
+
+func TestArchiveRequiredPlanSkipsInstalledMVs(t *testing.T) {
+	plan := planArchiveRequirement(map[string]struct{}{"stock": {},
+		"mvstudio_261b76ff9895fe59_db9b6ab70c88": {}, "mvstudio_261b76ff9895fe59_db9b6ab70c88_i": {}})
+	if want := []string{"stock"}; !reflect.DeepEqual(plan.Names, want) {
+		t.Fatalf("whole names = %v, want %v", plan.Names, want)
+	}
+}

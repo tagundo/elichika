@@ -29,7 +29,8 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
   .tool-navigation .tool-list { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 }
 .tool-list button { text-align: left; background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; font-size: 14px; }
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; font-size: 14px;
+  flex: 0 0 auto; }
 .tool-list button.active { border-color: var(--accent); background: var(--panel2); }
 .tool-list button small { display: block; color: var(--muted); margin-top: 3px; font-size: 12px; }
 
@@ -103,6 +104,10 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
   border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
 .original-confirm-actions .danger { background: #ad3444; color: #fff; }
 .run-btn.danger { background: #ad3444; }
+/* "confirm" of a tool: the same box where the web view has no <dialog>. */
+.tool-confirm p { margin: 0 0 10px; }
+.tool-confirm-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .55); }
+.tool-confirm-inline { display: block; position: fixed; z-index: 41; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; }
 .mv-remove-actions { display: flex; gap: 10px; align-items: flex-end; }
 .mv-remove-actions .run-btn { flex: 1 1 auto; }
 .mv-remove-actions button:not(.run-btn) { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line);
@@ -122,15 +127,38 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
 .console { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--panel);
   border-top: 1px solid var(--line); max-height: 55vh; display: flex; flex-direction: column; }
 .hidden { display: none; }
+/* The console lies over the bottom of the page: keep as much room below the form as it can take. */
+body.console-open main { padding-bottom: calc(55vh + 14px); }
+#closed-log { display: block; }
+form:has(> .run-bar) + #closed-log { margin-top: 24px; }  /* the bar reaches 16px below its form */
+.options-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.options-error button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel2); color: var(--text); cursor: pointer; }
+.addon-file-progress { display: block; width: 100%; height: 8px; margin-top: 6px; }
+.addon-file-progress[hidden] { display: none; }
 .console-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px;
   border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .console-head progress { flex: 1; min-width: 120px; height: 14px; }
 #progress-text { color: var(--muted); font-size: 13px; min-width: 60px; }
+#progress-text:empty { display: none; }
+#console-close { margin-left: auto; }
 .console-head button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 .console-head .ghost { background: transparent; border: 0; color: var(--muted); font-size: 16px; }
+.one-game { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.one-game[hidden] { display: none; }
+.one-game button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  min-height: 34px; padding: 6px 12px; cursor: pointer; }
+.job-offers { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 12px; }
+.job-offers[hidden] { display: none; }
+.job-offers button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  min-height: 34px; padding: 6px 12px; cursor: pointer; }
 #log { margin: 0; padding: 10px 12px; overflow: auto; font-size: 13px; line-height: 1.45;
   white-space: pre-wrap; word-break: break-word; }
+.log-detail { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 0 12px; color: var(--muted); font-size: 13px; }
+.log-detail summary { cursor: pointer; padding: 8px 0; }
+.log-detail pre { margin: 0 0 10px; max-height: 30vh; overflow: auto; font-size: 12px; line-height: 1.4;
+  white-space: pre-wrap; word-break: break-word; user-select: text; }
 
 @media (max-width: 360px) {
   main { padding: 8px; gap: 8px; }
@@ -151,4 +179,54 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
 @media (pointer: coarse), (max-width: 720px) {
   .run-btn, .tool-list button, .dyn-row button, .console-head button,
   header #lang-select, .field input[type=text], .field input[type=search], .field select { min-height: 44px; }
+  /* Everything that is tapped in a form is at least 44px in both directions. */
+  .field.checkbox label, .addon-file-actions button, .options-error button, .field .choices > button,
+  button.removal-log { min-height: 44px; }
+  .dyn-row button, .console-head .ghost, #console-close { min-width: 44px; }
+  .multi-rm { min-width: 44px; min-height: 44px; }
+  .field-advanced summary, .log-detail summary, .mv-remove-log summary, .game-quality-operation-log > summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; }
+}
+/* The shared panel dialog keeps its actions above the list. */
+@media (min-width: 1000px) {
+  main { grid-template-columns: clamp(238px, 20vw, 320px) minmax(0, 1fr); }
+}
+
+/* Rows and cards with a picture (fields with "choices"), e.g. the SIFAC stages. */
+.form-columns { display: grid; gap: 0 20px; }
+.form-column { min-width: 0; }
+@media (min-width: 1000px) { .form-columns { grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); } }
+.choice-search { width: 100%; margin-bottom: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel2); color: var(--text); font-size: 15px; }
+.choices { position: relative; }
+.choices > button { min-height: 40px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel2); color: var(--text); font-size: 14px; cursor: pointer; }
+.choice { position: relative; display: flex; gap: 10px; cursor: pointer; border: 2px solid transparent; border-radius: 10px; }
+.choice[hidden] { display: none; }
+.choice input[type="radio"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.choice input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 auto; }
+.choice:hover { background: var(--panel2); }
+.choice.chosen { border-color: var(--accent); background: var(--panel2); }
+.choice:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 1px; }
+.choice-picture { flex: 0 0 auto; overflow: hidden; border-radius: 6px; background: var(--line); }
+.choice-picture img { display: block; width: 100%; height: auto; }
+.choice-text { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.choice-title { flex: 1 1 100%; font-size: 14px; overflow-wrap: anywhere; }
+.choice-note { font-size: 12px; color: var(--muted); }
+.choice-badge { padding: 1px 7px; border-radius: 999px; font-size: 12px; background: var(--accent2); color: #fff; }
+.choices-rows { max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+.choices-rows .choice { align-items: center; padding: 5px 8px; min-height: 44px; }
+.choices-rows .choice-picture { width: 80px; height: 45px; }
+.choices-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.choices-cards .choice { flex-direction: column; gap: 6px; padding: 4px 4px 8px; border-color: var(--line); }
+.choices-cards .choice-picture { width: 100%; min-height: 60px; }
+.choices-cards .choice-text { padding: 0 6px; }
+.field-advanced { margin-bottom: 12px; }
+.field-advanced summary { cursor: pointer; padding: 8px 0; color: var(--muted); font-size: 14px; }
+.run-bar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 -16px -16px; padding: 10px 16px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; background: var(--panel); }
+.run-bar .run-btn { margin: 0; }
+@media (min-width: 1000px) { .form-columns .choices-rows { max-height: max(300px, calc(100dvh - 380px)); } }
+@media (max-width: 720px) {
+  .choices-rows { max-height: 260px; }
+  .choices-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -4,23 +4,17 @@ import (
 	"elichika/client"
 	"elichika/generic"
 	"elichika/userdata"
-	"elichika/utils"
 
 	"sort"
 )
 
 func FetchMemberGuildRankingAnimationInfos(session *userdata.Session, memberGuildId int32) generic.List[client.MemberGuildRankingAnimationInfo] {
 	list := generic.List[client.MemberGuildRankingAnimationInfo]{}
+	totalPoints := getChannelTotalPoints(session, memberGuildId, memberGuildId)[memberGuildId]
 	for _, member := range session.Gamedata.Member {
-		totalPoint, err := session.Db.Table("u_member_guild").
-			Where("member_master_id = ? AND member_guild_id = ? AND total_point >= ?",
-				member.Id, memberGuildId, session.Gamedata.MemberGuildConstant.JoinConditionPoint).
-			OrderBy("total_point DESC").Limit(int(session.Gamedata.MemberGuildConstant.JoinConditionRank)).SumInt(
-			&client.UserMemberGuild{}, "total_point")
-		utils.CheckErr(err)
 		list.Append(client.MemberGuildRankingAnimationInfo{
 			MemberMasterId:          member.Id,
-			MemberGuildRankingPoint: int32(totalPoint),
+			MemberGuildRankingPoint: int32(totalPoints[member.Id]),
 		})
 	}
 	sort.Slice(list.Slice, func(i, j int) bool {

@@ -36,7 +36,7 @@ func commonRanking(session *userdata.Session, condition int32, rankingOrder gene
 		memberId := getMemberIdFromCondition(condition)
 		results := []basicLoveRankingData{}
 		err := session.Db.Table("u_member").Where("member_master_id = ? AND love_point > 0", memberId).OrderBy("love_point DESC").
-			Limit(250, int(rankingOrderFirst)).Find(&results)
+			Limit(250, int(rankingOrderFirst-1)).Find(&results)
 		utils.CheckErr(err)
 		for i := range results {
 			if i == 0 {
@@ -44,7 +44,7 @@ func commonRanking(session *userdata.Session, condition int32, rankingOrder gene
 			} else if results[i].LovePoint == results[i-1].LovePoint {
 				results[i].Order = results[i-1].Order
 			} else {
-				results[i].Order = results[0].Order + int32(i)
+				results[i].Order = rankingOrderFirst + int32(i) // the first record can be tied with one before the range
 			}
 			resp.LoveRankingData.Append(client.LoveRankingData{
 				RankingUser: user_social.GetRankingUser(session, results[i].UserId),
@@ -53,6 +53,8 @@ func commonRanking(session *userdata.Session, condition int32, rankingOrder gene
 			})
 		}
 	} else {
+		// a player without points in this group doesn't get an order, so the table might not be generated yet
+		generateTotalLovePointTable(session)
 		userIds := []int32{}
 		lovePoints := []int32{}
 		orders := []int32{}
@@ -60,12 +62,12 @@ func commonRanking(session *userdata.Session, condition int32, rankingOrder gene
 		err := session.Db.Table("u_total_love_point_summary").
 			Where(fmt.Sprintf("condition_%d > 0", condition)).
 			OrderBy(fmt.Sprintf("condition_%d DESC, user_id", condition)).
-			Limit(250, int(rankingOrderFirst)).Cols("user_id").Find(&userIds)
+			Limit(250, int(rankingOrderFirst-1)).Cols("user_id").Find(&userIds)
 		utils.CheckErr(err)
 		err = session.Db.Table("u_total_love_point_summary").
 			Where(fmt.Sprintf("condition_%d > 0", condition)).
 			OrderBy(fmt.Sprintf("condition_%d DESC, user_id", condition)).
-			Limit(250, int(rankingOrderFirst)).Cols(fmt.Sprint("condition_", condition)).Find(&lovePoints)
+			Limit(250, int(rankingOrderFirst-1)).Cols(fmt.Sprint("condition_", condition)).Find(&lovePoints)
 		utils.CheckErr(err)
 		for i := range userIds {
 			orders = append(orders, 0)
@@ -74,7 +76,7 @@ func commonRanking(session *userdata.Session, condition int32, rankingOrder gene
 			} else if lovePoints[i] == lovePoints[i-1] {
 				orders[i] = orders[i-1]
 			} else {
-				orders[i] = orders[0] + int32(i)
+				orders[i] = rankingOrderFirst + int32(i)
 			}
 			resp.LoveRankingData.Append(client.LoveRankingData{
 				RankingUser: user_social.GetRankingUser(session, userIds[i]),

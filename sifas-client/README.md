@@ -1,11 +1,11 @@
-# SIFAS 클라이언트 (Android GL FOVMOD, Apple Silicon PlayCover GL)
+# SIFAS 클라이언트 (Android GL FOVMOD, Apple Silicon PlayCover GL·JP)
 
 SIFAS 게임 클라이언트의 FOV·MP4 내보내기 패치 소스와 빌드 도구다. Android GL FOVMOD `2026.11.21.4`와 PlayCover GL `2026.11.21.2`의 복구 소스(원래 비공개 `tagundo/SIFAS-Client`, 커밋 `2dfbb12`)에서 시작해 2026.11.26 변경을 더했다. 원본 게임 APK·IPA와 게임 에셋은 이 폴더에 없다. 빌드할 때 공개 릴리즈에서 받는다.
 
 | 대상 | 소스 |
 | --- | --- |
 | Android GL FOVMOD | [ci/sifas_mv_export](ci/sifas_mv_export/) |
-| PlayCover GL | [ios/native](ios/native/), [ios/build](ios/build/), [ios/ci](ios/ci/) |
+| PlayCover GL·JP | [ios/native](ios/native/), [ios/build](ios/build/), [ios/ci](ios/ci/) |
 
 빌드는 elichika의 `SIFAS client build` workflow([.github/workflows/sifas-client-build.yml](../.github/workflows/sifas-client-build.yml))가 한다. [.github/sifas-client-build.json](../.github/sifas-client-build.json)의 버전을 바꿔 푸시하면 시작되고, APK와 IPA는 3일간 Actions artifact로 남는다.
 
@@ -15,8 +15,11 @@ SIFAS 게임 클라이언트의 FOV·MP4 내보내기 패치 소스와 빌드 �
 | --- | --- | --- |
 | Android | `v2026.11.14.1`의 `LLAS_GL_FOVMOD_b25.apk` | 83,535,736 bytes, SHA-256 `157f92a4…a738` |
 | PlayCover | `v2026.11.14.1`의 `SIFAS_GL_Local_3.12.0_PlayCover_v5.ipa`에서 복원한 고정 입력 | 66,457,006 bytes, SHA-256 `830cfccc…f53e` |
+| PlayCover JP | `v2026.11.14.1`의 `SIFAS_JP_3.12.0_PlayCover_v5.ipa` 그대로(`playcover-jp`) | 63,222,269 bytes, SHA-256 `cc1e0c8d…e6cb` |
 
 PlayCover 고정 입력(`ios/build/inputs.lock.json`)은 공개 v5 IPA와 ZIP 항목 두 개만 다르다. [rebuild_playcover_input.py](scripts/rebuild_playcover_input.py)가 v5 IPA의 `SIFASFeatures.dylib`를 [ios/build/inputs/SIFASFeatures.dylib](ios/build/inputs/SIFASFeatures.dylib)(SHA-256 `5f3ed872…31b8`, 설정 메뉴·FOV 모드 라이브러리)로, `Info.plist`의 `CFBundleVersion`·`SIFASBuildVersion`을 고정 값으로 바꾼다. 나머지 항목의 압축 바이트는 그대로 복사한다. 결과는 고정 입력과 바이트 단위로 같고, [fetch-build-input.sh](scripts/fetch-build-input.sh)가 크기와 SHA-256을 확인한다.
+
+PlayCover GL과 JP는 같은 소스로 만든다. JP는 `compile_standalone.py`와 `package_standalone.py`에 `--region JP`를 붙인다. 게임 실행 파일에 묶인 주소는 [region_pins.py](ios/build/region_pins.py)가 두 게임을 정적으로 비교해 찾고 증명하며, 결과와 근거는 [region_pins.json](ios/build/region_pins.json)에 있다. JP 게임에는 예전 공식 서버 주소가 들어 있으므로 처음 실행한 뒤 설정의 연결에서 서버 주소를 정해야 한다.
 
 ## Android 빌드와 서명
 

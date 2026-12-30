@@ -1,12 +1,11 @@
-import sqlite3
 import os
-import zipfile
-import io
 import platform
 import random
 import sys
 import shutil
 import hashlib
+from addon_store import alone, commit, database, digest, resumed, store_pack
+from addon_zip import (BAD_LIST, AddonError, check_known, check_new_packs, checked, entries, load_addon, number, text)
 from sukusta_paths import installer_scan_path
 
 def clear_terminal():
@@ -132,7 +131,6 @@ def thumbnail_path_randomhash(cursor):
 # explorer code
 clear_terminal()
 temp_directory = "assets/data/temp/"
-shutil.rmtree(temp_directory, ignore_errors=True)
 directory_path_sifas = "assets/data/"
 
 # List all files in the directory with a ".zip" extension
@@ -160,36 +158,40 @@ except ValueError:
     print("Invalid input. Please enter a number.")
     sys.exit(1)
     
-os.makedirs(temp_directory, exist_ok=True)
-with open(zip_file_path, 'rb') as zip_file:
-    zip_data = zip_file.read()
-    
-zip_buffer = io.BytesIO(zip_data)
-
-    # Create a ZipFile object
-with zipfile.ZipFile(zip_buffer, 'r') as zip_ref:
-        # Extract all files to the temp directory
-    zip_ref.extractall(temp_directory)
-
-        # Iterate through the contents of the ZIP file
-    for file_info in zip_ref.infolist():
-            # Check if the file has a .txt extension
-        if file_info.filename.endswith('.txt'):
-                # Open and process the .txt file
-            txt_file_path = os.path.join(temp_directory, file_info.filename)
-            with open(txt_file_path, 'r', encoding='utf-8') as txt_file:
-                    # Read and process each line in the extracted file
-                try:
-                    file_content = txt_file.read()
-                    exec(file_content)
-                except Exception as e:
-                    print(f"Error executing file: {file_info.filename}\nError: {e}")
-
+# Read the settings of the .txt (nothing in it is run) and unpack the ZIP to the temp directory
+tower_name = ""
+tower_description = ""
+tower_thumbnail_file = ""
+tower_composition_preset = None  # [(live_difficulty_id, target_voltage, tower_cell_type), ...]
+alone()
+try:
+    if resumed(zip_file_path):
+        print("FINISHED")
+        sys.exit(0)
+    globals().update(load_addon(
+        zip_file_path, temp_directory,
+        {name: globals()[name] for name in ("tower_name", "tower_description", "tower_thumbnail_file",
+                                            "tower_composition_preset")},
+        ("tower_thumbnail_file", "tower_composition_preset"), ("tower_thumbnail_file",),
+        {"temp_directory": temp_directory}))
+    globals().update(checked({name: globals()[name] for name in ("tower_name", "tower_description", "tower_composition_preset")}, {
+        "tower_name": text, "tower_description": text, "tower_composition_preset": entries({
+            "live_difficulty_id": number(), "target_voltage": number(), "tower_cell_type": number(0, 9)}, optional=False)}))
+    if not tower_composition_preset:
+        raise AddonError(BAD_LIST, field="tower_composition_preset",
+                         names="live_difficulty_id, target_voltage, tower_cell_type")
+    for preset in tower_composition_preset:  # a song can be missing in one of the two games
+        check_known("tower_composition_preset", preset["live_difficulty_id"],
+                    ("assets/db/jp/masterdata.db", "assets/db/gl/masterdata.db"), "m_live_difficulty", "live_difficulty_id")
+except AddonError as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
+tower_thumbnail_file = temp_directory + tower_thumbnail_file
 
 # Get user inputs
 clear_terminal()
-print('Name: ' + tower_name)
-print('Description: ' + tower_description)
+print(f'Name: {tower_name}')
+print(f'Description: {tower_description}')
 do_you_think_want_add_this = input("do you want add this? (y/n): ")
 
 if do_you_think_want_add_this == "y" :
@@ -205,13 +207,11 @@ tower_thumbnail_filename = "0_" + os.path.splitext(tower_thumbnail_file.split("/
 # Replace with actual method to get filesize
 tower_thumbnail_size = os.path.getsize(tower_thumbnail_file)
 
-encrypted_thumbnail = "encrypted_data/files/files/pkg0/0_" + os.path.splitext(tower_thumbnail_file.split("/")[-1])[0]
-
-# encrypting asset first
-encrypted_folder = "encrypted_data/files/files/pkg0/"
-
-if not os.path.exists(encrypted_folder):
-    os.makedirs(encrypted_folder)
+try:
+    check_new_packs([tower_thumbnail_filename])  # before anything is written
+except AddonError as error:
+    shutil.rmtree(temp_directory, ignore_errors=True)
+    sys.exit(error)
 
 # encrypting asset first
 bekupfolder_folder = "assets/db/gl/backup/"
@@ -234,12 +234,10 @@ with open(tower_thumbnail_file, "rb") as file:
     key_2 = 0
     print("encrypting tower thumbnail")
     manipulate_file(data, key_0, key_1, key_2)
-
-    with open(encrypted_thumbnail, "wb") as file:
-        file.write(data)
+    store_pack(tower_thumbnail_filename, data)  # where the server looks, like every other installer
 
 print("assets encrypted")
-with sqlite3.connect('assets/db/jp/asset_a_ja.db') as conn:
+with database('assets/db/jp/asset_a_ja.db') as conn:
     cursor = conn.cursor()
     
     tower_thumbnail_path = thumbnail_path_randomhash(cursor)
@@ -251,49 +249,49 @@ with sqlite3.connect('assets/db/jp/asset_a_ja.db') as conn:
 
 # REST CODE TO GL CLIENT & IOS PLATFORM
 
-with sqlite3.connect('assets/db/jp/asset_i_ja.db') as conn:
+with database('assets/db/jp/asset_i_ja.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_a_en.db') as conn:
+with database('assets/db/gl/asset_a_en.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_i_en.db') as conn:
+with database('assets/db/gl/asset_i_en.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_a_ko.db') as conn:
+with database('assets/db/gl/asset_a_ko.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_i_ko.db') as conn:
+with database('assets/db/gl/asset_i_ko.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_a_zh.db') as conn:
+with database('assets/db/gl/asset_a_zh.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
     cursor.execute("INSERT INTO main.texture (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
-with sqlite3.connect('assets/db/gl/asset_i_zh.db') as conn:
+with database('assets/db/gl/asset_i_zh.db') as conn:
     cursor = conn.cursor()
     
     cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');", (tower_thumbnail_filename,))
@@ -301,7 +299,7 @@ with sqlite3.connect('assets/db/gl/asset_i_zh.db') as conn:
                    (tower_thumbnail_path, tower_thumbnail_filename, tower_thumbnail_size))
 
 # Connect to masterdata.db and perform INSERT
-with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
+with database('assets/db/jp/masterdata.db') as conn:
     cursor = conn.cursor()
 
     # Generate a unique costume_id_masterdata
@@ -341,10 +339,10 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
             donot_insert,  # thumbnail_asset_path
             donot_insert,  # popup_thumbnail_asset_path
             default_consume_perfomance,  # consume_performance
-            preset[2],  # tower_cell_type
+            preset["tower_cell_type"],  # tower_cell_type
             donot_insert,  # scenario_script_asset_path
-            preset[0],  # live_difficulty_id
-            preset[1],  # target_voltage
+            preset["live_difficulty_id"],  # live_difficulty_id
+            preset["target_voltage"],  # target_voltage
             donot_insert,  # super_stage_asset_path
             donot_insert,  # still_asset_path
             donot_insert,  # music_id
@@ -352,10 +350,10 @@ with sqlite3.connect('assets/db/jp/masterdata.db') as conn:
             donot_insert,  # tower_progress_reward_id
         ))
     # Insert the new record with the updated display_order
-   # cursor.execute("INSERT INTO main.m_tower_composition (tower_id, floor_no, name, thumbnail_asset_path, , popup_thumbnail_asset_path, consume_performance, tower_cell_type, scenario_script_asset_path, live_difficulty_id, target_voltage, super_stage_asset_path, still_asset_path,music_id, tower_clear_reward_id, tower_progress_reward_id) VALUES (?, '0');", (tower_composition_id_masterdata, floor_no_increasement, tower_name, donot_insert, donot_insert, tower_composition_preset[3], donot_insert, tower_composition_preset[1], tower_composition_preset[2], donot_insert, donot_insert, donot_insert, donot_insert, donot_insert,))
+   # cursor.execute("INSERT INTO main.m_tower_composition (tower_id, floor_no, name, thumbnail_asset_path, , popup_thumbnail_asset_path, consume_performance, tower_cell_type, scenario_script_asset_path, live_difficulty_id, target_voltage, super_stage_asset_path, still_asset_path,music_id, tower_clear_reward_id, tower_progress_reward_id) VALUES (?, '0');", (tower_composition_id_masterdata, floor_no_increasement, tower_name, donot_insert, donot_insert, tower_composition_preset[3], donot_insert, tower_composition_preset["target_voltage"], tower_composition_preset["tower_cell_type"], donot_insert, donot_insert, donot_insert, donot_insert, donot_insert,))
     cursor.execute("INSERT INTO main.m_tower_period (id, tower_id, start_at, opened_at, closed_at, result_at, end_at) VALUES (?, ?, '1616047200', '1616047200', '2147483647', '2147483647', '2147483647');", (tower_period_masterdata, tower_id_masterdata,))
    
-with sqlite3.connect('assets/db/gl/masterdata.db') as conn:
+with database('assets/db/gl/masterdata.db') as conn:
     cursor = conn.cursor()
 
     cursor.execute("SELECT MAX(display_order) FROM main.m_tower;", ())
@@ -383,10 +381,10 @@ with sqlite3.connect('assets/db/gl/masterdata.db') as conn:
             donot_insert,  # thumbnail_asset_path
             donot_insert,  # popup_thumbnail_asset_path
             default_consume_perfomance,  # consume_performance
-            preset[2],  # tower_cell_type
+            preset["tower_cell_type"],  # tower_cell_type
             donot_insert,  # scenario_script_asset_path
-            preset[0],  # live_difficulty_id
-            preset[1],  # target_voltage
+            preset["live_difficulty_id"],  # live_difficulty_id
+            preset["target_voltage"],  # target_voltage
             donot_insert,  # super_stage_asset_path
             donot_insert,  # still_asset_path
             donot_insert,  # music_id
@@ -395,27 +393,25 @@ with sqlite3.connect('assets/db/gl/masterdata.db') as conn:
         ))
     cursor.execute("INSERT INTO main.m_tower_period (id, tower_id, start_at, opened_at, closed_at, result_at, end_at) VALUES (?, ?, '1616047200', '1616047200', '2147483647', '2147483647', '2147483647');", (tower_period_masterdata, tower_id_masterdata,))
 
-with sqlite3.connect('assets/db/jp/dictionary_ja_inline_image.db') as conn:
+with database('assets/db/jp/dictionary_ja_inline_image.db') as conn:
     cursor = conn.cursor()
     cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (tower_dictionary, tower_name))
 
-with sqlite3.connect('assets/db/gl/dictionary_en_inline_image.db') as conn:
+with database('assets/db/gl/dictionary_en_inline_image.db') as conn:
     cursor = conn.cursor()
     cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (tower_dictionary, tower_name))
     
-with sqlite3.connect('assets/db/gl/dictionary_ko_inline_image.db') as conn:
+with database('assets/db/gl/dictionary_ko_inline_image.db') as conn:
     cursor = conn.cursor()
     cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (tower_dictionary, tower_name))
     
-with sqlite3.connect('assets/db/gl/dictionary_zh_inline_image.db') as conn:
+with database('assets/db/gl/dictionary_zh_inline_image.db') as conn:
     cursor = conn.cursor()
     cursor.execute("INSERT INTO main.m_dictionary (id, message) VALUES (?, ?);", (tower_dictionary, tower_name))
-            
 
+commit(digest(zip_file_path))  # without it nothing is changed
 print("deleting temp folder")
 shutil.rmtree(temp_directory, ignore_errors=True)
 print("FINISHED")
+print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
 print("THIS DLP CREATION IS WORK IN PROGRESS")
-print("go to ~/elichika/encrypted_data/ & copy files folder to android/data/com.klab.lovelive.allstars.global(jp version path is similar) to something else")
-sys.exit(1)
-

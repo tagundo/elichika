@@ -11,6 +11,7 @@ import (
 	"elichika/locale"
 	"elichika/router"
 	"elichika/runtimeinit"
+	"elichika/subsystem/managedcredential"
 	"elichika/subsystem/user_account"
 	"elichika/subsystem/user_training_tree"
 	"elichika/userdata"
@@ -101,6 +102,12 @@ func (c *controller) command(input string) State {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if command.Command == "config_read" && c.state.State == "ready" {
+		// It only reads memory, so the running server does not have to stop.
+		reply := snapshot(c.state)
+		reply.Job = &Job{ID: c.state.Generation, Command: command.Command, State: "succeeded", Result: config.Conf}
+		return reply
+	}
 	if c.state.State != "stopped" && c.state.State != "error" || c.state.Job != nil && c.state.Job.State == "running" {
 		return failed(c.state, "SERVICE_BUSY", errors.New("stop the server and wait for stopped before maintenance"))
 	}
@@ -339,9 +346,11 @@ func managementRequest(command Command, token string, dataRoots ...string) (mana
 	return serveManagementRequest(command, token, dataRoot, engine, defaultManagementLimits)
 }
 
+// One transaction for everything: if the app is closed in the middle, no account is left empty.
 func resetAccounts() error {
 	ids := []int32{}
 	session := userdata.Engine.NewSession()
+	// closing without a commit is a rollback, also when an account can't be created
 	defer session.Close()
 	if err := session.Begin(); err != nil {
 		return err
@@ -358,22 +367,19 @@ func resetAccounts() error {
 		ids = append(ids, int32(id))
 	}
 	for table := range database.UserDataTableNameToInterface {
-		if table == "u_authentication" {
+		if table == "u_authentication" || table == "u_pass_word" || table == managedcredential.Table {
+			// the logins and the take-over passwords are kept, as in reset_accounts.go
 			continue
 		}
 		if _, err := session.Exec("DELETE FROM \"" + table + "\""); err != nil {
 			return err
 		}
 	}
-	if err := session.Commit(); err != nil {
-		return err
-	}
-	session.Close()
 	ctx := &gin.Context{}
 	ctx.Set("gamedata", locale.Locales["en"].Gamedata)
 	ctx.Set("dictionary", locale.Locales["en"].Dictionary)
 	for _, id := range ids {
-		user_account.CreateNewAccount(ctx, id, "")
+		user_account.CreateNewAccountInTransaction(ctx, session, id, "")
 	}
-	return nil
+	return session.Commit()
 }

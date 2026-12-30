@@ -94,7 +94,7 @@ def simulator_gates(path, source, *, require_parity_ui=False):
 
 def package_experimental(source, runtime, native, payload, output, work, report, *, simulator_report,
                          lock, version=None, repo=ROOT, payload_consumption=None, simulator_consumption=None,
-                         require_parity_ui=False, build_started_utc=None):
+                         require_parity_ui=False, build_started_utc=None, sifac=None):
     source, runtime, native, payload, output, work = map(Path, (source, runtime, native, payload, output, work))
     capability = require_pending_archive(repo)
     require('EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE' in output.name,
@@ -156,6 +156,9 @@ def package_experimental(source, runtime, native, payload, output, work, report,
         require(not (resources / name).exists(), 'QA payload destination overlaps runtime input')
         shutil.copytree(payload / name, resources / name)
     shutil.copy2(payload / 'payload_revision.json', resources / 'payload_revision.json')
+    sys.path.insert(0, str(Path(repo) / 'ci'))
+    from prepare_sifac import add_to_app
+    sifac = add_to_app(sifac, resources)
     shutil.copy2(payload / 'shared-payload-build.json', resources / 'official-payload-build.json')
     original = plistlib.loads((app / 'Info.plist').read_bytes())
     require(original['CFBundleIdentifier'] == lock['game']['bundle_id'] and original['UIDeviceFamily'] == [1, 2]
@@ -166,6 +169,7 @@ def package_experimental(source, runtime, native, payload, output, work, report,
     write_json(resources / 'experimental-capability.json', capability)
     provenance = {'schema': 1, 'channel': CHANNEL, 'status': STATUS, 'source': identity, 'version': versions,
                   'game_input': lock, 'Python_runtime_receipt': runtime_report, 'experimental_capability': capability,
+                  'SIFAC': sifac,
                   'full_tools_simulator_evidence': sim_proof, 'native_framework_sha256': sha256(native / 'ElichikaHost'),
                   'fresh_simulator_execution_claimed': simulator_consumption is None,
                   'official_payload_original_producer': json.loads((payload / 'shared-payload-build.json').read_text()),

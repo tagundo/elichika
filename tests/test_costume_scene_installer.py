@@ -1,9 +1,9 @@
 """Atomic parent publication tests at the independently tested scene-codec boundary.
 
-The tiny role byte strings below are NOT Unity assets.  This suite injects an
-already validated codec document to test real SQLite/catalogue/file ownership,
-fault rollback and adapter dispatch; native role validation belongs to the
-shared codec's serialized-Unity tests.
+The tiny role models below are made up.  This suite injects an already
+validated codec document to test real SQLite/catalogue/file ownership, fault
+rollback and adapter dispatch; native role validation belongs to the shared
+codec's serialized-Unity tests.
 """
 from contextlib import closing
 import copy
@@ -24,10 +24,20 @@ from llas_asset_extractor import decrypt_section
 from adminui.tools import installers
 from adminui import serverctl
 from adminui.jobs import Job
+import costume_installed
+import unity_platforms
+from unity_bundle_fixture import model, packs
+
+
+NATIVE = {"android": packs.ANDROID, "ios": packs.IOS}
 
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def body(name, platform, **options):
+    return model(name, NATIVE[platform], **options)
 
 
 class SceneInstallerTests(unittest.TestCase):
@@ -46,7 +56,7 @@ class SceneInstallerTests(unittest.TestCase):
             archive.writestr("elichika-scene-mod.json", "{}")
         self.document = self.document_for(self.platforms)
         self.real_codec = scene._codec()
-        codec = SimpleNamespace(read_package=lambda raw: copy.deepcopy(self.document),
+        codec = SimpleNamespace(read_package=lambda raw, **options: copy.deepcopy(self.document),
                                 is_scene_package=self.real_codec.is_scene_package)
         self.codec_patch = patch.object(scene, "_codec", return_value=codec)
         self.codec_patch.start()
@@ -97,7 +107,7 @@ class SceneInstallerTests(unittest.TestCase):
                             table = "shader" if dependency.startswith("§") else "member_model"
                             pack = platform[0] + "public" + str(index)
                             db.execute("INSERT INTO m_asset_pack VALUES(?,0)", (pack,))
-                            db.execute(f"INSERT INTO {table} VALUES(?,?,0,10,0,0)", (dependency, pack))
+                            db.execute(f"INSERT INTO {table} VALUES(?,?,0,10,7,9)", (dependency, pack))
                             package = "suit:320913" if dependency == "Z$" else "main"
                             db.execute("INSERT INTO m_asset_package_mapping VALUES(?,?,10,NULL,0,3)", (package, pack))
                         db.execute("INSERT INTO member_model_dependency VALUES('board','ID')")
@@ -126,7 +136,7 @@ class SceneInstallerTests(unittest.TestCase):
             return output
         for platform in platforms:
             roles[platform] = {role: ref(platform + "/" + role + ".unity",
-                (platform + ":" + role).encode(), 13 if platform == "android" else 9) for role in scene.ROLES}
+                body(role, platform), NATIVE[platform]) for role in scene.ROLES}
         image = ref("thumbnail.png", b"prevalidated image") if thumbnail else None
         manifest = {"character_id": 209, "display_name": "리나 · XYZ test", "platforms": roles,
                     "thumbnail": image, "dependencies": {}, "source_suit_id": 320913 if source else None}
@@ -162,15 +172,15 @@ class SceneInstallerTests(unittest.TestCase):
                 member = platform + "/" + name + ".unity"
                 document["files"][member] = raw
                 return {"member": member, "sha256": digest(raw), "bytes": len(raw),
-                        "target_platform": 13 if platform == "android" else 9}
-            original_face = resource("original-face", (platform + ":original-face").encode())
+                        "target_platform": NATIVE[platform]}
+            original_face = resource("original-face", body("original-face", platform))
             document["manifest"]["dependencies"][platform] = {"facedynamic": original_face}
             graph[platform] = {"role_bindings": {"navi_board": "board", "mv_board": "board", "mv_unmasked": "bare"},
                 "nodes": {"board": {"resource": roles["mv_board"], "model_dependencies": ["face"], "shared_shader_dependencies": []},
                           "bare": {"resource": roles["mv_unmasked"], "model_dependencies": ["face"], "shared_shader_dependencies": []},
-                          "face": {"resource": resource("private-face", (platform + ":private-face").encode()),
+                          "face": {"resource": resource("private-face", body("private-face", platform)),
                                    "model_dependencies": ["animation"], "shared_shader_dependencies": []},
-                          "animation": {"resource": resource("private-animation", (platform + ":private-animation").encode()),
+                          "animation": {"resource": resource("private-animation", body("private-animation", platform)),
                                         "model_dependencies": [], "shared_shader_dependencies": [shader]}}}
         document["manifest"]["execution_model_graph"] = graph
         return document
@@ -216,19 +226,19 @@ class SceneInstallerTests(unittest.TestCase):
     def test_plain_v2_reuses_verified_original_face_with_recursive_model_closure(self):
         self.document = self.shared_document(target=109, default="unmasked")
         for platform in self.platforms:
-            raw = (platform + ":original-face").encode()
+            raw = body("original-face", platform)
             member = platform + "/authoring-face.unity"
             self.document["files"][member] = raw
             self.document["manifest"]["dependencies"][platform] = {"facedynamic": {
                 "member": member, "sha256": digest(raw), "bytes": len(raw),
-                "target_platform": 13 if platform == "android" else 9}}
+                "target_platform": NATIVE[platform]}}
         for region, languages in scene.REGION_LANGUAGES.items():
             for language in languages:
                 for platform, code in scene.PLATFORM_CODES.items():
                     with closing(self.connect(f"assets/db/{region}/asset_{code}_{language}.db")) as db:
                         pack = platform[0] + "sourceanimation"
                         db.execute("INSERT INTO m_asset_pack VALUES(?,0)", (pack,))
-                        db.execute("INSERT INTO member_model VALUES('source-animation',?,0,10,0,0)", (pack,))
+                        db.execute("INSERT INTO member_model VALUES('source-animation',?,0,10,7,9)", (pack,))
                         db.execute("INSERT INTO member_model_dependency VALUES('Z$','source-animation')")
                         db.execute("INSERT INTO m_asset_package_mapping VALUES('suit:320913',?,10,NULL,0,3)", (pack,))
                         db.commit()
@@ -272,9 +282,9 @@ class SceneInstallerTests(unittest.TestCase):
         self.assertEqual(len(receipt["owned_files"]), 5)  # two OS × two physical roles + archive
 
     def test_v1_equal_bytes_keep_three_distinct_physical_role_identities(self):
-        for refs in self.document["manifest"]["platforms"].values():
+        for platform, refs in self.document["manifest"]["platforms"].items():
             for ref in refs.values():
-                raw = b"equal prevalidated model contents"
+                raw = body("equal", platform)
                 self.document["files"][ref["member"]] = raw
                 ref.update(sha256=digest(raw), bytes=len(raw))
         result = self.install()
@@ -293,7 +303,7 @@ class SceneInstallerTests(unittest.TestCase):
                     with closing(self.connect(f"assets/db/{region}/asset_{code}_{language}.db")) as db:
                         pack = platform[0] + "alternateboard"
                         db.execute("INSERT INTO m_asset_pack VALUES(?,0)", (pack,))
-                        db.execute("INSERT INTO member_model VALUES('board-mv',?,0,10,0,0)", (pack,))
+                        db.execute("INSERT INTO member_model VALUES('board-mv',?,0,10,7,9)", (pack,))
                         db.execute("INSERT INTO member_model_dependency VALUES('board-mv','ID'),('board-mv','Z$')")
                         db.execute("INSERT INTO m_asset_package_mapping VALUES('main',?,10,NULL,0,3)", (pack,))
                         db.commit()
@@ -419,13 +429,157 @@ class SceneInstallerTests(unittest.TestCase):
         self.assertFalse(any(row["db"] == "userdata.db" for row in receipt["owned_rows"]))
         self.assertGreater(len(before), 10)
 
-    def test_single_supplied_platform_never_registers_other_os(self):
-        self.document = self.document_for(("ios",), thumbnail=False)
-        before = self.snapshots()
-        self.install()
-        for relative, raw in before.items():
-            if "/asset_a_" in relative:
-                self.assertEqual((self.root / relative).read_bytes(), raw)
+    def served(self, result):
+        """{catalog: {model: (game its file is made for, what it uses)}} of an installed costume."""
+        found = {}
+        for region, languages in scene.REGION_LANGUAGES.items():
+            for relative in [f"assets/db/{region}/asset_{code}_{language}.db" for language in languages for code in "ai"]:
+                found[relative] = {}
+                with closing(self.connect(relative)) as db:
+                    for path in set(result["model_paths"].values()):
+                        for pack, in db.execute("SELECT pack_name FROM member_model WHERE asset_path=?", (path,)):
+                            links = [linked for linked, in db.execute("SELECT dependency FROM member_model_dependency WHERE asset_path=?", (path,))]
+                            found[relative][path] = unity_platforms.platform_of(self.root / "custom-packs" / pack), sorted(links)
+                            for used, in [(pack,), *db.execute("SELECT pack_name FROM member_model WHERE asset_path IN (%s)" % ",".join("?" * len(links)), links)]:
+                                self.assertTrue(db.execute("SELECT 1 FROM m_asset_package_mapping WHERE package_key IN ('main',?) AND pack_name=?",
+                                                           (f"suit:{result['suit_id']}", used)).fetchone(), used)
+        return found
+
+    def assert_both(self, result):
+        found = self.served(result)
+        for relative, models in found.items():
+            self.assertEqual(set(models), set(result["model_paths"].values()))
+            self.assertEqual({game for game, _ in models.values()}, {"ios" if "/asset_i_" in relative else "android"})
+            self.assertEqual({path: links for path, (_, links) in models.items()},
+                             {path: links for path, (_, links) in found["assets/db/gl/asset_a_en.db"].items()})
+
+    def test_a_package_for_one_game_is_installed_for_both(self):
+        for platform in self.platforms:
+            for shared in (False, True):
+                with self.subTest(platform=platform, shared=shared):
+                    self.document = self.shared_document() if shared else self.document_for(self.platforms, source=True)
+                    self.only(platform)
+                    self.archive.write_bytes(self.archive.read_bytes() + b"another ZIP")
+                    result = self.install()
+                    self.assertEqual([note["kind"] for note in result["notes"]], ["finished", "made"])
+                    self.assert_both(result)
+                    source = scene.installed_scene_source(result["suit_id"])
+                    self.assertEqual(Path(source["archive_path"]).read_bytes(), self.archive.read_bytes())
+                    self.assertEqual([needed.suit.id for needed in costume_installed.gaps(again=True)], [])
+
+    def only(self, platform):
+        """The document as somebody makes it who has one game."""
+        manifest = self.document["manifest"]
+        for refs in manifest["platforms"].pop(unity_platforms.other(platform)).values():
+            self.document["files"].pop(refs["member"], None)
+        for region in (manifest.get("source_provenance") or {}).values():
+            del region[unity_platforms.other(platform)]
+
+    def test_what_cannot_be_made_is_said_and_left_out(self):
+        for change, said in (("shader", "iOS 게임에서만 쓸 수 있습니다."), ("catalog", "지금은 iOS 게임에서만 쓸 수 있습니다. 이 서버에 Android 게임의 데이터가 일부 없습니다.")):
+            self.document = self.document_for(("ios",))
+            self.archive.write_bytes(self.archive.read_bytes() + change.encode())
+            before = self.snapshots()
+            if change == "catalog":
+                with closing(self.connect("assets/db/jp/asset_a_ja.db")) as db:
+                    db.execute("DELETE FROM member_model WHERE asset_path='Z$'")
+                    db.commit()
+                before = self.snapshots()
+                failing = patch.object(scene, "_sync_directory")
+            else:
+                failing = patch("costume_prepare._with_original", side_effect=lambda data, target, _: (data, []) if target == "ios" else self.refuse())
+            job = SimpleNamespace(log=lambda _: None, progress=lambda *_: None, should_stop=lambda: False, lang="ko")
+            with failing, patch.object(installers, "_locate", return_value=str(self.archive)):
+                result = installers.run_costume(job, {"addon": ["scene.zip"], "backup": False, "stop_server": False})
+            self.assertTrue(result.startswith("파일 1/1개 설치 완료 — 서버를 다시 시작한 뒤 게임을 다시 실행하면 적용됩니다.\n" + said), result)
+            for relative, raw in self.snapshots().items():
+                self.assertEqual(raw == before[relative], "/asset_a_" in relative, relative)
+
+    def test_a_model_its_own_game_cannot_read_stays_as_it_is_and_is_named(self):
+        self.document = self.document_for(("android",), thumbnail=False)
+        problem = unity_platforms.CannotFit("format_both", name="body", format="BC6H", A="ios", B="android")
+        with patch("costume_prepare._with_original", side_effect=problem):
+            result = self.install()
+        self.assertEqual({note["kind"] for note in result["notes"]}, {"format_both"})
+        self.assertEqual(result["platforms"], ["android"])
+
+    @staticmethod
+    def refuse():
+        raise unity_platforms.CannotFit("shader", name="Eye", A="ios", B="android")
+
+    def test_an_installed_costume_for_one_game_gets_the_other_version(self):
+        """From before both versions were made. The same ZIP adds it, and so does the tool for installed costumes."""
+        for again in (True, False):
+            self.document = self.shared_document(target=109, default="unmasked")
+            self.only("android")
+            self.archive.write_bytes(self.archive.read_bytes() + bytes([again]))
+            with patch.object(costume_installed, "again", return_value=None), patch.object(
+                    scene, "for_both_games", side_effect=lambda decoded, *_: {**decoded, "notes": []}):
+                old = self.install()
+            self.assertEqual({game for models in self.served(old).values() for game, _ in models.values()}, {"android"})
+            needed, = costume_installed.gaps(again=True)
+            self.assertEqual(needed.games(), {"ios"})
+            if again:
+                result = self.install()
+                self.assertEqual((result["installed"], result["suit_id"]), (True, old["suit_id"]))
+                self.assertEqual([(note["kind"], note.get("B")) for note in result["notes"]], [("added", "ios")])
+            else:
+                from adminui.tools import costume_games
+                job = SimpleNamespace(log=lambda _: None, progress=lambda *_: None, should_stop=lambda: False, lang="en")
+                self.assertIn("Works in both", costume_games.run(job, {"backup": False, "stop_server": False}))
+            self.assert_both({**old, "model_paths": old["canonical_model_paths"]["gl"]})  # the board is not in the list of costumes
+            self.assertEqual(costume_installed.gaps(again=True), [])
+            self.assertEqual(scene.installed_scene_source(old["suit_id"])["default_variant"], "unmasked")
+
+    def test_two_different_models_are_named_and_one_can_be_made_from_the_other(self):
+        self.document = self.shared_document(source=False)
+        refs = self.document["manifest"]["platforms"]["ios"]
+        raw = body("navi_board", "ios", textures=b"another picture." * 4)
+        self.document["files"][refs["navi_board"]["member"]] = raw
+        for role in ("navi_board", "mv_board"):
+            refs[role].update(sha256=digest(raw), bytes=len(raw))
+        job = SimpleNamespace(log=lambda _: None, progress=lambda *_: None, should_stop=lambda: False, lang="en")
+        def models():
+            """{game: the pictures of its board model}"""
+            suit = job.scene_install_result["suit_id"]
+            found = {}
+            for code, platform in zip("ai", self.platforms):
+                with closing(self.connect(f"assets/db/gl/asset_{code}_en.db")) as db, closing(self.connect(scene.MASTER_DBS[0])) as master:
+                    path, = master.execute("SELECT model_asset_path FROM m_suit WHERE id=?", (suit,)).fetchone()
+                    pack, = db.execute("SELECT pack_name FROM member_model WHERE asset_path=?", (path,)).fetchone()
+                clear = bytearray((self.root / "custom-packs" / pack).read_bytes())
+                decrypt_section(clear, 12345, 0, 0)
+                self.assertEqual(unity_platforms.platform_of(bytes(clear)), platform)
+                found[platform] = "changed" if unity_platforms.compare(bytes(clear), body("navi_board", "android")) else "plain"
+            return found
+        params = {"addon": ["scene.zip"], "backup": False, "stop_server": False}
+        with patch.object(installers, "_locate", return_value=str(self.archive)):
+            result = installers.run_costume(job, params)
+            self.assertIn("The Android and the iOS model in this ZIP are different: body_rim.", result)
+            offers = [offer["params"] for offer in job.offers]
+            self.assertEqual(offers, [{"addon": ["scene.zip"], "make_from": platform} for platform in self.platforms])
+            self.assertEqual(models(), {"android": "plain", "ios": "changed"})
+            suit = job.scene_install_result["suit_id"]
+            for offer, wanted, said in zip(offers, ("plain", "changed"), ("The iOS version was made again from the Android model.",
+                                                                         "The Android version was made again from the iOS model.")):
+                self.assertIn(said, installers.run_costume(job, params | offer))
+                self.assertEqual(models(), {"android": wanted, "ios": wanted})
+                self.assertEqual(job.scene_install_result["suit_id"], suit)
+                self.assertEqual([needed.suit.id for needed in costume_installed.gaps(again=True)], [])
+                scene.installed_scene_source(suit)
+                result = installers.run_costume(job, params)  # and the same ZIP once more
+                self.assertIn("already installed for both games", result)
+                self.assertIn(f"was made from the {unity_platforms.GAMES[offer['make_from']]} model of this ZIP.", result)
+                self.assertEqual([other["params"]["make_from"] for other in job.offers], [unity_platforms.other(offer["make_from"])])
+                self.assertEqual(models(), {"android": wanted, "ios": wanted})
+            for path in (self.root / "custom-packs").iterdir():
+                path.unlink()
+            self.assertIn("were put back", installers.run_costume(job, params))
+            self.assertEqual(models(), {"android": "changed", "ios": "changed"})
+            self.archive.write_bytes(self.archive.read_bytes() + b"another ZIP")
+            installers.run_costume(job, params | offers[0])
+            self.assertEqual(models(), {"android": "plain", "ios": "plain"})
+            self.assertNotEqual(job.scene_install_result["suit_id"], suit)
 
     def test_trusted_source_dependencies_and_fingerprint_mismatch(self):
         self.document = self.document_for(self.platforms, source=True)
@@ -461,11 +615,15 @@ class SceneInstallerTests(unittest.TestCase):
                 patch.object(scene.secrets, "randbelow", side_effect=[123, 124]):
             self.assertEqual(scene._fresh_suit([db], {100000123}), 100000124)
 
-    def test_exact_repeat_is_refused_but_different_package_can_reuse_thumbnail_bytes(self):
-        self.install()
+    def test_exact_repeat_does_nothing_but_different_package_can_reuse_thumbnail_bytes(self):
+        first = self.install()
         before = self.snapshots()
+        again = self.install()
+        self.assertEqual((again["installed"], again["suit_id"], [note["kind"] for note in again["notes"]]), (False, first["suit_id"], ["installed"]))
+        os.chdir(self.previous)  # only the folder of the server can tell whether the costume still works
         with self.assertRaisesRegex(ValueError, "already installed"):
-            self.install()
+            scene.install_package(self.archive, root=self.root, do_backup=False, log=lambda _: None)
+        os.chdir(self.root)
         self.assertEqual(before, self.snapshots())
         with zipfile.ZipFile(self.archive, "a") as archive:
             archive.writestr("new-package-marker", "different completed package")
@@ -474,6 +632,143 @@ class SceneInstallerTests(unittest.TestCase):
         second = self.install()
         self.assertTrue(second["installed"])
         self.assertEqual(len(list((self.root / ".costume-management/receipts").glob("*.json"))), 2)
+
+    def test_too_little_space_is_said_before_anything_is_written(self):
+        """All databases are copied first. The disk was full in the middle of that, with the words of SQLite."""
+        before, usage = self.snapshots(), type("Usage", (), {"free": 70 << 20})
+        size = sum(path.stat().st_size for path in self.root.rglob("*.db"))
+        job = SimpleNamespace(log=lambda _: None, progress=lambda *_: None, should_stop=lambda: False, lang="ko")
+        with patch.object(installers, "_locate", return_value=str(self.archive)), patch.object(scene, "SPARE_BYTES", (80 << 20) - size), \
+                patch.object(scene.shutil, "disk_usage", return_value=usage), \
+                patch.object(scene, "_stage_databases", side_effect=AssertionError("The space was not checked")), \
+                self.assertRaisesRegex(ValueError, "^scene.zip: .*80 ?MB.* 70 ?MB"):
+            installers.run_costume(job, {"addon": ["scene.zip"], "backup": False, "stop_server": False})
+        self.assertEqual(self.snapshots(), before)
+        self.assertFalse((self.root / "custom-packs").exists())
+
+    def test_missing_space_is_added_up_for_the_whole_costume(self):
+        self.document = self.document_for(("android",))
+        with patch("costume_prepare.Session.space", return_value=0), patch.object(unity_platforms, "_megabytes", side_effect=lambda size: f"{size} B"):
+            notes = [note for note in self.install()["notes"] if note["kind"] == "space"]
+        size = sum(len(raw) for name, raw in self.document["files"].items() if raw.startswith(b"UnityFS"))
+        self.assertEqual([note["size"] for note in notes], [f"{size} B"])
+
+    def test_a_package_inside_another_zip(self):
+        """It was refused there, because it has no text with costume_file."""
+        outer = self.root / "outer.zip"
+        with zipfile.ZipFile(outer, "w") as archive:
+            archive.writestr("scene.zip", self.archive.read_bytes())
+        job = SimpleNamespace(log=lambda _: None, progress=lambda *_: None, should_stop=lambda: False, lang="en")
+        with patch.dict(os.environ, {"SUKUSTA_DIR": str(self.root / "library")}), patch.object(installers, "_locate", return_value=str(outer)):
+            result = installers.run_costume(job, {"addon": ["outer.zip"], "backup": False, "stop_server": False})
+            self.assertIn("installed 1/1", result)
+            self.assertIn("Works in both the Android and the iOS game.", result)
+            self.assertIn("already installed for both games", installers.run_costume(job, {"addon": ["outer.zip"], "backup": False, "stop_server": False}))
+
+    def test_lost_files_come_back_with_the_same_package(self):
+        """Clear Pack Cache of earlier versions deleted them. The databases and the record stay as they are."""
+        documents = {"shared": self.shared_document, "version 1": lambda: self.document_for(("android",))}
+        for label, document in documents.items():
+            for archive_too in (False, True):
+                with self.subTest(label, archive_too=archive_too):
+                    self.document = document()
+                    self.archive.write_bytes(self.archive.read_bytes() + label.encode() + bytes([archive_too]))
+                    first = self.install()
+                    folders = [self.root / "custom-packs"] + [self.root / ".costume-management/sources"] * archive_too
+                    kept = {path: path.read_bytes() for folder in folders for path in folder.iterdir()}
+                    before = self.snapshots()
+                    for path in kept:
+                        path.unlink()
+                    again = self.install()
+                    self.assertEqual((again["installed"], again["suit_id"]), (True, first["suit_id"]))
+                    self.assertEqual([note["kind"] for note in again["notes"]], ["restored"])
+                    mine = {Path(item["path"]) for item in json.loads(Path(first["receipt_path"]).read_text())["owned_files"]}
+                    self.assertEqual({path: path.read_bytes() for folder in folders for path in folder.iterdir()},
+                                     {path: data for path, data in kept.items() if path in mine})
+                    self.assertEqual(self.snapshots(), before)
+                    scene.installed_scene_source(first["suit_id"])
+                    self.assertEqual([note["kind"] for note in self.install()["notes"]], ["installed"])
+                    for path, data in kept.items():
+                        path.write_bytes(data)
+
+    def test_a_costume_that_a_restored_backup_does_not_have_is_installed_anew(self):
+        before = {path: path.read_bytes() for path in self.root.rglob("*.db")}
+        first = self.install()
+        for path, data in before.items():
+            path.write_bytes(data)
+        second = self.install()
+        self.assertTrue(second["installed"])
+        self.assertNotEqual(second["suit_id"], first["suit_id"])
+        self.assertEqual([json.loads(Path(result["receipt_path"]).read_text())["state"] for result in (first, second)], ["rolled_back", "committed"])
+        self.assertEqual([note["kind"] for note in self.install()["notes"]], ["installed"])
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires a process boundary")
+    def test_mac_user_reviewed_crash_recovery_is_resumable(self):
+        self.crash_recovery(True)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires a process boundary")
+    def test_mac_checks_old_receipts_by_replaying_only_on_scratch_databases(self):
+        self.crash_recovery(False)
+
+    def interrupt_database_publication(self):
+        pid = os.fork()
+        if not pid:
+            real = os.replace
+            count = []
+            def crash(source, target):
+                if "/new/" in str(source) and str(source).endswith(".db"):
+                    count.append(target)
+                    if len(count) == 3:
+                        os._exit(82)
+                return real(source, target)
+            with patch.dict(os.environ, ELICHIKA_MAC_RECOVERY="1"), patch.object(scene.os, "replace", side_effect=crash):
+                self.install()
+            os._exit(1)
+        self.assertEqual(os.waitpid(pid, 0)[1], 82 << 8)
+
+    def crash_recovery(self, pinned):
+        from adminui.costume_recovery import recover
+        import costume_management as cm
+        before = self.snapshots()
+        self.interrupt_database_publication()
+        if not pinned:
+            path = next((self.root / cm.STATE_DIR / "receipts").glob("*.json"))
+            value = json.loads(path.read_text())
+            del value["source"]["database_hashes"]
+            path.write_text(json.dumps(value))
+        cm_stopped = patch.object(cm, "assert_server_stopped")
+        cm_stopped.start()
+        self.addCleanup(cm_stopped.stop)
+        with self.assertRaises(cm.ManagementError):
+            cm.assert_safe_to_start(self.root)
+        review = recover(self.root)
+        self.assertEqual(review["databases"], 3)
+        with self.assertRaises(cm.ManagementError):
+            recover(self.root, "stale")
+        pack = next((self.root / "custom-packs").iterdir())
+        data = pack.read_bytes()
+        pack.write_bytes(data+b"changed")
+        with self.assertRaises(cm.ManagementError):
+            recover(self.root, review["token"])
+        pack.write_bytes(data)
+        real = os.replace
+        moved = []
+        def interrupt(source, target):
+            if str(target).endswith(".db"):
+                moved.append(target)
+                if len(moved) == 2:
+                    raise OSError("paused")
+            return real(source, target)
+        with patch.object(os, "replace", side_effect=interrupt), self.assertRaisesRegex(OSError, "paused"):
+            recover(self.root, review["token"])
+        next_review = recover(self.root)
+        self.assertEqual(next_review["databases"], 2)
+        self.assertTrue(recover(self.root, next_review["token"])["rolled_back"])
+        cm.assert_safe_to_start(self.root)
+        self.assertFalse(pack.exists())
+        self.assertEqual(before, {name: (self.root / name).read_bytes() for name in before})
+        with self.assertRaises(cm.ManagementError):
+            recover(self.root, next_review["token"])
 
     def test_mid_database_publication_fault_restores_every_db_and_owned_file(self):
         before = self.snapshots()
@@ -544,7 +839,7 @@ class SceneInstallerTests(unittest.TestCase):
             archive.writestr("elichika-scene-mod.json", "{}")
         expected = digest(marked.read_bytes())
         job = SimpleNamespace(log=lambda _: None)
-        result = {"receipt_path": "receipt.json"}
+        result = {"receipt_path": "receipt.json", "platforms": ["android"], "installed": True, "notes": []}
         with patch.object(scene, "install_package", return_value=result) as install, patch.object(installers, "_reload") as legacy:
             self.assertTrue(installers._install_one(job, "costume", installers.INSTALLERS["costume"],
                 marked.name, True, source_path=str(marked), expected_sha256=expected))

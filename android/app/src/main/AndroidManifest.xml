@@ -20,6 +20,15 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- "Find connection problems" checks whether a game client (Global or Japanese) is
+         installed and opens it, and finds an older Elichika running in Termux.
+         The costume preview has to recognise the Global client too. -->
+    <queries>
+        <package android:name="com.klab.lovelive.allstars.global" />
+        <package android:name="com.klab.lovelive.allstars" />
+        <package android:name="com.termux" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -49,5 +58,20 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Costume preview in the running game: off by default, and closed to every
+             app but the signed GL client (LiveCostumeProvider checks each call). -->
+        <provider
+            android:name=".LiveCostumeProvider"
+            android:authorities="com.tagundo.elichika.livecostume"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.sharedlog"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_log" />
+        </provider>
     </application>
 </manifest>

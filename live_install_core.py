@@ -145,15 +145,6 @@ def encrypt_bytes(data: bytes) -> bytes:
     return bytes(buf)
 
 
-def encrypt_file(src: str, dst: str) -> int:
-    """Encrypt ``src`` to ``dst`` and return the byte size written."""
-    data = Path(src).read_bytes()
-    enc = encrypt_bytes(data)
-    Path(dst).parent.mkdir(parents=True, exist_ok=True)
-    Path(dst).write_bytes(enc)
-    return len(enc)
-
-
 # --------------------------------------------------------------------------- #
 # Small DB helpers
 # --------------------------------------------------------------------------- #
@@ -618,6 +609,8 @@ class AssetInput:
     asset_path: str = ""
     pack_name: str = ""
     size: int = 0
+    # {game: (pack name, bytes)}; a game is missing when the dance cannot be made for it
+    packs: Dict[str, Tuple[str, bytes]] = field(default_factory=dict)
 
     def resolved_table(self) -> str:
         return self.table or ROLE_TABLE.get(self.role, "live_timeline")
@@ -828,6 +821,33 @@ def _donor_dependencies(asset_dbs: Sequence[str], donor_id: int,
     return result
 
 
+def _for_both_games(plan: InstallPlan, log: Optional[Callable[[str], None]]) -> List[dict]:
+    """Give every asset its file for the Android and for the iOS game, which are the same with another target
+    platform, and return the notes about them (unity_platforms). A dance that lacks a part does not work, so a game
+    gets all of the files or none."""
+    from unity_platforms import both_of, platform_of, sentence
+
+    files = {number: Path(a.path).read_bytes() for number, a in enumerate(plan.assets)}
+    games, notes = both_of(files)
+    for number, a in enumerate(plan.assets):
+        own = platform_of(files[number]) or next(iter(games))
+        a.packs = {game: (a.pack_name if game == own else "%s_%s" % (a.pack_name, game), versions[number])
+                   for game, versions in games.items()}
+    _log(log, "[games] " + sentence(notes, "en").replace("\n", " "))
+    return notes
+
+
+def _game_of(asset_db: str) -> str:
+    return "ios" if Path(asset_db).name.startswith("asset_i_") else "android"
+
+
+def _keep_old_dance(cur: sqlite3.Cursor, old: Optional[str], new: str) -> None:
+    """In a game the new dance cannot be made for, the song plays the one it had, or the donor's."""
+    cur.execute("INSERT INTO main.live_timeline (asset_path, pack_name, head, size, key1, key2) "
+                "SELECT ?, pack_name, head, size, key1, key2 FROM main.live_timeline WHERE asset_path = ?;", (new, old))
+    copy_existing_dependencies(cur, old, new)
+
+
 def install_dance_live(plan: InstallPlan, db_root: str, *,
                        static_dir: str = "static",
                        backup: bool = True,
@@ -837,8 +857,28 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
     and update/clone the m_live_3d_asset row across the masterdata DBs.
 
     Returns a small summary dict.  ``dry_run`` performs every step in memory and
-    rolls back instead of committing (handy for previews and tests).
+    rolls back instead of committing (handy for previews and tests).  An error
+    leaves every database and folder as it was.
     """
+    import addon_store
+
+    addon_store.recover()
+    try:
+        summary = _install_dance_live(plan, db_root, static_dir, backup, dry_run, log)
+        if not dry_run:
+            addon_store.commit()
+    finally:
+        addon_store.undo()  # nothing after a commit
+    _log(log, "[done] timeline=%s  3d_asset_id=%s  %s"
+         % (summary["timeline_asset_path"], summary["final_3d_asset_id"], "(dry run)" if dry_run else "installed"))
+    return summary
+
+
+def _install_dance_live(plan: InstallPlan, db_root: str, static_dir: str, backup: bool, dry_run: bool,
+                        log: Optional[Callable[[str], None]]) -> Dict[str, object]:
+    from addon_store import database, store_file
+    from addon_zip import check_new_packs
+
     db_root = resolve_db_root(db_root)
     asset_dbs = existing(asset_db_paths(db_root))
     master_dbs = existing(masterdata_paths(db_root))
@@ -898,15 +938,17 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
                       "named exactly %r (no extension, no spaces)"
                       % (Path(a.path).name, pack, pack))
     con0.close()
+    notes = _for_both_games(plan, log)
+    # before a file of the game or a mod is replaced
+    check_new_packs([name for a in plan.assets for name, _ in a.packs.values()], asset_dbs)
 
     written_files: List[str] = []
     for a in plan.assets:
-        dst = os.path.join(static_dir, a.pack_name)
-        if dry_run:
-            a.size = len(encrypt_bytes(Path(a.path).read_bytes()))
-        else:
-            a.size = encrypt_file(a.path, dst)
-            written_files.append(dst)
+        a.size = os.path.getsize(a.path)
+        for name, data in a.packs.values():
+            if not dry_run:
+                store_file(os.path.join(static_dir, name), encrypt_bytes(data))
+                written_files.append(os.path.join(static_dir, name))
         _log(log, "[asset] %s  role=%s table=%s  hash=%s  pack=%s  size=%d"
              % (Path(a.path).name, a.role, a.resolved_table(), a.asset_path,
                 a.pack_name, a.size))
@@ -946,14 +988,17 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
     # 2) Register every asset into every asset DB (+ CDN package + dependencies).
     deps_copied = 0
     for dbp in asset_dbs:
-        con = sqlite3.connect(dbp)
-        try:
+        with database(dbp) as con:
             cur = con.cursor()
+            game = _game_of(dbp)
+            if game not in tl.packs:
+                current = (plan.donor_3d_asset_id if do_clone else None) or plan.target_3d_asset_id
+                _keep_old_dance(cur, _current_timeline_path(master_dbs, current), tl.asset_path)
+                continue
             for a in plan.assets:
-                register_asset_row(cur, a.resolved_table(), a.asset_path,
-                                   a.pack_name, a.size)
-                register_cdn_package(cur, package_key + ":" + a.pack_name,
-                                     a.pack_name, a.size)
+                name, data = a.packs[game]
+                register_asset_row(cur, a.resolved_table(), a.asset_path, name, len(data))
+                register_cdn_package(cur, package_key + ":" + a.pack_name, name, len(data))
             # carry over the donor timeline's dependencies onto the new timeline
             if donor_dependencies is not None:
                 for dep in donor_dependencies[dbp]:
@@ -967,12 +1012,6 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
             # attach our own dependency assets to the new timeline
             for a in dependency_assets:
                 add_dependency(cur, tl.asset_path, a.asset_path)
-            if dry_run:
-                con.rollback()
-            else:
-                con.commit()
-        finally:
-            con.close()
     _log(log, "[asset] registered %d asset(s) across %d asset DB(s)%s"
          % (len(plan.assets), len(asset_dbs),
             "  (+%d carried dependencies)" % deps_copied if deps_copied else ""))
@@ -1000,8 +1039,7 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
         forced_new_id = _unique_int_id_across(master_dbs, "m_live_3d_asset", "id")
 
     for dbp in master_dbs:
-        con = sqlite3.connect(dbp)
-        try:
+        with database(dbp) as con:
             cur = con.cursor()
             rid = update_or_clone_3d_asset(
                 cur, target_3d_id=plan.target_3d_asset_id, column_values=cv,
@@ -1026,14 +1064,8 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
                     nmv = ensure_live_mv(cur, plan.target_live_id, rid, log=log)
                     if nmv:
                         live_mv_added = nmv
-            if dry_run:
-                con.rollback()
-            else:
-                con.commit()
-        finally:
-            con.close()
 
-    summary = {
+    return {
         "mode": mode if master_dbs else plan.mode,
         "difficulty_targets": sel_diffs,
         "timeline_asset_path": tl.asset_path,
@@ -1047,11 +1079,10 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
         "masterdata_dbs": len(master_dbs),
         "dependencies_copied": deps_copied,
         "static_files": written_files,
+        "games": sorted(tl.packs),
+        "notes": notes,
         "dry_run": dry_run,
     }
-    _log(log, "[done] timeline=%s  3d_asset_id=%s  %s"
-         % (tl.asset_path, final_3d_id, "(dry run)" if dry_run else "installed"))
-    return summary
 
 
 def _needs_clone(master_dbs: Sequence[str], target_3d_id: Optional[int]) -> bool:
@@ -1102,8 +1133,9 @@ def _unique_int_id_across(master_dbs: Sequence[str], table: str, column: str,
 
 
 def _current_timeline_path(master_dbs: Sequence[str],
-                           asset_3d_id: int) -> Optional[str]:
-    """Read m_live_3d_asset.timeline for ``asset_3d_id`` (donor dependency source)."""
+                           asset_3d_id: Optional[int]) -> Optional[str]:
+    """Read m_live_3d_asset.timeline for ``asset_3d_id`` (donor dependency source), or of the first row as
+    update_or_clone_3d_asset does without a donor."""
     for dbp in master_dbs:
         if not os.path.exists(dbp):
             continue
@@ -1115,7 +1147,7 @@ def _current_timeline_path(master_dbs: Sequence[str],
             cols = {c.lower(): c for c in table_columns(cur, "m_live_3d_asset")}
             if "timeline" not in cols:
                 return None
-            cur.execute("SELECT timeline FROM m_live_3d_asset WHERE id = ?;", (asset_3d_id,))
+            cur.execute("SELECT timeline FROM m_live_3d_asset WHERE id = ? OR ? IS NULL LIMIT 1;", (asset_3d_id, asset_3d_id))
             row = cur.fetchone()
             if row and row[0]:
                 return str(row[0])
@@ -1348,7 +1380,7 @@ def ensure_live_mv(cur: sqlite3.Cursor, live_id: int, asset_3d_id: Optional[int]
 # vars are emitted verbatim (so it can still install the timeline), and the new
 # dance-live vars are simply extra assignments it harmlessly ignores.
 #
-# Unlike the shipped installers (which ``exec()`` the txt), we parse it *safely*
+# Like the other installers (addon_zip) we never run the txt.  We parse it *safely*
 # with ``ast`` — only simple ``Name = <literal>`` statements are read.
 
 # legacy timeline vars + new dance-live vars we understand
@@ -1376,11 +1408,17 @@ def parse_modinstall_txt(text: str) -> Dict[str, object]:
     Only the names in ``_PACK_SCALARS`` / ``_PACK_CONTAINERS`` are returned, and
     only when their right-hand side is a Python literal (no code is executed).
     """
+    from addon_zip import MAX_TEXT, on_big_stack
+
+    return on_big_stack(_literal_settings, text) if len(text) <= MAX_TEXT else {}
+
+
+def _literal_settings(text: str) -> Dict[str, object]:
     out: Dict[str, object] = {}
     wanted = set(_PACK_SCALARS) | set(_PACK_CONTAINERS)
     try:
         tree = ast.parse(text)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return out
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
@@ -1390,7 +1428,7 @@ def parse_modinstall_txt(text: str) -> Dict[str, object]:
             continue
         try:
             out[target.id] = ast.literal_eval(node.value)
-        except (ValueError, SyntaxError):
+        except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
             pass
     return out
 
@@ -1462,26 +1500,27 @@ def load_plan_from_pack(zip_path: str, extract_dir: str,
     the song's difficulty ids and current 3D-asset id are resolved from
     masterdata (needed to re-point a no-dance song).
     """
-    os.makedirs(extract_dir, exist_ok=True)
+    from addon_zip import member, unpack
+
     with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(extract_dir)
+        unpack(zf, extract_dir)
     txt_path = os.path.join(extract_dir, "modinstall.txt")
     if not os.path.exists(txt_path):
         raise FileNotFoundError("pack has no modinstall.txt: %s" % zip_path)
     cfg = parse_modinstall_txt(Path(txt_path).read_text(encoding="utf-8", errors="replace"))
 
-    def resolved(name):
-        return os.path.join(extract_dir, name)
+    def resolved(name, field):  # never a file of the server that the pack only names
+        return member(extract_dir, name, field)
 
     tl_file = cfg.get("live_timeline_file") or ""
     if not tl_file:
         raise ValueError("pack modinstall.txt has no live_timeline_file")
-    assets = [AssetInput(resolved(tl_file), role="timeline",
+    assets = [AssetInput(resolved(tl_file, "live_timeline_file"), role="timeline",
                          is_timeline=True, is_dependency=False)]
     dep_tables = cfg.get("dependency_tables") or {}
     for dep in (cfg.get("dependency_files") or []):
         table = dep_tables.get(dep, "live_timeline")
-        assets.append(AssetInput(resolved(dep), role=_TABLE_ROLE.get(table, "motion"),
+        assets.append(AssetInput(resolved(dep, "dependency_files"), role=_TABLE_ROLE.get(table, "motion"),
                                  table=table, is_dependency=True))
 
     target_live_id = cfg.get("target_live_id")

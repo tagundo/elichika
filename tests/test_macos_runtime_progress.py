@@ -282,6 +282,7 @@ class MacReadinessTests(unittest.TestCase):
                 patch("elichika_macos_lifecycle.threading.Thread"), \
                 patch("elichika_macos_lifecycle.subprocess.Popen", return_value=process) as spawn:
             controller._launch_locked()
+            self.assertEqual(spawn.call_args.kwargs["env"]["ELICHIKA_GAME_CONTACT_FILE"], str(controller.data / "game-contact.json"))
             first = spawn.call_args.kwargs["env"]["ELICHIKA_READY_TOKEN"]
             controller._process = None
             controller._launch_locked()
@@ -477,8 +478,11 @@ server.serve_forever()
         controller.binary.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable)
                                      + " -B -c " + shlex.quote(script) + "\n")
         controller.binary.chmod(0o700)
-        for _ in range(2):
-            controller.manual_start()
+        from database_maintenance import BusyError
+        with self.assertRaises(BusyError):
+            controller.manual_start(restart=True)
+        controller.manual_start()
+        for attempt in range(2):
             process = controller._process
             self.assertTrue(controller.is_running())
             self.assertEqual(controller.state()["status"], "starting")
@@ -490,10 +494,88 @@ server.serve_forever()
             self.assertTrue(controller.state()["http_ready"], self.child_diagnostics(controller))
             self.assertNotIn("[server] fixture:getfqdn-begin", controller._test_log_messages)
             self.assertEqual(controller.state()["status"], "running")
+            if attempt == 0:
+                controller.manual_start(restart=True)
+                self.assertIsNotNone(process.poll())
+                self.assertIsNot(controller._process, process)
+                self.assertFalse(controller._accept_http_ready(process))
+                continue
             controller.manual_stop()
             self.assertFalse(controller._accept_http_ready(process))
             self.assertFalse(controller.state()["http_ready"])
             self.assertEqual(controller.state()["status"], "stopped")
+
+
+class AppleConnectionTests(unittest.TestCase):
+    def test_bounded_recent_contact_does_not_disclose_paths_or_past_failures(self):
+        from adminui.connection_help import connection_help
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "game-contact.json"
+            self.assertEqual(connection_help(root, False, error="Port already in use")["kind"], "port")
+            self.assertEqual(connection_help(root, True, mac=True)["kind"], "address")
+            now = int(time.time()*1000)
+            failure = dict(reason="account_missing", at=now, path="private")
+            record = dict(version=1, started_at=now, last_contact_at=now, last_success_at=now, failures=[failure])
+            for kind in ("account", "ok", "idle"):
+                path.write_text(json.dumps(record))
+                tip = connection_help(root, True)
+                self.assertEqual(tip["kind"], kind)
+                self.assertNotIn("private", str(tip))
+                if failure.get("resolved"):
+                    record["started_at"] += 1
+                failure["resolved"] = True
+            path.write_bytes(b"["*65537)
+            self.assertEqual(connection_help(root, True)["kind"], "idle")
+
+    def test_recovery_only_exposes_authenticated_backup_and_restore(self):
+        from types import SimpleNamespace
+        from adminui.server import Handler
+        from elichika_macos import secure_ui_handler
+        runtime = SimpleNamespace(_lock=threading.RLock(), _error="COSTUME_RECOVERY_REQUIRED",
+                                  ui_token="example", _console_job=None)
+        with ThreadingHTTPServer(("127.0.0.1", 0), secure_ui_handler(Handler, runtime)) as http:
+            thread = threading.Thread(target=http.serve_forever)
+            thread.start()
+            try:
+                def request(method, path, token="example"):
+                    from http.client import HTTPConnection
+                    client = HTTPConnection(
+                        "127.0.0.1", http.server_port, timeout=3)
+                    try:
+                        client.request(method, path, headers={"X-Elichika-Session": token,
+                                            "Origin": "http://127.0.0.1:" + str(http.server_port)})
+                        reply = client.getresponse()
+                        return reply.status, json.loads(reply.read())
+                    finally:
+                        client.close()
+                self.assertEqual(request("GET", "/api/tools", "invalid")[0], 401)
+                result = request("GET", "/api/tools?lang=ko")
+                self.assertEqual([item["id"] for item in result[1]["tools"]], ["backup", "restore"])
+                self.assertEqual(request("POST", "/api/run/install_costume")[0], 409)
+            finally:
+                http.shutdown()
+                thread.join()
+
+    def test_lan_urls_require_lan_listen_and_ethernet_or_wifi(self):
+        from adminui.connection_help import lan_urls
+        address = b"en0".ljust(16, b"\0") + bytes((16, 2, 0, 0, 192, 168, 1, 2)) + bytes(8)
+        with patch.object(sys, "platform", "darwin"), patch("socket.if_nameindex", return_value=[
+                (1, "lo0"), (2, "utun1"), (3, "en0")]), patch("fcntl.ioctl", return_value=address) as read:
+            self.assertEqual(lan_urls("127.0.0.1:8080"), [])
+            read.assert_not_called()
+            self.assertEqual(lan_urls("0.0.0.0:8765"), ["http://192.168.1.2:8765"])
+            self.assertEqual(read.call_count, 1)
+
+    def test_progress_reset_has_an_independent_confirmation(self):
+        from elichika_macos import CONSOLE_COMMANDS, RuntimeErrorResponse
+        runtime = Mock()
+        for wrong in ("RESET_SERVER_AND_ACCOUNTS", None):
+            with self.assertRaisesRegex(RuntimeErrorResponse, "Confirm reset of progress"):
+                Runtime.run_console(runtime, dict(action="reset_progress", confirmation="STOP_SERVER",
+                                                   reset_confirmation=wrong))
+        runtime.controller.reserve_console.assert_not_called()
+        self.assertEqual(CONSOLE_COMMANDS["reset_progress"], ("reset_accounts",))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ package marathon
 
 import (
 	"elichika/generic/ranking"
+	"elichika/userdata"
 	"elichika/utils"
 
 	"xorm.io/xorm"
@@ -35,4 +36,8 @@ func GetRanking(userdata_db *xorm.Session, eventId int32) *RankingType {
 
 func ResetRanking() {
 	eventMarathonRanking = nil
+}
+
+func init() {
+	userdata.AddRankingReset(ResetRanking)
 }

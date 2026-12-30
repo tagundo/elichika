@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Find connection problems". One plain sentence per cause; technical words belong in conn_d_* only. -->
+<resources>
+    <string name="grp_connection">ゲームの接続</string>
+    <string name="act_connection_help">接続の問題を調べる（ゲームに「通信エラー」が出たとき）</string>
+    <string name="act_setup_steps">はじめての設定手順</string>
+    <string name="conn_title">接続の問題を調べる</string>
+    <string name="conn_checking">確認しています…</string>
+    <string name="conn_last_contact">ゲームの最後の接続: %1$s</string>
+    <string name="conn_never">まだありません</string>
+    <string name="conn_just_now">たった今</string>
+    <string name="conn_minutes_ago">%1$d分前</string>
+    <string name="conn_hours_ago">%1$d時間前</string>
+    <string name="conn_show_details">詳しく見る</string>
+    <string name="conn_hide_details">詳細を閉じる</string>
+    <string name="conn_show_setup">はじめての設定手順を見る</string>
+    <string name="conn_show_check">接続の問題を調べる</string>
+    <string name="conn_choose_game">どちらのゲームを開きますか？</string>
+    <string name="conn_game_gl">グローバル版</string>
+    <string name="conn_game_jp">日本版</string>
+    <string name="conn_cannot_open">画面を開けませんでした。スマートフォンの設定から直接開いてください。</string>
+    <string name="conn_fix_failed">直せませんでした。「詳しく見る」を確認してください。</string>
+
+    <!-- causes -->
+    <string name="conn_preparing">サーバーのファイルを準備しているので、終わるまでお待ちください。</string>
+    <string name="conn_loading">サーバーを起動しているので、少しお待ちください。</string>
+    <string name="conn_task_running">ほかの作業のためサーバーを一時停止しているので、終わるまでお待ちください。</string>
+    <string name="conn_not_started">サーバーが停止しています。</string>
+    <string name="conn_phone_stopped_it">スマートフォンがサーバーを終了させました。</string>
+    <string name="conn_timer_stopped_it">設定した自動停止の時間になり、サーバーが停止しました。</string>
+    <string name="conn_task_stopped_it">ダウンロードやデータ作業のために止めたサーバーが、まだ停止しています。</string>
+    <string name="conn_crashed">サーバーが突然停止しました。</string>
+    <string name="conn_took_too_long">サーバーの起動に時間がかかりすぎたため、停止しました。</string>
+    <string name="conn_prepare_failed">サーバーのファイルを準備できませんでした。</string>
+    <string name="conn_costume_recovery">衣装のインストールが途中で止まったため、先に復旧が必要です。</string>
+    <string name="conn_config_broken">サーバーの設定ファイルが壊れていて、起動できません。</string>
+    <string name="conn_data_broken">サーバーのデータが壊れていて、ゲームを続けられません。</string>
+    <string name="conn_other_elichika">別の場所（Termux など）で起動した Elichika サーバーがすでに動いています。</string>
+    <string name="conn_other_app">サーバーに必要な接続口を、ほかのアプリが使っています。</string>
+    <string name="conn_disk_full">スマートフォンの空き容量が足りません。</string>
+    <string name="conn_address_changed">サーバーのアドレス設定が変わったため、ゲームがサーバーを見つけられません。</string>
+    <string name="conn_global_game_japanese_data">ゲームはグローバル版ですが、サーバーでは日本版のデータだけがオンになっています。</string>
+    <string name="conn_japanese_game_global_data">ゲームは日本版ですが、サーバーではグローバル版のデータだけがオンになっています。</string>
+    <string name="conn_game_language">ゲームで選んだ言語に、このサーバーは対応していません。</string>
+    <string name="conn_wrong_game">インストールされているゲームアプリが、このサーバーに合っていません。</string>
+    <string name="conn_account_missing">ゲームに保存されているアカウントが、このサーバーにありません。</string>
+    <string name="conn_account_refused">ゲームに保存されているログイン情報が、このサーバーと一致しません。</string>
+    <string name="conn_login_again">ゲームの接続が古くなったため、タイトル画面から入り直す必要があります。</string>
+    <string name="conn_too_slow">スマートフォンの処理が重く、サーバーの応答が間に合いませんでした。</string>
+    <string name="conn_server_error">サーバーがゲームの要求を処理している途中で失敗しました。</string>
+    <string name="conn_feature_missing">このサーバーがまだ対応していない機能を、ゲームで開きました。</string>
+    <string name="conn_storage_denied">ストレージの権限がないため、ゲームのファイルを読み込めません。</string>
+    <string name="conn_offline">インターネットに接続していないため、ゲームのファイルをダウンロードできません。</string>
+    <string name="conn_files_missing">ゲームに必要なファイルがありません。</string>
+    <string name="conn_file_source_down">ゲームのファイルのダウンロード元が応答していません。</string>
+    <string name="conn_files_broken">途中までしかダウンロードされていないゲームのファイルがあります。</string>
+    <string name="conn_game_missing">ゲームアプリが見つかりませんでした。</string>
+    <string name="conn_game_elsewhere">サーバーは動いていますがゲームが接続してこないため、ゲームアプリが別のサーバーを探しているようです。</string>
+    <string name="conn_game_silent">サーバーは動いていますが、ゲームがまだ接続していません。</string>
+    <string name="conn_ready">サーバーの準備ができたので、ゲームを開いても大丈夫です。</string>
+    <string name="conn_all_good">ゲームはサーバーに正しく接続していて、問題は見つかりませんでした。</string>
+
+    <!-- one extra line where the button alone is not enough -->
+    <string name="conn_hint_phone_stopped_it">よく止まる場合は、スマートフォンの設定で elichika の電池の使用を「制限なし」にしてください。</string>
+    <string name="conn_hint_costume_recovery">「サーバーコンテンツ」タブで復旧してから、サーバーを起動してください。</string>
+    <string name="conn_hint_config_broken">サーバーの設定だけが初期状態に戻り、ゲームのアカウントはそのまま残ります。</string>
+    <string name="conn_hint_data_broken">「サーバーコンテンツ」タブでバックアップを復元してから、サーバーを起動してください。</string>
+    <string name="conn_hint_close_other">そのアプリを強制停止してから、サーバーを起動してください。</string>
+    <string name="conn_hint_game_language">ゲームの言語を英語・韓国語・中国語のどれかに変えてください。</string>
+    <string name="conn_hint_account">「アカウント」タブで番号と引き継ぎパスワードを確認し、ゲームのタイトルメニューの「パスワードで引き継ぎ」に入力してください。</string>
+    <string name="conn_hint_game_silent">ゲームを完全に閉じてから開き直し、タイトル画面をタップしてください。</string>
+    <string name="conn_hint_ready">ゲームにエラーが出ている場合は「リトライ」を押してください。</string>
+    <string name="conn_hint_all_good">それでもエラーが出る場合は、ゲームを完全に閉じてから開き直してください。</string>
+
+    <!-- fix buttons -->
+    <string name="conn_fix_check_again">もう一度確認</string>
+    <string name="conn_fix_start_server">サーバーを起動</string>
+    <string name="conn_fix_restart_server">サーバーを再起動</string>
+    <string name="conn_fix_grant_storage">ストレージの権限を許可</string>
+    <string name="conn_fix_free_space">空き容量を増やす</string>
+    <string name="conn_fix_open_internet">インターネットに接続</string>
+    <string name="conn_fix_get_files">不足ゲームファイルを取得</string>
+    <string name="conn_fix_repair_files">ゲームのファイルを検査して再取得</string>
+    <string name="conn_fix_load_all_languages">両方のゲームをオンにして再起動</string>
+    <string name="conn_fix_reset_address">アドレスを戻して再起動</string>
+    <string name="conn_fix_repair_config">設定を作り直して起動</string>
+    <string name="conn_fix_close_other">ほかのアプリを止めに行く</string>
+    <string name="conn_fix_open_accounts">アカウントを確認</string>
+    <string name="conn_fix_open_content">サーバーコンテンツを開く</string>
+    <string name="conn_fix_open_game">ゲームを開く</string>
+    <string name="conn_fix_get_game">ゲームアプリの配布ページを開く</string>
+
+    <!-- first installation -->
+    <string name="setup_step_of">全%2$dステップ中 %1$d</string>
+    <string name="setup_finished">すべて完了しました</string>
+    <string name="setup_wait">まだゲームを開かないでください。</string>
+    <string name="setup_go">ゲームを開いても大丈夫です。</string>
+    <string name="setup_storage">ストレージの権限を許可</string>
+    <string name="setup_game">ゲームアプリをインストール</string>
+    <string name="setup_server">サーバーを起動</string>
+    <string name="setup_internet">インターネットに接続（ゲームのファイルは自動で入ります）</string>
+    <string name="setup_connect">ゲームを開いて接続を確認</string>
+    <string name="setup_state_done">完了</string>
+    <string name="setup_state_now">今ここ</string>
+    <string name="setup_state_later">あとで</string>
+    <string name="setup_do_storage">ゲームのファイルを保存できるように、ストレージの権限を許可してください。</string>
+    <string name="setup_do_game">Elichika 用のゲームアプリ（グローバル版か日本版）をインストールしてください。下のボタンで開くページからゲームアプリのインストールファイルをダウンロードしてインストールし、この画面に戻ると次の手順に進みます。</string>
+    <string name="setup_do_internet">ゲームのファイルをダウンロードできるように、インターネットに接続してください。</string>
+    <string name="setup_do_connect">ゲームを開いてタイトル画面をタップし、接続を確認してください。</string>
+    <string name="setup_all_done">ゲームがサーバーに接続したことを確認しました。衣装・曲のインストールとバックアップは「サーバーコンテンツ」タブでできます。</string>
+
+    <!-- details -->
+    <string name="conn_d_app">アプリ %1$s · Android %2$s</string>
+    <string name="conn_d_result">判定: %1$s</string>
+    <string name="conn_d_server">サーバーの状態: %1$s · 前回の停止: %2$s</string>
+    <string name="conn_d_address">サーバーアドレスの設定: %1$s · ポート 8080: %2$s</string>
+    <string name="conn_d_contact">ゲームの最後の要求: %1$s</string>
+    <string name="conn_d_success">最後に成功した要求: %1$s</string>
+    <string name="conn_d_games">インストール済みのゲーム: %1$s</string>
+    <string name="conn_d_languages">ゲームデータの言語: %1$s · CDN キャッシュ: %2$s</string>
+    <string name="conn_d_phone">ストレージ権限: %1$s · インターネット: %2$s · 空き容量: %3$s</string>
+    <string name="conn_d_failures">失敗した要求</string>
+    <string name="conn_d_log">アプリの記録</string>
+    <string name="conn_d_none">なし</string>
+</resources>

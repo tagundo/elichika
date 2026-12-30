@@ -84,6 +84,25 @@ func TestStartupMemorySampleReachesTheOwnedServerPreparation(t *testing.T) {
 	}
 }
 
+func TestRunningServerAnswersItsConfigWithoutMaintenance(t *testing.T) {
+	c := newController(func(Options, func(string)) (http.Handler, func() error, error) { return http.NewServeMux(), nil, nil })
+	c.start(startOptions(t, t.TempDir()))
+	ready := waitState(t, c, "ready")
+	reply := c.command(`{"schema":1,"command":"config_read"}`)
+	if reply.Error != nil || !reply.Ready || reply.Generation != ready.Generation || reply.Job == nil ||
+		reply.Job.State != "succeeded" || reply.Job.Result != any(config.Conf) {
+		t.Fatalf("%+v", reply)
+	}
+	if after := c.status(); after.Job != nil || after.State != "ready" {
+		t.Fatalf("reading the config changed the service: %+v", after)
+	}
+	if save := c.command(`{"schema":1,"command":"config_save","config":{}}`); save.Error == nil || save.Error.Code != "SERVICE_BUSY" {
+		t.Fatalf("a running server accepted maintenance: %+v", save)
+	}
+	c.stop()
+	waitState(t, c, "stopped")
+}
+
 func TestVerifiedClientDBPublicationOnlyBelongsToTheCurrentStart(t *testing.T) {
 	root := t.TempDir()
 	publish := true

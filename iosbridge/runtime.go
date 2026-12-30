@@ -3,9 +3,12 @@
 package iosbridge
 
 import (
+	"elichika/clientdb/upgrades"
 	"elichika/config"
+	"elichika/gamecontact"
 	_ "elichika/handler"
 	"elichika/managementmode"
+	"elichika/requestlog"
 	"elichika/router"
 	"elichika/runtimeinit"
 	_ "elichika/subsystem"
@@ -18,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 	_ "time/tzdata" // iOS has no Go installation containing zoneinfo.zip.
 
 	"github.com/gin-gonic/gin"
@@ -63,6 +67,7 @@ func prepareServer(options Options, progress func(string)) (handler http.Handler
 		}
 	}
 	config.ConfigureHost(options.ListenAddress, options.PacksRoot, language)
+	upgrades.SetBundledPayload(options.ResourcesRoot)
 	runtimeinit.Progress = progress
 	runtimeinit.ClientDBMemoryBytes = options.ClientDBMemoryBytes
 	if err = runtimeinit.Initialize(); err != nil {
@@ -72,8 +77,10 @@ func prepareServer(options Options, progress func(string)) (handler http.Handler
 	userdata.Init()
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
-	engine.Use(gin.LoggerWithWriter(standardlog.Writer()))
+	engine.Use(requestlog.Logger(standardlog.Writer()))
 	engine.Use(gin.RecoveryWithWriter(io.Discard))
+	contact := gamecontact.New(filepath.Join(options.DataRoot, "game-contact.json"), time.Now)
+	engine.Use(contact.Middleware())
 	router.InProcessRouter(engine, options.ReadyToken, options.WebToken)
 	handler = engine
 	return

@@ -4,6 +4,8 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +18,48 @@ from elichika_ios.controller import GoController
 
 
 class ScopeTests(unittest.TestCase):
+    def test_costume_zip_workspace_is_relative_to_runtime_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            for region in ("gl", "jp"):
+                data = base / region
+                data.mkdir()
+                scope = ScopedImports(base, data, base, region=region)
+                local = scope.facades["tempfile"]
+                work = "assets/package/.versions/"
+                scope.facades["os"].makedirs(work, exist_ok=True)
+                with local.TemporaryDirectory(prefix="zip-", dir=work) as folder:
+                    self.assertEqual(Path(folder).parent, data / work)
+                    self.assertTrue(Path(folder).name.startswith("zip-"))
+                    with local.NamedTemporaryFile(dir=Path(work)) as f:
+                        self.assertEqual(Path(f.name).parent, data / work)
+                    with local.TemporaryFile(dir=work) as f:
+                        f.write(b"test")
+                    fd, name = local.mkstemp(".zip", "mod-", work)
+                    os.close(fd)
+                    self.assertEqual(Path(name).parent, data / work)
+                    os.unlink(name)
+                self.assertEqual(list((data / work).iterdir()), [])
+
+    def test_temporary_directory_defaults_and_explicit_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            data = base / "data"
+            data.mkdir()
+            scope = ScopedImports(base, data, base)
+            scope.install()
+            self.addCleanup(scope.uninstall)
+            local = scope.facades["tempfile"]
+            with local.TemporaryDirectory(dir=None) as folder:
+                self.assertEqual(Path(folder).parent, data / ".tmp")
+            with local.TemporaryDirectory(dir=base) as folder:
+                self.assertEqual(Path(folder).parent, base)
+            name = local.mkdtemp(prefix=b"mod-", dir=b".tmp")
+            self.assertEqual(os.path.dirname(name), os.fsencode(data / ".tmp"))
+            os.rmdir(name)
+            with self.assertRaises(FileNotFoundError):
+                local.mkdtemp(dir="missing")
+
     def test_directory_fd_operations_keep_the_callers_anchor(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
@@ -128,6 +172,60 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertIn(b"Original tools", handler.data)
                 self.assertEqual(b"archive_pending:true" in handler.data, experimental)
                 self.assertNotIn(b"archive_ready:true", handler.data)
+
+    def test_the_viewer_asset_pickers_start_with_ios_assets(self):
+        static = Path(__file__).resolve().parents[3] / "modtools/webtools/web/static"
+        if not static.is_dir():
+            self.skipTest("The modtools submodule is not checked out.")
+
+        class Receiver:
+            def _send_bytes(self, data, content_type):
+                self.data = data
+        for name in ("viewer-game-assets.js", "viewer-game-motions.js"):
+            handler = authenticated_handler(Receiver, "a" * 64)()
+            handler._serve_file(static / name)
+            # Newer pickers take whatever files the device has and ask for no platform.
+            if b"host.platform" in (static / name).read_bytes():
+                self.assertIn(b'host.platform === "ios"', handler.data, name)
+            else:
+                self.assertEqual(handler.data, (static / name).read_bytes(), name)
+
+    def test_the_model_tools_of_the_japanese_app_start_with_its_game(self):
+        tools = Path(__file__).resolve().parents[3] / "modtools"
+        if not (tools / "webtools").is_dir():
+            self.skipTest("The modtools submodule is not checked out.")
+
+        class Receiver:
+            data = None
+            def _send_bytes(self, data, content_type):
+                self.data = data
+            def _serve_file(self, path, content_type=None):
+                self.data = Path(path).read_bytes()
+        fallback = re.compile(rb"""\? ?["']jp["'] ?: ?["']gl["']|(?:\|\||\?\?) ?["']gl["']|region\.value \|\| ["']["']""")
+        changed = set()
+        for path in sorted((tools / "webtools/web/static").rglob("*.js")):
+            served = {}
+            for region in (None, "gl", "jp"):
+                handler = authenticated_handler(Receiver, "a" * 64, region=region)()
+                handler._serve_file(path)
+                served[region] = handler.data
+            self.assertEqual(served[None], served["gl"], path.name)
+            self.assertIsNone(fallback.search(served["jp"]), path.name)
+            if served["jp"] != served[None]:
+                changed.add(path.name)
+                self.assertIsNotNone(fallback.search(served[None]), path.name)
+        self.assertEqual(changed, {"tool-game-costumes.js", "viewer-game-assets.js", "viewer-game-motions.js", "mv-studio.js",
+                                   "mv-studio-register.js", "mv-studio-apply.js"})
+        code = ("import json, sys; sys.path[:0] = sys.argv[1:]\n"
+                "from elichika_ios import own_region; from webtools.tools import registry\n"
+                "read = lambda: [f['default'] for t in registry.public_tools('ko') for f in t.get('fields', ()) if f.get('name') == 'region']\n"
+                "before = read(); own_region.forms(registry.TOOLS); print(json.dumps([before, read()]))")
+        output = subprocess.run([sys.executable, "-B", "-c", code, str(Path(__file__).resolve().parents[1]), str(tools), str(tools.parent)],
+                                check=True, capture_output=True, text=True).stdout
+        before, after = json.loads(output.splitlines()[-1])
+        # "lower" is a region of a body. Newer forms ask for no game any more.
+        self.assertIn("lower", before)
+        self.assertEqual(after, [value if value == "lower" else "jp" for value in before])
 
     def setUp(self):
         class Handler(BaseHTTPRequestHandler):

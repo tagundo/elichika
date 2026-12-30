@@ -1,0 +1,4794 @@
+{
+ "schema": 1,
+ "image_sha256": "32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a",
+ "metadata_sha256": "63d7e0630bcb579bcdc8022e2d549409634521c1ec9a15b62f1887bc15574b82",
+ "request_sites": 449,
+ "methods": [
+  {
+   "owner": "DotUnder.AssetMasterData",
+   "name": "Get",
+   "is_static": true,
+   "return_type": "DotUnder.AssetMasterData/Data",
+   "parameter_types": [
+    "System.String",
+    "System.String"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1012faef4",
+   "first32hex": "fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191ff8300d1f30301aa",
+   "metadata_index": 112003
+  },
+  {
+   "owner": "DotUnder.AssetMasterData",
+   "name": "GetPackNameFileSizesWithMetapack",
+   "is_static": true,
+   "return_type": "System.Collections.Generic.IEnumerable`1<DotUnder.AssetMasterData/PackNameFileSizeWithMetapack>",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1012fc36c",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa142102d0880e4839e800003708a401d0",
+   "metadata_index": 112013
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/<GetPackNameFileSizesWithMetapack>d__11",
+   "name": "MoveNext",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1012ffd40",
+   "first32hex": "fc6fbaa9fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd430191ff8300d1",
+   "metadata_index": 112097
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/<GetPackNameFileSizesWithMetapack>d__11",
+   "name": "System.Collections.IEnumerable.GetEnumerator",
+   "is_static": false,
+   "return_type": "System.Collections.IEnumerator",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x10130036c",
+   "first32hex": "d7ffff17081040b91f0500710419433a4100005402000014c0035fd6f44fbea9",
+   "metadata_index": 112103
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/<GetPackNameFileSizesWithMetapack>d__11",
+   "name": "System.IDisposable.Dispose",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1012ffcb4",
+   "first32hex": "081040b91f0500710419433a4100005402000014c0035fd6f44fbea9fd7b01a9",
+   "metadata_index": 112096
+  },
+  {
+   "owner": "DotUnder.LocalStorage",
+   "name": "HasKey",
+   "is_static": true,
+   "return_type": "System.Boolean",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101809590",
+   "first32hex": "010080d2dbeb8414e923bd6df44f01a9fd7b02a9fd8300910840201ef30300aa",
+   "metadata_index": 111550,
+   "class_initializer": "HasKey forwards to PlayerPrefs; SetInt and Save initialize the class"
+  },
+  {
+   "owner": "DotUnder.LocalStorage",
+   "name": "Save",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1018099e0",
+   "first32hex": "f44fbea9fd7b01a9fd430091d3f8019068aa6f39e8000037a87c01d01f2003d5",
+   "metadata_index": 111557,
+   "class_initializer": "HasKey forwards to PlayerPrefs; SetInt and Save initialize the class"
+  },
+  {
+   "owner": "DotUnder.LocalStorage",
+   "name": "SetInt",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101809620",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aad5f80190a8966f39",
+   "metadata_index": 111552,
+   "class_initializer": "HasKey forwards to PlayerPrefs; SetInt and Save initialize the class"
+  },
+  {
+   "owner": "DotUnder.State",
+   "name": "get_Inst",
+   "is_static": true,
+   "return_type": "DotUnder.StateObject",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x101ae5d78",
+   "first32hex": "f44fbea9fd7b01a9fd430091f3e101d068aa5839e8000037486601901f2003d5",
+   "metadata_index": 111672
+  },
+  {
+   "owner": "LLAS.AssetLoader.PackageManager",
+   "name": "GetPackPath",
+   "is_static": true,
+   "return_type": "System.String",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x1017e5160",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa98230094f40300aa010080d29c9b9194",
+   "metadata_index": 42061
+  },
+  {
+   "owner": "LLAS.Components.Members.BodyPartManager",
+   "name": "get_Animator",
+   "is_static": false,
+   "return_type": "UnityEngine.Animator",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x1018239f8",
+   "first32hex": "002040f9c0035fd6012000f9c0035fd6002440f9c0035fd6012400f9c0035fd6",
+   "metadata_index": 95793
+  },
+  {
+   "owner": "LLAS.Components.Members.CommonCoreMember",
+   "name": "get_BodyParts",
+   "is_static": false,
+   "return_type": "LLAS.Components.Members.BodyPartManager",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10182418c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30300aaf4f701b088de7339e8000037",
+   "metadata_index": 95823
+  },
+  {
+   "owner": "LLAS.Components.Members.CommonCoreMember",
+   "name": "get_IsInitialized",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10182457c",
+   "first32hex": "00604139c0035fd601600139c0035fd6f44fbea9fd7b01a9fd43009108604139",
+   "metadata_index": 95835
+  },
+  {
+   "owner": "LLAS.Components.SkillCutin.SkillCutinCamera",
+   "name": "SetRenderTextures",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.RenderTexture",
+    "UnityEngine.RenderTexture"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10184f048",
+   "first32hex": "ffc303d1fa670aa9f85f0ba9f6570ca9f44f0da9fd7b0ea9fd830391f50302aa",
+   "metadata_index": 95039
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.Cache",
+   "name": "UseShortLifeCache",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101a2e710",
+   "first32hex": "f44fbea9fd7b01a9fd430091b3e701b068d24139e8000037886a01d01f2003d5",
+   "metadata_index": 72419
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.Cache",
+   "name": "get_EnableShortLifeCache",
+   "is_static": true,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101a135f0",
+   "first32hex": "f44fbea9fd7b01a9fd43009193e8019068ce4139e8000037686b01b01f2003d5",
+   "metadata_index": 72417
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.Live3dAssetMaster",
+   "name": "Get",
+   "is_static": true,
+   "return_type": "LLAS.DM.Dbapi.Live3dAssetMaster/Row",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h",
+    "android_stage_preview.inc"
+   ],
+   "va": "0x101b571e4",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30300aa74de0190884e6339",
+   "metadata_index": 66482,
+   "class_initializer": "initializes its own class"
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.LiveMvMaster",
+   "name": "Get",
+   "is_static": true,
+   "return_type": "LLAS.DM.Dbapi.LiveMvMaster/Row",
+   "parameter_types": [
+    "System.Int32",
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101b86278",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5dc01b0",
+   "metadata_index": 67104,
+   "class_initializer": "initializes its own class"
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.LiveStageMaster",
+   "name": "Get",
+   "is_static": true,
+   "return_type": "LLAS.DM.Dbapi.LiveStageMaster/Row",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101bad99c",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30300aab4db01d088526b39",
+   "metadata_index": 67644,
+   "class_initializer": "initializes its own class"
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDM",
+   "name": "GetMvMaster",
+   "is_static": true,
+   "return_type": "LLAS.DM.Dbapi.LiveMvMaster/Row",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101ec5a80",
+   "first32hex": "f44fbea9fd7b01a9fd43009113c30190680a4c39e8000037c84601b01f2003d5",
+   "metadata_index": 49127
+  },
+  {
+   "owner": "LLAS.DM.NaviDM",
+   "name": "GetFavoriteNaviMemberVO",
+   "is_static": true,
+   "return_type": "LLAS.DM.NaviDM/NaviMemberVO",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x101f2324c",
+   "first32hex": "f44fbea9fd7b01a9fd43009113c001d068ae5739e8000037084401901f2003d5",
+   "metadata_index": 51228
+  },
+  {
+   "owner": "LLAS.DM.NaviDM/NaviMemberVO",
+   "name": "get_MemberMasterId",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x101f28064",
+   "first32hex": "001040b9c0035fd6011000b9c0035fd6001440b9c0035fd6011400b9c0035fd6",
+   "metadata_index": 51256
+  },
+  {
+   "owner": "LLAS.DM.NaviDM/NaviMemberVO",
+   "name": "get_SuitMasterId",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x101f28074",
+   "first32hex": "001440b9c0035fd6011400b9c0035fd6000c40f9c0035fd6010c00f9c0035fd6",
+   "metadata_index": 51258
+  },
+  {
+   "owner": "LLAS.DM.NaviDM/NaviMemberVO",
+   "name": "get_SuitModelPathVO",
+   "is_static": false,
+   "return_type": "LLAS.DM.ValueObject.MemberModelPathVO",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x101f28084",
+   "first32hex": "000c40f9c0035fd6010c00f9c0035fd6001040f9c0035fd6011000f9c0035fd6",
+   "metadata_index": 51260
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+   "name": "get_PostEffect",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x101fda5c0",
+   "first32hex": "00a04039c0035fd601a00039c0035fd600a44039c0035fd601a40039c0035fd6",
+   "metadata_index": 56580
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.MemberModelPathVO",
+   "name": "get_Pavement",
+   "is_static": false,
+   "return_type": "System.String",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x101fe5c44",
+   "first32hex": "000840f9c0035fd6f44fbea9fd7b01a9fd430091f30300aa14ba019088aa7239",
+   "metadata_index": 56946
+  },
+  {
+   "owner": "LLAS.LoadingManager",
+   "name": "get_IsShowing",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x1020593ec",
+   "first32hex": "f44fbea9fd7b01a9fd430091131040f9730000b5000080d29214bf97e00313aa",
+   "metadata_index": 40508
+  },
+  {
+   "owner": "LLAS.PopupManager",
+   "name": "IsOpen",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x102072cac",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4b5019088a64939e8000037883901f0",
+   "metadata_index": 39547
+  },
+  {
+   "owner": "LLAS.PopupManager",
+   "name": "get_Instance",
+   "is_static": true,
+   "return_type": "LLAS.PopupManager",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x10206dd98",
+   "first32hex": "f44fbea9fd7b01a9fd430091d3b501b068964939e8000037c83901b01f2003d5",
+   "metadata_index": 39543,
+   "class_initializer": "checks class initialization before reading the singleton in GL and JP"
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.CameraAspectCorrector",
+   "name": "UpdateCorrection",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_panels.h"
+   ],
+   "va": "0x101478c98",
+   "first32hex": "e923bd6df44f01a9fd7b02a9fd830091f30300aa341502f088165439e8000037",
+   "metadata_index": 93840
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "name": "SetRenderTextures",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.RenderTexture",
+    "UnityEngine.RenderTexture",
+    "UnityEngine.RenderTexture"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10147b42c",
+   "first32hex": "ff8305d1fc6f10a9fa6711a9f85f12a9f65713a9f44f14a9fd7b15a9fd430591",
+   "metadata_index": 93861
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "name": "get_Camera",
+   "is_static": false,
+   "return_type": "UnityEngine.Camera",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10147b0c4",
+   "first32hex": "f44fbea9fd7b01a9fd430091130c40f9730000b5000080d25c8dee97e00313aa",
+   "metadata_index": 93852
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "get_IsSplitScreenEnabled",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_panels.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10147b918",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa34150290884a5439e8000037089901d0",
+   "metadata_index": 93870
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "get_MainCamera",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10147b8bc",
+   "first32hex": "f44fbea9fd7b01a9fd430091131c40f9730000b5000080d25e8bee97681a40b9",
+   "metadata_index": 93866
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreMember",
+   "name": "get_Shadow",
+   "is_static": false,
+   "return_type": "LLAS.Components.Members.ShadowComponent",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_foot.h"
+   ],
+   "va": "0x10147e570",
+   "first32hex": "004040f9c0035fd6014000f9c0035fd6005040f9c0035fd6015000f9c0035fd6",
+   "metadata_index": 93981
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+   "name": "get_Members",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreMember[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10148374c",
+   "first32hex": "000c40f9c0035fd6010c00f9c0035fd6004c40f9c0035fd6014c00f9c0035fd6",
+   "metadata_index": 94021
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreStage",
+   "name": "get_StageModel",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreStageModel",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10148a2cc",
+   "first32hex": "000c40f9c0035fd6010c00f9c0035fd6001040f9c0035fd6011000f9c0035fd6",
+   "metadata_index": 94459
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreStageManager",
+   "name": "get_MainStage",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreStage",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x101490140",
+   "first32hex": "f44fbea9fd7b01a9fd430091130c40f9730000b5000080d23d39ee97681a40b9",
+   "metadata_index": 94591
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "ApplyAll",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x101493404",
+   "first32hex": "ff8303d1e923076dfc6f08a9fa6709a9f85f0aa9f6570ba9f44f0ca9fd7b0da9",
+   "metadata_index": 94167
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "CalcWeight",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData"
+   ],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x1014932bc",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75140290",
+   "metadata_index": 94164
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "LateUpdate",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x1014930b0",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30300aa74140290883e5739e8000037",
+   "metadata_index": 94162
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "ResetAllAnimationWeight",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x101493218",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30300aa74140290884a5739e8000037",
+   "metadata_index": 94166
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x101493cd8",
+   "first32hex": "010080d222bc9614f657bda9f44f01a9fd7b02a9fd830091f40301aaf30300aa",
+   "metadata_index": 94190
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData",
+   "name": "set_GazePosition",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector3"
+   ],
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "va": "0x101493e6c",
+   "first32hex": "0004032d022000bdc0035fd6eb2bbc6de923016df44f02a9fd7b03a9fdc30091",
+   "metadata_index": 94185
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "UpdateMaxRenderTextureSize",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_panels.h"
+   ],
+   "va": "0x10149bc80",
+   "first32hex": "e923bd6df44f01a9fd7b02a9fd830091f30300aa34140290888a5839e8000037",
+   "metadata_index": 94416
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "UpdateRenderTextures",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_panels.h"
+   ],
+   "va": "0x10149c6c8",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091082c40f9080500b4f30300aa67fdff97",
+   "metadata_index": 94420
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "get_CameraManager",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x1015180e4",
+   "first32hex": "002440f9c0035fd6f44fbea9fd7b01a9fd430091131440f9730000b5000080d2",
+   "metadata_index": 90641
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "get_MemberManager",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10151c73c",
+   "first32hex": "002840f9c0035fd6f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30303aa",
+   "metadata_index": 90642
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "get_MusicMachine",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveMusicMachine",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10151e4c4",
+   "first32hex": "003440f9c0035fd6013400f9c0035fd6003840f9c0035fd6013800f9c0035fd6",
+   "metadata_index": 90645
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "get_StageManager",
+   "is_static": false,
+   "return_type": "LLAS.Scene.Live.Components.LiveCoreStageManager",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10151de14",
+   "first32hex": "002c40f9c0035fd6000c40f9c0035fd6f44fbea9fd7b01a9fd430091131002d0",
+   "metadata_index": 90643
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "get_TimelineDirector",
+   "is_static": false,
+   "return_type": "UnityEngine.Playables.PlayableDirector",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10151c574",
+   "first32hex": "002040f9c0035fd6fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191",
+   "metadata_index": 90640
+  },
+  {
+   "owner": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+   "name": "OnApplyFooterButton",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x101578448",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30300aa000080d2a1a72594f40300aa",
+   "metadata_index": 77239
+  },
+  {
+   "owner": "LLAS.SceneManager",
+   "name": "get_CurrentSceneId",
+   "is_static": false,
+   "return_type": "LLAS.DM.Dbapi.SceneId",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x101628ffc",
+   "first32hex": "f44fbea9fd7b01a9fd430091131040f9730000b5000080d28ed5e797e00313aa",
+   "metadata_index": 40192
+  },
+  {
+   "owner": "LLAS.SceneManager",
+   "name": "get_Initialized",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x101628f6c",
+   "first32hex": "00a04039c0035fd601a00039c0035fd6f44fbea9fd7b01a9fd430091131040f9",
+   "metadata_index": 40188
+  },
+  {
+   "owner": "LLAS.SceneManager",
+   "name": "get_IsTransition",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x101628f7c",
+   "first32hex": "f44fbea9fd7b01a9fd430091131040f9730000b5000080d2aed5e797681640f9",
+   "metadata_index": 40190
+  },
+  {
+   "owner": "System.Array",
+   "name": "CreateInstance",
+   "is_static": true,
+   "return_type": "System.Array",
+   "parameter_types": [
+    "System.Type",
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_engine.inc"
+   ],
+   "va": "0x103b6079c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40301aaf30300aa95de00d0a8ca5e39",
+   "metadata_index": 1037
+  },
+  {
+   "owner": "System.Array",
+   "name": "SetValue",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Object",
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103b5cab4",
+   "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f40302aaf30301aaf50300aa",
+   "metadata_index": 1031
+  },
+  {
+   "owner": "System.Object",
+   "name": "GetType",
+   "is_static": false,
+   "return_type": "System.Type",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_engine.inc"
+   ],
+   "va": "0x103a4c13c",
+   "first32hex": "4e855617f44fbea9fd7b01a9fd4300914a855697f30300aa400000b53d495797",
+   "metadata_index": 4034
+  },
+  {
+   "owner": "System.Runtime.InteropServices.Marshal",
+   "name": "PtrToStringAnsi",
+   "is_static": true,
+   "return_type": "System.String",
+   "parameter_types": [
+    "System.IntPtr"
+   ],
+   "used_by": [
+    "sifac_engine.inc"
+   ],
+   "va": "0x103a82b10",
+   "first32hex": "bae55517f44fbea9fd7b01a9fd430091f30300aa94e5009088864039e8000037",
+   "metadata_index": 10525,
+   "class_initializer": "a jump to the internal call"
+  },
+  {
+   "owner": "System.Runtime.Serialization.FormatterServices",
+   "name": "GetUninitializedObject",
+   "is_static": true,
+   "return_type": "System.Object",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "sifac_engine.inc"
+   ],
+   "va": "0x103ab51cc",
+   "first32hex": "ff0301d1f44f02a9fd7b03a9fdc30091f30300aaf4e300b088724739e8000037",
+   "metadata_index": 8882,
+   "class_initializer": "initializes its own class"
+  },
+  {
+   "owner": "UnityEngine.AssetBundle",
+   "name": "LoadAllAssetsAsync",
+   "is_static": false,
+   "return_type": "UnityEngine.AssetBundleRequest",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103912240",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aaf5f00090a8624139",
+   "metadata_index": 24548
+  },
+  {
+   "owner": "UnityEngine.AssetBundle",
+   "name": "LoadFromMemoryAsync",
+   "is_static": true,
+   "return_type": "UnityEngine.AssetBundleCreateRequest",
+   "parameter_types": [
+    "System.Byte[]"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103912238",
+   "first32hex": "01008052e0ffff17f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa",
+   "metadata_index": 24546
+  },
+  {
+   "owner": "UnityEngine.AssetBundle",
+   "name": "Unload",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x10391236c",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5f00090",
+   "metadata_index": 24549
+  },
+  {
+   "owner": "UnityEngine.AssetBundleCreateRequest",
+   "name": "get_assetBundle",
+   "is_static": false,
+   "return_type": "UnityEngine.AssetBundle",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039123f0",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4f00090813e40f9e10100b5",
+   "metadata_index": 24552
+  },
+  {
+   "owner": "UnityEngine.AssetBundleRequest",
+   "name": "get_allAssets",
+   "is_static": false,
+   "return_type": "UnityEngine.Object[]",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103912464",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4f00090814640f9e10100b5",
+   "metadata_index": 24554
+  },
+  {
+   "owner": "UnityEngine.AsyncOperation",
+   "name": "get_isDone",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10391b2b4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000f081ba41f9e10100b5",
+   "metadata_index": 20798
+  },
+  {
+   "owner": "UnityEngine.Behaviour",
+   "name": "get_isActiveAndEnabled",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10391c1b8",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000d081d641f9e10100b5",
+   "metadata_index": 20832
+  },
+  {
+   "owner": "UnityEngine.Behaviour",
+   "name": "set_enabled",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10391c13c",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa95f000d0",
+   "metadata_index": 20831
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "AddCommandBuffer",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Rendering.CameraEvent",
+    "UnityEngine.Rendering.CommandBuffer"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x1039233b4",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 21060
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "GetCommandBuffers",
+   "is_static": false,
+   "return_type": "UnityEngine.Rendering.CommandBuffer[]",
+   "parameter_types": [
+    "UnityEngine.Rendering.CameraEvent"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103923754",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa55f000f0",
+   "metadata_index": 21063
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "RemoveCommandBuffer",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Rendering.CameraEvent",
+    "UnityEngine.Rendering.CommandBuffer"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103923624",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 21062
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "RenderWithShader",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Shader",
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x103922eec",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 21050
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "SetReplacementShader",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Shader",
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391f8d0",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 20946
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_actualRenderingPath",
+   "is_static": false,
+   "return_type": "UnityEngine.RenderingPath",
+   "parameter_types": [],
+   "used_by": [
+    "android_fx6.inc"
+   ],
+   "va": "0x10391dfdc",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000b0810e42f9e10100b5",
+   "metadata_index": 20893
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_depth",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391e9b0",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f00090815a42f9e10100b5",
+   "metadata_index": 20914
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_depthTextureMode",
+   "is_static": false,
+   "return_type": "UnityEngine.DepthTextureMode",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x10391f700",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000f081b242f9e10100b5",
+   "metadata_index": 20942
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_farClipPlane",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x10391dd24",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000b081f641f9e10100b5",
+   "metadata_index": 20887
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_nearClipPlane",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_near_clip.h",
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x10391dc3c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000b081ee41f9e10100b5",
+   "metadata_index": 20885
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_orthographic",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x10391e53c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f00090813e42f9e10100b5",
+   "metadata_index": 20905
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_pixelRect",
+   "is_static": false,
+   "return_type": "UnityEngine.Rect",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_fx6.inc"
+   ],
+   "va": "0x103920164",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff7f00a9e103009106000094e007402de20f412d",
+   "metadata_index": 20962
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_projectionMatrix",
+   "is_static": false,
+   "return_type": "UnityEngine.Matrix4x4",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_fx6.inc"
+   ],
+   "va": "0x103920ab8",
+   "first32hex": "ff8301d1f44f04a9fd7b05a9fd430191f30308aa00e4004fe00301ade00300ad",
+   "metadata_index": 20981
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "get_targetTexture",
+   "is_static": false,
+   "return_type": "UnityEngine.RenderTexture",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103920460",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000d081f642f9e10100b5",
+   "metadata_index": 20968
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_backgroundColor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Color"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391f574",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20f012de103009104000094fd7b41a9",
+   "metadata_index": 20939
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_clearFlags",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.CameraClearFlags"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391f684",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75f000f0",
+   "metadata_index": 20941
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_depth",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Single"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391ea1c",
+   "first32hex": "ff0301d1e923016df44f02a9fd7b03a9fdc300910840201ef30300aa94f00090",
+   "metadata_index": 20915
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_nearClipPlane",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Single"
+   ],
+   "used_by": [
+    "android_mv_near_clip.h"
+   ],
+   "va": "0x10391dca8",
+   "first32hex": "ff0301d1e923016df44f02a9fd7b03a9fdc300910840201ef30300aa94f000b0",
+   "metadata_index": 20886
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_orthographic",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391e5a8",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa95f00090",
+   "metadata_index": 20906
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_orthographicSize",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Single"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391e4c0",
+   "first32hex": "ff0301d1e923016df44f02a9fd7b03a9fdc300910840201ef30300aa94f00090",
+   "metadata_index": 20904
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_targetTexture",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.RenderTexture"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x1039204cc",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75f000d0",
+   "metadata_index": 20969
+  },
+  {
+   "owner": "UnityEngine.Camera",
+   "name": "set_useOcclusionCulling",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10391f2a0",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75f000f0",
+   "metadata_index": 20934
+  },
+  {
+   "owner": "UnityEngine.CanvasRenderer",
+   "name": "GetAlpha",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039b83a4",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff7f00a9e1030091a0feff97e00f40bdfd7b41a9",
+   "metadata_index": 26067
+  },
+  {
+   "owner": "UnityEngine.CanvasRenderer",
+   "name": "GetInheritedAlpha",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039b8424",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aad4eb00b0817a43f9e10100b5",
+   "metadata_index": 26069
+  },
+  {
+   "owner": "UnityEngine.CanvasRenderer",
+   "name": "get_cull",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039b7c70",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aad4eb00d0814e43f9e10100b5",
+   "metadata_index": 26051
+  },
+  {
+   "owner": "UnityEngine.Component",
+   "name": "GetComponent",
+   "is_static": false,
+   "return_type": "UnityEngine.Component",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103924fec",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30301aae1ffff97f40300aa400000b591e55b97",
+   "metadata_index": 21165
+  },
+  {
+   "owner": "UnityEngine.Component",
+   "name": "get_gameObject",
+   "is_static": false,
+   "return_type": "UnityEngine.GameObject",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "sifac_costume.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103924f80",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54f000d0817e44f9e10100b5",
+   "metadata_index": 21164
+  },
+  {
+   "owner": "UnityEngine.Component",
+   "name": "get_transform",
+   "is_static": false,
+   "return_type": "UnityEngine.Transform",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103924f14",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54f000d0817a44f9e10100b5",
+   "metadata_index": 21163
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10392c674",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa15f000d0a8226c39",
+   "metadata_index": 21275
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "AddComponent",
+   "is_static": false,
+   "return_type": "UnityEngine.Component",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_mv_performer_shadow.h"
+   ],
+   "va": "0x10392c8bc",
+   "first32hex": "08020014ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f000d0818a45f9",
+   "metadata_index": 21312
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "GetComponent",
+   "is_static": false,
+   "return_type": "UnityEngine.Component",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103925020",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa55f000b0",
+   "metadata_index": 21280
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "GetComponentsInChildren",
+   "is_static": false,
+   "return_type": "UnityEngine.Component[]",
+   "parameter_types": [
+    "System.Type",
+    "System.Boolean"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h",
+    "android_mv_member_lighting.h",
+    "android_monitors.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10392cc08",
+   "first32hex": "ff4301d1f65702a9f44f03a9fd7b04a9fd030191f30302aaf40301aaf50300aa",
+   "metadata_index": 21296
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "SetActive",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "va": "0x10392d394",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa15f000b0",
+   "metadata_index": 21319
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "get_activeInHierarchy",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_stage_preview.inc"
+   ],
+   "va": "0x10392d47c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f000b081ce45f9e10100b5",
+   "metadata_index": 21321
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "get_activeSelf",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_stage_choice.h",
+    "sifac_costume.h"
+   ],
+   "va": "0x10392d410",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f000b081ca45f9e10100b5",
+   "metadata_index": 21320
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "get_layer",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10392d1c4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f000b081b645f9e10100b5",
+   "metadata_index": 21315
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "get_transform",
+   "is_static": false,
+   "return_type": "UnityEngine.Transform",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10392d158",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f000b081b245f9e10100b5",
+   "metadata_index": 21314
+  },
+  {
+   "owner": "UnityEngine.GameObject",
+   "name": "set_layer",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10392d230",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa15f000b0",
+   "metadata_index": 21316
+  },
+  {
+   "owner": "UnityEngine.Graphics",
+   "name": "ExecuteCommandBuffer",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Rendering.CommandBuffer"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10392e5dc",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14f00090815e46f9e10100b5",
+   "metadata_index": 21385,
+   "class_initializer": "only kMaxDrawMeshInstanceCount"
+  },
+  {
+   "owner": "UnityEngine.ImageConversion",
+   "name": "LoadImage",
+   "is_static": true,
+   "return_type": "System.Boolean",
+   "parameter_types": [
+    "UnityEngine.Texture2D",
+    "System.Byte[]",
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x10398cc54",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 25439
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Material"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103931318",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aaf5ef00b0a8ae7939",
+   "metadata_index": 21646
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Shader"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10393121c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aaf5ef00b0a8aa7939",
+   "metadata_index": 21645
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "FindPass",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x1039324ec",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5ef0090",
+   "metadata_index": 21683
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "GetFloat",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103934f18",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aae00301aa010080d2a1770094e10300aa",
+   "metadata_index": 21767
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "GetTag",
+   "is_static": false,
+   "return_type": "System.String",
+   "parameter_types": [
+    "System.String",
+    "System.Boolean",
+    "System.String"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x103932680",
+   "first32hex": "42000052daffff17f657bda9f44f01a9fd7b02a9fd830091f40302aaf30301aa",
+   "metadata_index": 21686
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "GetTexture",
+   "is_static": false,
+   "return_type": "UnityEngine.Texture",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_fabric.h",
+    "android_hand_fan.h",
+    "android_lanes8.inc",
+    "android_monitors.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039350f8",
+   "first32hex": "c3f7ff17f44fbea9fd7b01a9fd430091f30300aae00301aa010080d228770094",
+   "metadata_index": 21778
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "GetTextureOffset",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector2",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_panels7.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039353f4",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff7f00a9e203009139f9ff97e007412dff0300f9",
+   "metadata_index": 21800
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "GetVector",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector4",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103934fc8",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aae00301aa010080d274770094",
+   "metadata_index": 21773
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "HasProperty",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103931cd8",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5ef00b0",
+   "metadata_index": 21665
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "HasProperty",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_fx5.inc"
+   ],
+   "va": "0x103931d54",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aae00301aa010080d212840094e10300aa",
+   "metadata_index": 21666
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetFloat",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "System.Single"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039345ac",
+   "first32hex": "66f9ff17f44fbea9fd7b01a9fd430091f30302aaf40300aae00301aa010080d2",
+   "metadata_index": 21738
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetOverrideTag",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "System.String"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x103932568",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 21684
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetTexture",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "UnityEngine.Texture"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103934768",
+   "first32hex": "67f9ff17f44fbea9fd7b01a9fd430091f30302aaf40300aae00301aa010080d2",
+   "metadata_index": 21748
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetTexture",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "UnityEngine.Texture"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x1039319e0",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30302aaf40300aae00301aa010080d2ee840094",
+   "metadata_index": 21747
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetTextureOffset",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "UnityEngine.Vector2"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039353ac",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007012de223009175f9ff97fd7b41a9ff830091",
+   "metadata_index": 21796
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetTextureScale",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "UnityEngine.Vector2"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039353d0",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007012de223009196f9ff97fd7b41a9ff830091",
+   "metadata_index": 21798
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "SetVector",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "UnityEngine.Vector4"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h",
+    "android_fx5.inc",
+    "android_fx6.inc",
+    "android_lanes8.inc",
+    "android_panels7.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103934618",
+   "first32hex": "ff4301d1eb2b016de923026df44f03a9fd7b04a9fd0301916840201e4940201e",
+   "metadata_index": 21743
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "get_mainTexture",
+   "is_static": false,
+   "return_type": "UnityEngine.Texture",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x1039318e8",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aaf4ef00b088ca7a39e800003788730090",
+   "metadata_index": 21659
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "get_passCount",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103932304",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ef0090819247f9e10100b5",
+   "metadata_index": 21679
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "get_renderQueue",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103931d84",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ef00b0816247f9e10100b5",
+   "metadata_index": 21667
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "get_shader",
+   "is_static": false,
+   "return_type": "UnityEngine.Shader",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103931668",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ef00b0815247f9e10100b5",
+   "metadata_index": 21655
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "get_shaderKeywords",
+   "is_static": false,
+   "return_type": "System.String[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x103932964",
+   "first32hex": "c6ffff17e0ffff17ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ef0090",
+   "metadata_index": 21693
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "set_renderQueue",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_sifac_beams.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103931df0",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5ef00b0",
+   "metadata_index": 21668
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "set_shader",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Shader"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039316d4",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aaf5ef00b0",
+   "metadata_index": 21656
+  },
+  {
+   "owner": "UnityEngine.Material",
+   "name": "set_shaderKeywords",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String[]"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x103932968",
+   "first32hex": "e0ffff17ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ef009081c647f9",
+   "metadata_index": 21694
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x103938050",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef00f088a24439e8000037487300d0",
+   "metadata_index": 22098
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "AddBlendShapeFrame",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "System.Single",
+    "UnityEngine.Vector3[]",
+    "UnityEngine.Vector3[]",
+    "UnityEngine.Vector3[]"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938e7c",
+   "first32hex": "ff8301d1e923016df85f02a9f65703a9f44f04a9fd7b05a9fd430191f30304aa",
+   "metadata_index": 22126
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "GetBlendShapeFrameCount",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938cd0",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ef00f0",
+   "metadata_index": 22123
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "GetBlendShapeFrameVertices",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "System.Int32",
+    "UnityEngine.Vector3[]",
+    "UnityEngine.Vector3[]",
+    "UnityEngine.Vector3[]"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938dd0",
+   "first32hex": "ff8301d1fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd430191f30305aa",
+   "metadata_index": 22125
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "GetBlendShapeFrameWeight",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [
+    "System.Int32",
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938d4c",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 22124
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "GetBlendShapeName",
+   "is_static": false,
+   "return_type": "System.String",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938bd8",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ef00f0",
+   "metadata_index": 22121
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "MarkDynamic",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10393bd60",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa71f5ff97a0000034e00313aafd7b41a9",
+   "metadata_index": 22240
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "RecalculateBounds",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_cones8.inc"
+   ],
+   "va": "0x10393bb68",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef009088e64b39e8000037287300d0",
+   "metadata_index": 22237
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_blendShapeCount",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_brow.h"
+   ],
+   "va": "0x103938b00",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ef00f081ea40f9e10100b5",
+   "metadata_index": 22119
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_colors32",
+   "is_static": false,
+   "return_type": "UnityEngine.Color32[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_fx5.inc",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x10393a4f0",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef00b0886a4b39e800003748730090",
+   "metadata_index": 22186
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_isReadable",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x1039392c8",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ef00d0812a41f9e10100b5",
+   "metadata_index": 22135
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_subMeshCount",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x10393940c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ef00d0813641f9e10100b5",
+   "metadata_index": 22138
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_triangles",
+   "is_static": false,
+   "return_type": "System.Int32[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x10393b0b4",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef009088ba4b39e8000037287300f0",
+   "metadata_index": 22210
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_uv",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector2[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103939e78",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef00d088224b39e8000037487300b0",
+   "metadata_index": 22168
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "get_vertices",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector3[]",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_brow.h",
+    "android_fx5.inc",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103939c50",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef00d0880a4b39e8000037487300b0",
+   "metadata_index": 22162
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "set_colors32",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Color32[]"
+   ],
+   "used_by": [
+    "android_fx5.inc",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x10393a54c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aab5ef00b0a86e4b39",
+   "metadata_index": 22187
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "set_normals",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector3[]"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x103939d5c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aab5ef00d0a8164b39",
+   "metadata_index": 22165
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "set_triangles",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32[]"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10393b130",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30301aaf40300aa7cf8ff97e0000034530100b4",
+   "metadata_index": 22211
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "set_uv",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector2[]"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103939ecc",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aab5ef00d0a8264b39",
+   "metadata_index": 22169
+  },
+  {
+   "owner": "UnityEngine.Mesh",
+   "name": "set_vertices",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector3[]"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_fx5.inc",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103939ca4",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aab5ef00d0a80e4b39",
+   "metadata_index": 22163
+  },
+  {
+   "owner": "UnityEngine.MeshFilter",
+   "name": "get_sharedMesh",
+   "is_static": false,
+   "return_type": "UnityEngine.Mesh",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10393bee4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ef0090818a41f9e10100b5",
+   "metadata_index": 21812
+  },
+  {
+   "owner": "UnityEngine.MeshFilter",
+   "name": "set_sharedMesh",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Mesh"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_cones8.inc"
+   ],
+   "va": "0x10393bf50",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ef0090",
+   "metadata_index": 21813
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "Destroy",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Object"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10393f54c",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef009088625039e8000037287300b0",
+   "metadata_index": 22865,
+   "class_initializer": "only OffsetOfInstanceIDInCPlusPlusObject"
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "FindObjectsOfType",
+   "is_static": true,
+   "return_type": "UnityEngine.Object[]",
+   "parameter_types": [
+    "System.Type"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10393f698",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94ef0090811a42f9e10100b5",
+   "metadata_index": 22868,
+   "class_initializer": "only OffsetOfInstanceIDInCPlusPlusObject"
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "GetInstanceID",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h"
+   ],
+   "va": "0x10393ebc4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94ef00b088025039e8000037",
+   "metadata_index": 22850
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "Instantiate",
+   "is_static": true,
+   "return_type": "UnityEngine.Object",
+   "parameter_types": [
+    "UnityEngine.Object"
+   ],
+   "used_by": [
+    "android_mv_brow.h",
+    "android_cones8.inc",
+    "android_fx6.inc"
+   ],
+   "va": "0x10393f144",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef0090881e5039e8000037287300b0",
+   "metadata_index": 22859,
+   "class_initializer": "only OffsetOfInstanceIDInCPlusPlusObject"
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "get_name",
+   "is_static": false,
+   "return_type": "System.String",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10393af54",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aab4ef00b088165039e8000037487300d0",
+   "metadata_index": 22857
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "op_Implicit",
+   "is_static": true,
+   "return_type": "System.Boolean",
+   "parameter_types": [
+    "UnityEngine.Object"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10393ef18",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef00b0880a5039e8000037287300d0",
+   "metadata_index": 22853,
+   "class_initializer": "only OffsetOfInstanceIDInCPlusPlusObject"
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "set_hideFlags",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.HideFlags"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10393d31c",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa95ef00d0",
+   "metadata_index": 22871
+  },
+  {
+   "owner": "UnityEngine.Object",
+   "name": "set_name",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10393f054",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa95ef0090a81a5039",
+   "metadata_index": 22858
+  },
+  {
+   "owner": "UnityEngine.Playables.PlayableDirector",
+   "name": "get_time",
+   "is_static": false,
+   "return_type": "System.Double",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x103968b90",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee009081f243f9e10100b5",
+   "metadata_index": 24703
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "System.Int32",
+    "System.Int32",
+    "UnityEngine.RenderTextureFormat",
+    "UnityEngine.RenderTextureReadWrite"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394b5b4",
+   "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30305aaf50304aaf60303aa",
+   "metadata_index": 22765
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "Create",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394be20",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef0090819a44f9e10100b5",
+   "metadata_index": 22786
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "IsCreated",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394bef8",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef009081a244f9e10100b5",
+   "metadata_index": 22788
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "get_active",
+   "is_static": true,
+   "return_type": "UnityEngine.RenderTexture",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10394bc80",
+   "first32hex": "cdffff17e4ffff17ff8300d1fd7b01a9fd430091ff7f00a9e103009105000094",
+   "metadata_index": 22780
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "get_format",
+   "is_static": false,
+   "return_type": "UnityEngine.RenderTextureFormat",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x10394b9d4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef0090817e44f9e10100b5",
+   "metadata_index": 22773
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "set_active",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.RenderTexture"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10394bc84",
+   "first32hex": "e4ffff17ff8300d1fd7b01a9fd430091ff7f00a9e103009105000094e00740a9",
+   "metadata_index": 22781
+  },
+  {
+   "owner": "UnityEngine.RenderTexture",
+   "name": "set_antiAliasing",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10394babc",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa35ef0090",
+   "metadata_index": 22776
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "get_enabled",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394c79c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14ef00f081e644f9e10100b5",
+   "metadata_index": 21510
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "get_sharedMaterial",
+   "is_static": false,
+   "return_type": "UnityEngine.Material",
+   "parameter_types": [],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10394d204",
+   "first32hex": "0dfdff1727fdff17e1ffff1744fdff171f640071e0279f1ac0035fd6f44fbea9",
+   "metadata_index": 21537
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "get_sharedMaterials",
+   "is_static": false,
+   "return_type": "UnityEngine.Material[]",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10394d20c",
+   "first32hex": "e1ffff1744fdff171f640071e0279f1ac0035fd6f44fbea9fd7b01a9fd430091",
+   "metadata_index": 21539
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "set_enabled",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_mv_foot.h",
+    "android_fx5.inc",
+    "android_fx6.inc",
+    "android_panels7.inc",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x10394c808",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa15ef00f0",
+   "metadata_index": 21511
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "set_sharedMaterial",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Material"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10394d208",
+   "first32hex": "27fdff17e1ffff1744fdff171f640071e0279f1ac0035fd6f44fbea9fd7b01a9",
+   "metadata_index": 21538
+  },
+  {
+   "owner": "UnityEngine.Renderer",
+   "name": "set_sharedMaterials",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Material[]"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10394d210",
+   "first32hex": "44fdff171f640071e0279f1ac0035fd6f44fbea9fd7b01a9fd430091f30300aa",
+   "metadata_index": 21540
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394d220",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa010080d2ccd6039405000094600a00f9",
+   "metadata_index": 22469
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "Blit",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Texture",
+    "UnityEngine.Rendering.RenderTargetIdentifier",
+    "UnityEngine.Material",
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394db70",
+   "first32hex": "ff8301d1f85f02a9f65703a9f44f04a9fd7b05a9fd430191f30304aaf40303aa",
+   "metadata_index": 22492
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "Clear",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394d394",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14ef00d0814a45f9e10100b5",
+   "metadata_index": 22473
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "Dispose",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394da70",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aa14ef00d088826a39e8000037a87100b0",
+   "metadata_index": 22489
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "SetGlobalVector",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "UnityEngine.Vector4"
+   ],
+   "used_by": [
+    "android_fx6.inc"
+   ],
+   "va": "0x10394d83c",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20f012de203009104000094fd7b41a9",
+   "metadata_index": 22485
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "SetRenderTarget",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Rendering.RenderTargetIdentifier"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394d8e8",
+   "first32hex": "ff0301d1fd7b03a9fdc30091200440ade00700ad281040f9e81300f9e1030091",
+   "metadata_index": 22486
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "set_name",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394d318",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa15ef00d0",
+   "metadata_index": 22472
+  },
+  {
+   "owner": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "name": "op_Implicit",
+   "is_static": true,
+   "return_type": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10394de3c",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40300aaf30308aa15ef00d0a8266b39",
+   "metadata_index": 21821
+  },
+  {
+   "owner": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "name": "op_Implicit",
+   "is_static": true,
+   "return_type": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "parameter_types": [
+    "UnityEngine.Rendering.BuiltinRenderTextureType"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394ddd0",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40300aaf30308aa15ef00d0a8226b39",
+   "metadata_index": 21820
+  },
+  {
+   "owner": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "name": "op_Implicit",
+   "is_static": true,
+   "return_type": "UnityEngine.Rendering.RenderTargetIdentifier",
+   "parameter_types": [
+    "UnityEngine.Texture"
+   ],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x10394dea0",
+   "first32hex": "ff4301d1f44f03a9fd7b04a9fd030191e10300aaf30308aaff1300f900e4004f",
+   "metadata_index": 21822
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "Find",
+   "is_static": true,
+   "return_type": "UnityEngine.Shader",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_hand_fan.h"
+   ],
+   "va": "0x10395269c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ee00b0811a46f9e10100b5",
+   "metadata_index": 21546
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "GetGlobalTexture",
+   "is_static": true,
+   "return_type": "UnityEngine.Texture",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x1039548c4",
+   "first32hex": "73faff17fd7bbfa9fd03009139f9ff97fd7bc1a801000014f44fbea9fd7b01a9",
+   "metadata_index": 21628
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "PropertyToID",
+   "is_static": true,
+   "return_type": "System.Int32",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_mv_source_dof.h",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103952db4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ee00b0815e46f9e10100b5",
+   "metadata_index": 21563
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "SetGlobalFloat",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "System.Single"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103953fec",
+   "first32hex": "e923be6dfd7b01a9fd4300910840201e6efbff970041201efd7b41a9e923c26c",
+   "metadata_index": 21591
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "SetGlobalVector",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "UnityEngine.Vector4"
+   ],
+   "used_by": [
+    "android_fx6.inc"
+   ],
+   "va": "0x10395408c",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20f012de103009188fbff97fd7b41a9",
+   "metadata_index": 21596
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "SetGlobalVectorArray",
+   "is_static": true,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.String",
+    "UnityEngine.Vector4[]"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039544f4",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30301aa2cfaff97f40300aa730000b5000080d2",
+   "metadata_index": 21611
+  },
+  {
+   "owner": "UnityEngine.Shader",
+   "name": "get_isSupported",
+   "is_static": false,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_member_lighting.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103952928",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aaf4ee00b0813246f9e10100b5",
+   "metadata_index": 21552
+  },
+  {
+   "owner": "UnityEngine.SkinnedMeshRenderer",
+   "name": "GetBlendShapeWeight",
+   "is_static": false,
+   "return_type": "System.Single",
+   "parameter_types": [
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x103955574",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aad5ee00d0",
+   "metadata_index": 21848
+  },
+  {
+   "owner": "UnityEngine.SkinnedMeshRenderer",
+   "name": "SetBlendShapeWeight",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "System.Single"
+   ],
+   "used_by": [
+    "android_mv_brow.h"
+   ],
+   "va": "0x1039555f0",
+   "first32hex": "ff4301d1e923016df65702a9f44f03a9fd7b04a9fd0301910840201ef30301aa",
+   "metadata_index": 21849
+  },
+  {
+   "owner": "UnityEngine.SkinnedMeshRenderer",
+   "name": "get_bones",
+   "is_static": false,
+   "return_type": "UnityEngine.Transform[]",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "va": "0x1039552bc",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aad4ee00d0810647f9e10100b5",
+   "metadata_index": 21842
+  },
+  {
+   "owner": "UnityEngine.SkinnedMeshRenderer",
+   "name": "get_sharedMesh",
+   "is_static": false,
+   "return_type": "UnityEngine.Mesh",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_brow.h"
+   ],
+   "va": "0x1039553a4",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aad4ee00d0810e47f9e10100b5",
+   "metadata_index": 21844
+  },
+  {
+   "owner": "UnityEngine.SkinnedMeshRenderer",
+   "name": "set_sharedMesh",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Mesh"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_brow.h"
+   ],
+   "va": "0x103955410",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aad5ee00d0",
+   "metadata_index": 21845
+  },
+  {
+   "owner": "UnityEngine.SystemInfo",
+   "name": "get_graphicsDeviceType",
+   "is_static": true,
+   "return_type": "UnityEngine.Rendering.GraphicsDeviceType",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_dof.h"
+   ],
+   "va": "0x103959444",
+   "first32hex": "01000014ffc300d1f44f01a9fd7b02a9fd830091b3ee00f0604a40f9c00100b5",
+   "metadata_index": 22574
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "get_filterMode",
+   "is_static": false,
+   "return_type": "UnityEngine.FilterMode",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_fabric.h"
+   ],
+   "va": "0x103959e5c",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ee00f0819640f9e10100b5",
+   "metadata_index": 22619
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "get_height",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103959c9c",
+   "first32hex": "caffff17f44fbea9fd7b01a9fd430091b3ee00f068264439e8000037a87200f0",
+   "metadata_index": 22614,
+   "overridden_by": [
+    "UnityEngine.RenderTexture"
+   ]
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "get_width",
+   "is_static": false,
+   "return_type": "System.Int32",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103959c30",
+   "first32hex": "caffff17f44fbea9fd7b01a9fd430091b3ee00f068224439e8000037a87200f0",
+   "metadata_index": 22612,
+   "overridden_by": [
+    "UnityEngine.RenderTexture"
+   ]
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "get_wrapMode",
+   "is_static": false,
+   "return_type": "UnityEngine.TextureWrapMode",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_fabric.h"
+   ],
+   "va": "0x103959d74",
+   "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ee00f0818e40f9e10100b5",
+   "metadata_index": 22617
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "set_filterMode",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.FilterMode"
+   ],
+   "used_by": [
+    "sifac_fabric.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103959ec8",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ee00f0",
+   "metadata_index": 22620
+  },
+  {
+   "owner": "UnityEngine.Texture",
+   "name": "set_wrapMode",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.TextureWrapMode"
+   ],
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103959de0",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ee00f0",
+   "metadata_index": 22618
+  },
+  {
+   "owner": "UnityEngine.Texture2D",
+   "name": ".ctor",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Int32",
+    "System.Int32",
+    "UnityEngine.TextureFormat",
+    "System.Boolean"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10395a58c",
+   "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30304aaf40303aaf50302aa",
+   "metadata_index": 22632
+  },
+  {
+   "owner": "UnityEngine.Texture2D",
+   "name": "Apply",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.Boolean",
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10395c0b0",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30302aaf50301aaf40300aab6ee0090",
+   "metadata_index": 22687
+  },
+  {
+   "owner": "UnityEngine.Texture2D",
+   "name": "LoadRawTextureData",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "System.IntPtr",
+    "System.Int32"
+   ],
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10395be64",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40302aaf50301aaf30300aab6ee00b0",
+   "metadata_index": 22683
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "Find",
+   "is_static": false,
+   "return_type": "UnityEngine.Transform",
+   "parameter_types": [
+    "System.String"
+   ],
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "va": "0x103962134",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa75ee00d0a8a25639",
+   "metadata_index": 23780
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "SetParent",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Transform",
+    "System.Boolean"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_cones8.inc",
+    "android_fx6.inc"
+   ],
+   "va": "0x1039606a8",
+   "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30302aaf40301aaf50300aa",
+   "metadata_index": 23736
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_localPosition",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector3",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_diffusion.h",
+    "android_fx6.inc",
+    "android_lanes8.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103949354",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9ff0300f9e1030091bd580094e007402d",
+   "metadata_index": 23705
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_localRotation",
+   "is_static": false,
+   "return_type": "UnityEngine.Quaternion",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10395fad0",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff7f00a9e1030091d8010094e007402de20f412d",
+   "metadata_index": 23722
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_localScale",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector3",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_contact.h",
+    "android_lanes8.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x10396042c",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9ff0300f9e103009106000094e007402d",
+   "metadata_index": 23728
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_localToWorldMatrix",
+   "is_static": false,
+   "return_type": "UnityEngine.Matrix4x4",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_sifac_beams.inc"
+   ],
+   "va": "0x103949fcc",
+   "first32hex": "ff8301d1f44f04a9fd7b05a9fd430191f30308aa00e4004fe00301ade00300ad",
+   "metadata_index": 23738
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_parent",
+   "is_static": false,
+   "return_type": "UnityEngine.Transform",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_member_lighting.h",
+    "android_fx5.inc"
+   ],
+   "va": "0x10394abe4",
+   "first32hex": "94560014480040f9080800f9010802a9c0035fd6ffc300d1fd7b02a9fd830091",
+   "metadata_index": 23730
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "get_position",
+   "is_static": false,
+   "return_type": "UnityEngine.Vector3",
+   "parameter_types": [],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10395f510",
+   "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9ff0300f9e103009106000094e007402d",
+   "metadata_index": 23703
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "set_localPosition",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector3"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_cones8.inc",
+    "android_fx6.inc",
+    "android_lanes8.inc",
+    "android_panels7.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x103949404",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20b00bde1030091b0580094fd7b41a9",
+   "metadata_index": 23706
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "set_localRotation",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Quaternion"
+   ],
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "va": "0x10395fba8",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20f012de1030091c0010094fd7b41a9",
+   "metadata_index": 23723
+  },
+  {
+   "owner": "UnityEngine.Transform",
+   "name": "set_localScale",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Vector3"
+   ],
+   "used_by": [
+    "android_hand_fan.h",
+    "android_cones8.inc",
+    "android_fx6.inc",
+    "android_lanes8.inc",
+    "android_sifac_screen.inc"
+   ],
+   "va": "0x1039604d8",
+   "first32hex": "ff8300d1fd7b01a9fd430091e007002de20b00bde103009104000094fd7b41a9",
+   "metadata_index": 23729
+  },
+  {
+   "owner": "UnityEngine.UI.Graphic",
+   "name": "get_canvas",
+   "is_static": false,
+   "return_type": "UnityEngine.Canvas",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039d2320",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aaf4ea00f0888a6139e8000037086e00f0",
+   "metadata_index": 27141
+  },
+  {
+   "owner": "UnityEngine.UI.Graphic",
+   "name": "get_canvasRenderer",
+   "is_static": false,
+   "return_type": "UnityEngine.CanvasRenderer",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039d2988",
+   "first32hex": "f44fbea9fd7b01a9fd430091f30300aaf4ea00f088926139e8000037086e00f0",
+   "metadata_index": 27143
+  },
+  {
+   "owner": "UnityEngine.UI.Graphic",
+   "name": "get_color",
+   "is_static": false,
+   "return_type": "UnityEngine.Color",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039d1eac",
+   "first32hex": "0004442d020c452dc0035fd6f44fbea9fd7b01a9fd430091f30300aa00800091",
+   "metadata_index": 27126,
+   "overridden_by": [
+    "TMPro.TMP_Text"
+   ]
+  },
+  {
+   "owner": "UnityEngine.UI.RawImage",
+   "name": "get_mainTexture",
+   "is_static": false,
+   "return_type": "UnityEngine.Texture",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039f25a0",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30300aaf4e900f088866539e8000037",
+   "metadata_index": 27498
+  },
+  {
+   "owner": "UnityEngine.UI.RawImage",
+   "name": "get_texture",
+   "is_static": false,
+   "return_type": "UnityEngine.Texture",
+   "parameter_types": [],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039f272c",
+   "first32hex": "005840f9c0035fd6f657bda9f44f01a9fd7b02a9fd830091f40301aaf30300aa",
+   "metadata_index": 27499
+  },
+  {
+   "owner": "UnityEngine.UI.RawImage",
+   "name": "set_texture",
+   "is_static": false,
+   "return_type": "System.Void",
+   "parameter_types": [
+    "UnityEngine.Texture"
+   ],
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "va": "0x1039f2734",
+   "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40301aaf30300aaf5e900f0a88a6539",
+   "metadata_index": 27500
+  }
+ ],
+ "fields": [
+  {
+   "owner": "DotUnder.AssetMasterData/<GetPackNameFileSizesWithMetapack>d__11",
+   "name": "<>2__current",
+   "type": "DotUnder.AssetMasterData/PackNameFileSizeWithMetapack",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "DotUnder.AssetMasterData/PackNameFileSizeWithMetapack",
+   "offset": 24
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/Data",
+   "name": "<Head>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 24
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/Data",
+   "name": "<PackName>k__BackingField",
+   "type": "System.String",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.String",
+   "offset": 16
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/Data",
+   "name": "<Size>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 28
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/PackNameFileSizeWithMetapack",
+   "name": "<FileSize>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 24
+  },
+  {
+   "owner": "DotUnder.AssetMasterData/PackNameFileSizeWithMetapack",
+   "name": "<PackName>k__BackingField",
+   "type": "System.String",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.String",
+   "offset": 16
+  },
+  {
+   "owner": "DotUnder.StateObject",
+   "name": "<LiveMv>k__BackingField",
+   "type": "DotUnder.Structure.LiveMv",
+   "size": 8,
+   "used_by": [
+    "android_mv_contact.h"
+   ],
+   "actual_type": "DotUnder.Structure.LiveMv",
+   "offset": 176
+  },
+  {
+   "owner": "DotUnder.Structure.LiveMv",
+   "name": "<LiveMasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "android_mv_contact.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.Components.Members.MemberInfo",
+   "name": "<MasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.Components.Members.ShadowComponent",
+   "name": "shadowL",
+   "type": "UnityEngine.Transform",
+   "size": 8,
+   "used_by": [
+    "android_mv_foot.h"
+   ],
+   "actual_type": "UnityEngine.Transform",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.Components.Members.ShadowComponent",
+   "name": "shadowR",
+   "type": "UnityEngine.Transform",
+   "size": 8,
+   "used_by": [
+    "android_mv_foot.h"
+   ],
+   "actual_type": "UnityEngine.Transform",
+   "offset": 48
+  },
+  {
+   "owner": "LLAS.Components.Members.ShadowComponent",
+   "name": "toeL",
+   "type": "UnityEngine.Transform",
+   "size": 8,
+   "used_by": [
+    "android_mv_foot.h"
+   ],
+   "actual_type": "UnityEngine.Transform",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.Components.Members.ShadowComponent",
+   "name": "toeR",
+   "type": "UnityEngine.Transform",
+   "size": 8,
+   "used_by": [
+    "android_mv_foot.h"
+   ],
+   "actual_type": "UnityEngine.Transform",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviAnimation",
+   "name": "naviMember",
+   "type": "LLAS.Components.Navi.NaviMember",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviMember",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviCore",
+   "name": "naviModel",
+   "type": "LLAS.Components.Navi.NaviModel",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviModel",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviMember",
+   "name": "memberId",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 92
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviModel",
+   "name": "naviAnimation",
+   "type": "LLAS.Components.Navi.NaviAnimation",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviAnimation",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviModel",
+   "name": "naviCamera",
+   "type": "UnityEngine.Camera",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "UnityEngine.Camera",
+   "offset": 48
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviModel",
+   "name": "naviMember",
+   "type": "LLAS.Components.Navi.NaviMember",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviMember",
+   "offset": 56
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviSceneControllerAction",
+   "name": "<NaviActionState>k__BackingField",
+   "type": "LLAS.Components.Navi.NaviSceneControllerAction/NaviActionStates",
+   "size": 4,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviSceneControllerAction/NaviActionStates",
+   "offset": 60
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviSceneControllerBase",
+   "name": "naviCore",
+   "type": "LLAS.Components.Navi.NaviCore",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviCore",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.Components.Navi.NaviSceneControllerWithBarrierBase",
+   "name": "isLoadingBlock",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 68
+  },
+  {
+   "owner": "LLAS.Components.UI.AsyncImage",
+   "name": "images",
+   "type": "UnityEngine.UI.RawImage[]",
+   "size": 8,
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "actual_type": "UnityEngine.UI.RawImage[]",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.Live3dAssetMaster/Row",
+   "name": "<Id>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.Live3dAssetMaster/Row",
+   "name": "<LiveStageMasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h",
+    "android_stage_preview.inc"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.LiveMvMaster/Row",
+   "name": "<Live3dAssetMasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 28
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.LiveStageMaster/Row",
+   "name": "<Id>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.Dbapi.LiveStageMaster/Row",
+   "name": "<StageModelAssetPath>k__BackingField",
+   "type": "LLAS.DM.ValueObject.StageModelPathVO",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.StageModelPathVO",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO",
+   "name": "<Is2dOnly>k__BackingField",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 41
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO",
+   "name": "<IsMovieLive>k__BackingField",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO",
+   "name": "<LiveMasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDeckSelectDM/SelectableStageVO",
+   "name": "<IsLocked>k__BackingField",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.DM.LiveMvDeckSelectDM/SelectableStageVO",
+   "name": "<StageId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.Live3DAssetVO",
+   "name": "<MainStage>k__BackingField",
+   "type": "LLAS.DM.ValueObject.LiveStage3DAssetVO",
+   "size": 8,
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.LiveStage3DAssetVO",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.Live3DAssetVO",
+   "name": "<Members>k__BackingField",
+   "type": "LLAS.DM.ValueObject.LiveMember3DAssetVO[]",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.LiveMember3DAssetVO[]",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.Live3DAssetVO",
+   "name": "<Timeline>k__BackingField",
+   "type": "LLAS.DM.ValueObject.LiveTimelineAssetVO",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.LiveTimelineAssetVO",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+   "name": "<FormationPosition>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+   "name": "<MemberMasterId>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+   "name": "<ModelAsset>k__BackingField",
+   "type": "LLAS.DM.ValueObject.MemberModelPathVO",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.MemberModelPathVO",
+   "offset": 48
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+   "name": "<SuitId>k__BackingField",
+   "type": "System.Nullable`1<System.Int32>",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Nullable`1<System.Int32>",
+   "offset": 80
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveStage3DAssetVO",
+   "name": "<ModelAsset>k__BackingField",
+   "type": "LLAS.DM.ValueObject.StageModelPathVO",
+   "size": 8,
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.StageModelPathVO",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveStage3DAssetVO",
+   "name": "<SceneName>k__BackingField",
+   "type": "System.String",
+   "size": 8,
+   "used_by": [
+    "android_sifac_screen.inc"
+   ],
+   "actual_type": "System.String",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveTimelineAssetVO",
+   "name": "<Asset>k__BackingField",
+   "type": "LLAS.DM.ValueObject.LiveTimelinePathVO",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.LiveTimelinePathVO",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.LiveTimelinePathVO",
+   "name": "<Pavement>k__BackingField",
+   "type": "System.String",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "System.String",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.DM.ValueObject.StageModelPathVO",
+   "name": "<Pavement>k__BackingField",
+   "type": "System.String",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h",
+    "android_sifac_screen.inc"
+   ],
+   "actual_type": "System.String",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.BackgroundScene",
+   "name": "backgroundObject",
+   "type": "UnityEngine.GameObject",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "UnityEngine.GameObject",
+   "offset": 88
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.BackgroundScene",
+   "name": "backgroundTexture",
+   "type": "UnityEngine.Texture2D",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "UnityEngine.Texture2D",
+   "offset": 104
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.HomeScene",
+   "name": "navi",
+   "type": "LLAS.Components.Navi.NaviHome",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.Components.Navi.NaviHome",
+   "offset": 112
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.HomeScene",
+   "name": "naviChangeEffect",
+   "type": "LLAS.NaviChangeEffect",
+   "size": 8,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "LLAS.NaviChangeEffect",
+   "offset": 80
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.LiveMvScene",
+   "name": "isPostFinalized",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 122
+  },
+  {
+   "owner": "LLAS.Scene.EntryPoint.LiveMvScene",
+   "name": "isPreFinalized",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_costume.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 121
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "name": "commandBuffers",
+   "type": null,
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Collections.Generic.List`1<UnityEngine.Rendering.CommandBuffer>",
+   "offset": 64
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "name": "liveQualitySetting",
+   "type": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+   "offset": 56
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "<SplitScreenEffect>k__BackingField",
+   "type": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "actual_type": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "offset": 104
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "afterPostprocessingBuffer",
+   "type": "UnityEngine.RenderTexture",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "UnityEngine.RenderTexture",
+   "offset": 128
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "beforePostprocessingBuffer",
+   "type": "UnityEngine.RenderTexture",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "UnityEngine.RenderTexture",
+   "offset": 120
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "isLiveEndBlur",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 96
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+   "name": "isSkillCutinPause",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 113
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveCoreMember",
+   "name": "memberInfo",
+   "type": "LLAS.Scene.Live.LiveMemberInfo",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h",
+    "android_hand_fan.h"
+   ],
+   "actual_type": "LLAS.Scene.Live.LiveMemberInfo",
+   "offset": 136
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "<Paused>k__BackingField",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 80
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "faceTransform",
+   "type": "UnityEngine.Transform",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "UnityEngine.Transform",
+   "offset": 72
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact",
+   "name": "timelineClipDatas",
+   "type": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData[]",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData[]",
+   "offset": 56
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData",
+   "name": "<TargetType>k__BackingField",
+   "type": "LLAS.Components.Timeline.MemberGazeClip/GazingTarget",
+   "size": 4,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "LLAS.Components.Timeline.MemberGazeClip/GazingTarget",
+   "offset": 16
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData",
+   "name": "<TransitionRate>k__BackingField",
+   "type": "System.Single",
+   "size": 4,
+   "used_by": [
+    "sifac_eyes.h"
+   ],
+   "actual_type": "System.Single",
+   "offset": 20
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMusicMachine",
+   "name": "<MusicLength>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 64
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveMusicMachine",
+   "name": "isLoading",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_render.inc",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 24
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "aaLevel",
+   "type": "LLAS.Utils.MSAAUtility/MSAALevel",
+   "size": 4,
+   "used_by": [
+    "sifac_panels.h"
+   ],
+   "actual_type": "LLAS.Utils.MSAAUtility/MSAALevel",
+   "offset": 96
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "cameras",
+   "type": "UnityEngine.Camera[]",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "actual_type": "UnityEngine.Camera[]",
+   "offset": 40
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "mainCamera",
+   "type": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "size": 8,
+   "used_by": [
+    "sifac_render.inc"
+   ],
+   "actual_type": "LLAS.Scene.Live.Components.LiveCoreCamera",
+   "offset": 80
+  },
+  {
+   "owner": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+   "name": "overlayCameraAspectCorrector",
+   "type": "LLAS.Scene.Live.Components.CameraAspectCorrector",
+   "size": 8,
+   "used_by": [
+    "sifac_panels.h"
+   ],
+   "actual_type": "LLAS.Scene.Live.Components.CameraAspectCorrector",
+   "offset": 72
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirector",
+   "name": "asset",
+   "type": "LLAS.DM.ValueObject.Live3DAssetVO",
+   "size": 8,
+   "used_by": [
+    "sifac_eyes.h",
+    "sifac_costume.h",
+    "android_sifac_screen.inc"
+   ],
+   "actual_type": "LLAS.DM.ValueObject.Live3DAssetVO",
+   "offset": 120
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveDirectorBase",
+   "name": "isInitialized",
+   "type": "System.Boolean",
+   "size": 1,
+   "used_by": [
+    "sifac_costume.h",
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.Boolean",
+   "offset": 32
+  },
+  {
+   "owner": "LLAS.Scene.Live.LiveMemberInfo",
+   "name": "<FormationPosition>k__BackingField",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "sifac_eyes.h",
+    "android_hand_fan.h"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 52
+  },
+  {
+   "owner": "LLAS.Scene.LiveMusicSelect.LiveMusicSelectDifficultyInfo",
+   "name": "currentFirstLiveDifficultyId",
+   "type": "System.Int32",
+   "size": 4,
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "actual_type": "System.Int32",
+   "offset": 248
+  },
+  {
+   "owner": "LLAS.Scene.LiveMusicSelect.LiveMusicSelectDifficultyInfo",
+   "name": "stageBg",
+   "type": "LLAS.Components.UI.AsyncImage",
+   "size": 8,
+   "used_by": [
+    "android_stage_preview.inc"
+   ],
+   "actual_type": "LLAS.Components.UI.AsyncImage",
+   "offset": 80
+  },
+  {
+   "owner": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+   "name": "liveMvDeckSelectVO",
+   "type": "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO",
+   "offset": 152
+  },
+  {
+   "owner": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+   "name": "playButton",
+   "type": "LLAS.Components.UI.ProductButton",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "LLAS.Components.UI.ProductButton",
+   "offset": 64
+  },
+  {
+   "owner": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+   "name": "selectedStage",
+   "type": "LLAS.DM.LiveMvDeckSelectDM/SelectableStageVO",
+   "size": 8,
+   "used_by": [
+    "sifac_stage_choice.h"
+   ],
+   "actual_type": "LLAS.DM.LiveMvDeckSelectDM/SelectableStageVO",
+   "offset": 120
+  },
+  {
+   "owner": "UnityEngine.Rendering.CommandBuffer",
+   "name": "m_Ptr",
+   "type": "System.IntPtr",
+   "size": 8,
+   "used_by": [
+    "android_mv_source_diffusion.h"
+   ],
+   "actual_type": "System.IntPtr",
+   "offset": 16
+  }
+ ],
+ "classes": {
+  "DotUnder.AssetMasterData": {
+   "raw_type_va": "0x104889110",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "DotUnder.AssetMasterData/<GetPackNameFileSizesWithMetapack>d__11": {
+   "raw_type_va": "0x1048891b0",
+   "value_size": null,
+   "instance_size": 72
+  },
+  "DotUnder.AssetMasterData/Data": {
+   "raw_type_va": "0x104838410",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "DotUnder.AssetMasterData/PackNameFileSizeWithMetapack": {
+   "raw_type_va": "0x1047d2e00",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "DotUnder.LocalStorage": {
+   "raw_type_va": "0x104888ac0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "DotUnder.State": {
+   "raw_type_va": "0x104889000",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "DotUnder.StateObject": {
+   "raw_type_va": "0x104889020",
+   "value_size": null,
+   "instance_size": 848
+  },
+  "DotUnder.Structure.LiveMv": {
+   "raw_type_va": "0x1047f8520",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "LLAS.AssetLoader.PackageManager": {
+   "raw_type_va": "0x104838d00",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.Components.Members.BodyPartManager": {
+   "raw_type_va": "0x1047f9c00",
+   "value_size": null,
+   "instance_size": 160
+  },
+  "LLAS.Components.Members.CommonCoreMember": {
+   "raw_type_va": "0x1047ee550",
+   "value_size": null,
+   "instance_size": 96
+  },
+  "LLAS.Components.Members.MemberInfo": {
+   "raw_type_va": "0x1047ee670",
+   "value_size": null,
+   "instance_size": 56
+  },
+  "LLAS.Components.Members.ShadowComponent": {
+   "raw_type_va": "0x1047fb7e0",
+   "value_size": null,
+   "instance_size": 96
+  },
+  "LLAS.Components.Navi.NaviAnimation": {
+   "raw_type_va": "0x1048737d0",
+   "value_size": null,
+   "instance_size": 80
+  },
+  "LLAS.Components.Navi.NaviCore": {
+   "raw_type_va": "0x10486ccd0",
+   "value_size": null,
+   "instance_size": 88
+  },
+  "LLAS.Components.Navi.NaviMember": {
+   "raw_type_va": "0x1047f9ea0",
+   "value_size": null,
+   "instance_size": 152
+  },
+  "LLAS.Components.Navi.NaviModel": {
+   "raw_type_va": "0x104873970",
+   "value_size": null,
+   "instance_size": 96
+  },
+  "LLAS.Components.Navi.NaviSceneControllerAction": {
+   "raw_type_va": "0x104873be0",
+   "value_size": null,
+   "instance_size": 64
+  },
+  "LLAS.Components.Navi.NaviSceneControllerBase": {
+   "raw_type_va": "0x10486cc80",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "LLAS.Components.Navi.NaviSceneControllerWithBarrierBase": {
+   "raw_type_va": "0x1047f9ee0",
+   "value_size": null,
+   "instance_size": 72
+  },
+  "LLAS.Components.SkillCutin.SkillCutinCamera": {
+   "raw_type_va": "0x1047fb680",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "LLAS.Components.UI.AsyncImage": {
+   "raw_type_va": "0x1047cf400",
+   "value_size": null,
+   "instance_size": 80
+  },
+  "LLAS.DM.Dbapi.Cache": {
+   "raw_type_va": "0x1048558a0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.Dbapi.Live3dAssetMaster": {
+   "raw_type_va": "0x104850fa0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.Dbapi.Live3dAssetMaster/Row": {
+   "raw_type_va": "0x1047e44c0",
+   "value_size": null,
+   "instance_size": 72
+  },
+  "LLAS.DM.Dbapi.LiveMvMaster": {
+   "raw_type_va": "0x1048516e0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.Dbapi.LiveMvMaster/Row": {
+   "raw_type_va": "0x1047dbbc0",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "LLAS.DM.Dbapi.LiveStageMaster": {
+   "raw_type_va": "0x104851d60",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.Dbapi.LiveStageMaster/Row": {
+   "raw_type_va": "0x1047e49c0",
+   "value_size": null,
+   "instance_size": 64
+  },
+  "LLAS.DM.LiveMvDM": {
+   "raw_type_va": "0x104840850",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.LiveMvDeckSelectDM/LiveMvDeckSelectVO": {
+   "raw_type_va": "0x104840660",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "LLAS.DM.LiveMvDeckSelectDM/SelectableStageVO": {
+   "raw_type_va": "0x1047dbb90",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "LLAS.DM.NaviDM": {
+   "raw_type_va": "0x104842c70",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "LLAS.DM.NaviDM/NaviMemberVO": {
+   "raw_type_va": "0x1048416d0",
+   "value_size": null,
+   "instance_size": 104
+  },
+  "LLAS.DM.ValueObject.Live3DAssetVO": {
+   "raw_type_va": "0x10483f210",
+   "value_size": null,
+   "instance_size": 56
+  },
+  "LLAS.DM.ValueObject.LiveMember3DAssetVO": {
+   "raw_type_va": "0x1047d1340",
+   "value_size": null,
+   "instance_size": 104
+  },
+  "LLAS.DM.ValueObject.LiveQualitySettingVO": {
+   "raw_type_va": "0x10483f9f0",
+   "value_size": null,
+   "instance_size": 56
+  },
+  "LLAS.DM.ValueObject.LiveStage3DAssetVO": {
+   "raw_type_va": "0x1048478a0",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "LLAS.DM.ValueObject.LiveTimelineAssetVO": {
+   "raw_type_va": "0x104847840",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "LLAS.DM.ValueObject.LiveTimelinePathVO": {
+   "raw_type_va": "0x104838a40",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "LLAS.DM.ValueObject.MemberModelPathVO": {
+   "raw_type_va": "0x104838b60",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "LLAS.DM.ValueObject.StageModelPathVO": {
+   "raw_type_va": "0x104839580",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "LLAS.LoadingManager": {
+   "raw_type_va": "0x1047d1360",
+   "value_size": null,
+   "instance_size": 56
+  },
+  "LLAS.PopupManager": {
+   "raw_type_va": "0x1047faca0",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "LLAS.Scene.EntryPoint.BackgroundScene": {
+   "raw_type_va": "0x1047fb000",
+   "value_size": null,
+   "instance_size": 120
+  },
+  "LLAS.Scene.EntryPoint.HomeScene": {
+   "raw_type_va": "0x1047fb0a0",
+   "value_size": null,
+   "instance_size": 136
+  },
+  "LLAS.Scene.EntryPoint.LiveMvScene": {
+   "raw_type_va": "0x10486b560",
+   "value_size": null,
+   "instance_size": 136
+  },
+  "LLAS.Scene.Live.Components.CameraAspectCorrector": {
+   "raw_type_va": "0x1047fb650",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "LLAS.Scene.Live.Components.LiveCoreCamera": {
+   "raw_type_va": "0x1047ee7f0",
+   "value_size": null,
+   "instance_size": 80
+  },
+  "LLAS.Scene.Live.Components.LiveCoreCameraManager": {
+   "raw_type_va": "0x10486ef60",
+   "value_size": null,
+   "instance_size": 160
+  },
+  "LLAS.Scene.Live.Components.LiveCoreMember": {
+   "raw_type_va": "0x1047ee520",
+   "value_size": null,
+   "instance_size": 168
+  },
+  "LLAS.Scene.Live.Components.LiveCoreMemberManager": {
+   "raw_type_va": "0x1047eede0",
+   "value_size": null,
+   "instance_size": 184
+  },
+  "LLAS.Scene.Live.Components.LiveCoreStage": {
+   "raw_type_va": "0x1047ee690",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "LLAS.Scene.Live.Components.LiveCoreStageManager": {
+   "raw_type_va": "0x10486efa0",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "LLAS.Scene.Live.Components.LiveMemberEyeContact": {
+   "raw_type_va": "0x1047fb890",
+   "value_size": null,
+   "instance_size": 88
+  },
+  "LLAS.Scene.Live.Components.LiveMemberEyeContact/TimelineClipData": {
+   "raw_type_va": "0x1047efef0",
+   "value_size": null,
+   "instance_size": 40
+  },
+  "LLAS.Scene.Live.Components.LiveMemberPropBase": {
+   "raw_type_va": "0x1048727f0",
+   "value_size": null,
+   "instance_size": 80
+  },
+  "LLAS.Scene.Live.Components.LiveMusicMachine": {
+   "raw_type_va": "0x1047e7170",
+   "value_size": null,
+   "instance_size": 136
+  },
+  "LLAS.Scene.Live.Components.LivePropBasic": {
+   "raw_type_va": "0x1047eeff0",
+   "value_size": null,
+   "instance_size": 72
+  },
+  "LLAS.Scene.Live.Components.LiveSplitScreenEffect": {
+   "raw_type_va": "0x1047ef240",
+   "value_size": null,
+   "instance_size": 104
+  },
+  "LLAS.Scene.Live.LiveDirector": {
+   "raw_type_va": "0x10486f000",
+   "value_size": null,
+   "instance_size": 168
+  },
+  "LLAS.Scene.Live.LiveDirectorBase": {
+   "raw_type_va": "0x10486f130",
+   "value_size": null,
+   "instance_size": 120
+  },
+  "LLAS.Scene.Live.LiveMemberInfo": {
+   "raw_type_va": "0x1047ee640",
+   "value_size": null,
+   "instance_size": 72
+  },
+  "LLAS.Scene.LiveMusicSelect.LiveMusicSelectDifficultyInfo": {
+   "raw_type_va": "0x10485c970",
+   "value_size": null,
+   "instance_size": 272
+  },
+  "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot": {
+   "raw_type_va": "0x10485c650",
+   "value_size": null,
+   "instance_size": 168
+  },
+  "LLAS.SceneManager": {
+   "raw_type_va": "0x1047cf850",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "System.Array": {
+   "raw_type_va": "0x1047c6a90",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "System.Byte": {
+   "raw_type_va": "0x1047c57c0",
+   "value_size": 1,
+   "instance_size": 17
+  },
+  "System.Int32": {
+   "raw_type_va": "0x1047c5d70",
+   "value_size": 4,
+   "instance_size": 20
+  },
+  "System.Object": {
+   "raw_type_va": "0x1047c54a0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "System.Runtime.InteropServices.Marshal": {
+   "raw_type_va": "0x10480b720",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "System.Runtime.Serialization.FormatterServices": {
+   "raw_type_va": "0x1048089d0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "UnityEngine.AssetBundle": {
+   "raw_type_va": "0x1047d1b70",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.AssetBundleCreateRequest": {
+   "raw_type_va": "0x1047d2ba0",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "UnityEngine.AssetBundleRequest": {
+   "raw_type_va": "0x1047d2b70",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "UnityEngine.AsyncOperation": {
+   "raw_type_va": "0x1047ca1c0",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "UnityEngine.Behaviour": {
+   "raw_type_va": "0x1047ca3b0",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Camera": {
+   "raw_type_va": "0x1047ca350",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.CanvasRenderer": {
+   "raw_type_va": "0x1047f6330",
+   "value_size": null,
+   "instance_size": 32
+  },
+  "UnityEngine.Component": {
+   "raw_type_va": "0x1047ca3e0",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.GameObject": {
+   "raw_type_va": "0x1047ca670",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Graphics": {
+   "raw_type_va": "0x10481b8d0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "UnityEngine.ImageConversion": {
+   "raw_type_va": "0x104820d20",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "UnityEngine.Material": {
+   "raw_type_va": "0x1047ca860",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Mesh": {
+   "raw_type_va": "0x1047cba80",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.MeshFilter": {
+   "raw_type_va": "0x1047f6ea0",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.MeshRenderer": {
+   "raw_type_va": "0x1047efc10",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Object": {
+   "raw_type_va": "0x1047ca410",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Playables.PlayableDirector": {
+   "raw_type_va": "0x1047cb700",
+   "value_size": null,
+   "instance_size": 48
+  },
+  "UnityEngine.RenderTexture": {
+   "raw_type_va": "0x1047ce150",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Renderer": {
+   "raw_type_va": "0x1047e8100",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Rendering.CommandBuffer": {
+   "raw_type_va": "0x1047ca550",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Rendering.RenderTargetIdentifier": {
+   "raw_type_va": "0x1047ca960",
+   "value_size": 40,
+   "instance_size": 56
+  },
+  "UnityEngine.Shader": {
+   "raw_type_va": "0x1047d2eb0",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.SkinnedMeshRenderer": {
+   "raw_type_va": "0x1047efc60",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.SystemInfo": {
+   "raw_type_va": "0x10481dba0",
+   "value_size": null,
+   "instance_size": 16
+  },
+  "UnityEngine.Texture": {
+   "raw_type_va": "0x1047caed0",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Texture2D": {
+   "raw_type_va": "0x1047cae30",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.Transform": {
+   "raw_type_va": "0x1047ca980",
+   "value_size": null,
+   "instance_size": 24
+  },
+  "UnityEngine.UI.Graphic": {
+   "raw_type_va": "0x1047cccd0",
+   "value_size": null,
+   "instance_size": 128
+  },
+  "UnityEngine.UI.RawImage": {
+   "raw_type_va": "0x1047d1b20",
+   "value_size": null,
+   "instance_size": 200
+  },
+  "UnityEngine.Vector2": {
+   "raw_type_va": "0x1047caa90",
+   "value_size": 8,
+   "instance_size": 24
+  },
+  "UnityEngine.Vector3": {
+   "raw_type_va": "0x1047ca4a0",
+   "value_size": 12,
+   "instance_size": 28
+  },
+  "UnityEngine.Vector4": {
+   "raw_type_va": "0x1047ca7d0",
+   "value_size": 16,
+   "instance_size": 32
+  }
+ },
+ "missing": [
+  {
+   "owner": "UnityEngine.SystemInfo",
+   "name": "get_usesReversedZBuffer",
+   "is_static": true,
+   "return_type": "System.Boolean",
+   "parameter_types": [],
+   "used_by": [
+    "android_mv_source_dof.h"
+   ],
+   "error": "Expected one UnityEngine.SystemInfo.get_usesReversedZBuffer([])"
+  }
+ ],
+ "list": {
+  "items": 16,
+  "size": 24
+ },
+ "sampler": {
+  "va": "0x100935ac8",
+  "first32hex": "083c40b91f01016b41000054c0035fd6013c00b9080040f9015940f920001fd6",
+  "cached_ptr": 16,
+  "filter_offset": 56,
+  "aniso_offset": 60,
+  "bias_offset": 64,
+  "wrap_offset": 68
+ }
+}

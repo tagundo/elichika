@@ -101,7 +101,7 @@ def prepare_neutral_fixture(root, manifest_path, source_cdn, *, cache_enabled=Fa
     if completed.returncode != 0 or "FINISHED" not in completed.stdout or HINT not in completed.stdout:
         raise AssertionError("The real neutral costume installer did not finish: " + completed.stdout + completed.stderr)
     fixture.assert_preserved()
-    fixture.verify(6, fields, files, {"android"})
+    fixture.verify(6, fields, files)
     if package.read_bytes() != package_before:
         raise AssertionError("The actual installer modified the source ZIP.")
     if config_path.read_bytes() != config_bytes or config_path.stat().st_mtime_ns != config_mtime:

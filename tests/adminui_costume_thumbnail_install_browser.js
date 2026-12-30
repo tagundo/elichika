@@ -18,10 +18,14 @@ repo,root,evidence=map(Path,sys.argv[1:4]);source=sys.argv[4]
 sys.path[:0]=[str(repo),str(repo/'modtools'),str(repo/'tests')]
 from test_added_content_cdn_protocol import prepare_neutral_fixture
 import test_costume_private_faces as existing
+from test_sifac_ios_pack import unityfs
 from sifas_asset_crypto import crypt_section
 baseline=prepare_neutral_fixture(root,root/'baseline.json',source)
 library=root/'library';packs=root/'packs'
 fixture=existing.PrivateFaceInstallerTests();fixture.root,fixture.library,fixture.packs=root,library,packs
+# A model with something to draw. Nobody can convert it, so it is installed for Android.
+triangle=unityfs({'CAB-'+'1'*32:(repo/'modtools/tests/fixtures/viewer_textured_triangle.unity').read_bytes()})
+existing.platform_fixture=lambda platform:triangle
 package,fields,files=fixture.archive('neutralhq',6,face=False,costume_id=900000002)
 source_zip_hash=hashlib.sha256(package.read_bytes()).hexdigest()
 config_before=(root/'config.json').read_bytes()

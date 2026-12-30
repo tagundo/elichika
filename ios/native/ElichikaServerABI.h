@@ -10,6 +10,7 @@ __attribute__((visibility("default"))) char *ElichikaServerStart(char *optionsJS
 __attribute__((visibility("default"))) char *ElichikaServerStatus(void);
 __attribute__((visibility("default"))) char *ElichikaServerStop(void);
 __attribute__((visibility("default"))) char *ElichikaServerCommand(char *commandJSON);
+__attribute__((visibility("default"))) char *ElichikaServerFormation(int jp, int live, int slot, int stage, int expected);
 __attribute__((visibility("default"))) void ElichikaServerFree(char *response);
 #ifdef __cplusplus
 }

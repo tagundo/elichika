@@ -33,8 +33,8 @@ func ResultLesson(session *userdata.Session) response.LessonResultResponse {
 		if affected != 1 {
 			log.Panic("first lesson skill guide could not update its existing pending result")
 		}
-		log.Printf("INFO: first lesson skill guide compatibility: legacy result user=%d skill=%d position=%d",
-			session.UserId, skill.PassiveSkillId, skill.Position)
+		log.Printf("INFO: first lesson skill guide compatibility: legacy result skill=%d position=%d",
+			skill.PassiveSkillId, skill.Position)
 	}
 
 	resp.UserModelDiff = &session.UserModel

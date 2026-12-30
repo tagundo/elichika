@@ -38,6 +38,7 @@ from adminui import addon_files as upload, serverctl
 from adminui.jobs import JobManager
 from adminui.server import Handler, ThreadingHTTPServer
 from adminui.tools import installers, mv_timeline, registry
+import unity_bundle_fixture
 
 
 def _zip(text):
@@ -53,12 +54,11 @@ TOOLS = {
     "install_live": ("live", "song.zip"),
     "install_card": ("card", "card.zip"),
     "install_tower": ("tower", "tower.zip"),
-    "install_camera": ("camera", "camera.zip"),
     "install_db": ("db", "patch.sql"),
     "install_mv_timeline_pack": ("mvpack", "timeline.sifasmv"),
     "install_mv_song_pack": ("mvsong", "song.sifasmv"),
 }
-LEGACY = ("costume", "live", "card", "tower", "camera", "db")
+LEGACY = ("costume", "live", "card", "tower", "db")
 RENAME_NOREPLACE = 1
 SAVE_FAILED = "The chosen file could not be saved in the add-on drop folder."
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -86,6 +86,8 @@ addon_files.store_upload("costume", "dress.zip", Stalls(), 64 * 1024 * 1024)
 
 
 def body(key, text="uploaded"):
+    if key == "costume":  # it is prepared for both games before the installer gets it
+        return unity_bundle_fixture.costume_zip({"body.unity": unity_bundle_fixture.model(text)}, costume_file="body.unity", chara_id=1)
     return f"-- {text}\n".encode() if key == "db" else _zip(f"{key} {text}")
 
 

@@ -332,6 +332,7 @@ func packPath(file string) string {
 //  3. static/<file> — a legacy source. Flat pack/metapack files found here are migrated into the
 //     cache; nested paths (the generated masterdata <version>/... files) are served from static/
 //     as-is and never moved.
+//  4. the folders of earlier add-on installers (earlierInstallFolders), migrated in the same way.
 //
 // When the file isn't found, it returns the canonical path (where it would be downloaded) and false.
 func localPath(file string) (string, bool) {
@@ -345,20 +346,52 @@ func localPath(file string) (string, bool) {
 			return p, true
 		}
 	}
-	staticPath := config.StaticDataPath + file
-	if (cacheDir() != config.StaticDataPath) && regularPackFile(staticPath) {
+	sources := []string{config.StaticDataPath + file}
+	if !strings.Contains(file, "/") {
+		for _, folder := range earlierInstallFolders() {
+			sources = append(sources, folder+file)
+		}
+	}
+	for _, source := range sources {
+		if source == canonical || !regularPackFile(source) {
+			continue
+		}
 		if !strings.Contains(file, "/") {
 			// legacy pack file placed in static/ by an older setup: move it into the cache.
-			if err := moveToCache(staticPath, canonical); err == nil {
-				log.Printf("migrated pack from static into cache: %s\n", file)
+			if err := moveToCache(source, canonical); err == nil {
+				log.Printf("migrated pack into cache: %s\n", source)
 				return canonical, true
 			} else {
-				log.Printf("failed to migrate %s from static (serving from static): %v\n", file, err)
+				log.Printf("failed to migrate %s (serving it from there): %v\n", source, err)
 			}
 		}
-		return staticPath, true
+		return source, true
 	}
 	return canonical, false
+}
+
+// earlierInstallFolders hold the only copy of songs and cards (static/assets/) and of tower pictures
+// (encrypted_data/) that were installed before the installers wrote to the pack folder. With a pack
+// folder of its own - the apps and Termux - the server never found them there.
+func earlierInstallFolders() []string {
+	return []string{config.StaticDataPath + "assets/", config.DataPath("encrypted_data/files/files/pkg0") + "/"}
+}
+
+// catalogSize is the size the game's catalogs give for a pack or metapack; 0 when they do not name the file.
+func catalogSize(file string) int64 {
+	if meta := assetdata.Metapack[file]; meta != nil {
+		return int64(meta.FileSize)
+	}
+	if pack := assetdata.Pack[file]; pack != nil {
+		return int64(pack.FileSize)
+	}
+	return 0
+}
+
+// errOtherSize is a download that is not the file the catalogs describe, such as the login page of a
+// hotel network that answers every address with status 200. Stored, it would be served for ever.
+func errOtherSize(file string, got, want int64) error {
+	return fmt.Errorf("the source CDN sent %d bytes for %s instead of %d; nothing was stored", got, file, want)
 }
 
 // ensureLocalFile returns a local filesystem path to the given whole pack/metapack file, downloading
@@ -471,6 +504,11 @@ func downloadFromURLProgressWithContext(ctx context.Context, url, dest string, p
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %d for %s", res.StatusCode, url)
 	}
+	name := filepath.Base(dest)
+	want := catalogSize(name)
+	if want > 0 && res.ContentLength >= 0 && res.ContentLength != want {
+		return errOtherSize(name, res.ContentLength, want)
+	}
 
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -496,6 +534,10 @@ func downloadFromURLProgressWithContext(ctx context.Context, url, dest string, p
 	if written == 0 || (res.ContentLength >= 0 && written != res.ContentLength) {
 		os.Remove(tmpName)
 		return fmt.Errorf("incomplete download for %s (%d of %d bytes)", url, written, res.ContentLength)
+	}
+	if want > 0 && written != want {
+		os.Remove(tmpName)
+		return errOtherSize(name, written, want)
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
 		os.Remove(tmpName)

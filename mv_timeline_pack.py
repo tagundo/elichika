@@ -27,18 +27,20 @@ A reader only reads the manifest and the files it names, so a reader that does n
 ignores it; this one reads it as ``editor`` (unknown keys ignored) for the install's check.
 
 Legacy layout: a pack with an Android timeline also carries ``livetimeline.txt`` and
-``<target>android.unity`` for the legacy "Replace Live Camera Timeline" tool
-(camera_live_timeline_replacer.py). That tool registers this ONE Android file for both platforms
-and both regions, cannot be undone except from a database backup, and is only written when the
-txt can name a complete stage. This module ignores those two files when it reads a pack.
+``<target>android.unity`` for the "Replace Live Camera Timeline" tool of earlier Elichika versions.
+That tool registered this ONE Android file for both platforms and both regions and could not be
+undone except from a database backup. The layout is only written when the txt can name a complete
+stage. This module ignores those two files when it reads a pack.
 
 Reading is safe: a size and entry limit, only the known entry names (no paths, no duplicates, no
 encrypted entries), JSON only (never exec or eval), sha256 and size checks, and every platform file
 must be UnityFS. ``read_legacy_livetimeline_zip`` reads an old livetimeline zip with
-``live_install_core.parse_modinstall_txt`` (literals only, no code runs) into the same shape.
+``live_install_core.parse_modinstall_txt`` (literals only, no code runs) into the same shape, and
+``inside`` finds the zips in a zip of several.
 
 ``install_pack`` installs through ``mv_studio_stock`` (validated against the source's TRUE stock,
-backed up, restorable with ``restore_mv_timeline``), per region and platform.
+backed up, restorable with ``restore_mv_timeline``), per region and platform. Legacy camera ZIPs transfer edits onto native templates
+without copying platform-specific resources. MV Studio packs can request a missing platform via ``unity_platforms.fit``.
 """
 
 from contextlib import nullcontext
@@ -56,6 +58,8 @@ import zlib
 
 import mv_studio_native_assets as native
 import mv_studio_stock as stock
+from addon_zip import OLD_FOLDER
+from unity_platforms import CannotFit, fit, platform_of
 
 FORMAT = "elichika-mv-timeline-pack"
 VERSION = 1
@@ -75,6 +79,7 @@ PARTIAL_STAGE = True
 
 MAX_PACK_BYTES = 3 * native.MAX_TIMELINE_BYTES + 4 * 1024 * 1024
 MAX_ENTRIES = 16
+MAX_INSIDE = 256  # the zips in a zip of several
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_TXT_BYTES = 64 * 1024
 MAX_EDITOR_BYTES = 4 * 1024
@@ -89,10 +94,17 @@ BAD_TIMELINE = "A timeline in the MV timeline pack is damaged or is not a UnityF
 NO_TIMELINE = "The MV timeline pack has no timeline."
 NEWER = "This MV timeline pack needs a newer Elichika."
 LEGACY_INVALID = "The live timeline zip has no readable livetimeline.txt or timeline file."
+LEGACY_FILE = "Check live_timeline_file in the TXT. It must name one existing file in the ZIP."
+LEGACY_TARGET = "Check live_timeline_num in the TXT. Enter a positive 3D MV slot ID."
+LEGACY_STAGE = "The stage settings in the timeline TXT are invalid. Check the stage and quality IDs."
+LEGACY_MULTIPLE = "The ZIP contains multiple timeline settings. Put each timeline in a separate ZIP."
 CHOOSE_REGION = "Choose GL, JP or both."
 CHOOSE_TARGET = "Choose the 3D MV slot to install into."
 SOURCE_MISSING = "The pack's source MV is not in this region's game data."
 WARN_MISSING_PLATFORM = "This platform has no timeline in the pack and plays the source MV's original timeline."
+WARN_DIFFERENT = "The Android and the iOS timeline in this pack are different. Both were installed as they are."
+NOT_MV_STUDIO = ("This timeline was not made with MV Studio, so only its structure was checked, not its values. "
+                 "Restore MV timeline puts the original back.")
 WARN_STAGE = ("The stage is not applied. The timeline's stage-bound tracks (stage effects, stage lights) address "
               "objects of the source MV's stage, which this slot's stage may not have: they may not play or may "
               "show errors.")
@@ -106,14 +118,10 @@ CONSENT_NEEDED = ("Nothing was installed yet: this server could not check the pa
                   "anyway to install it as it is, or Cancel.")
 CHECK_FAILED = "The pack's timeline values could not be checked."
 WARN_UNCHECKED = "Installed without checking the timeline values (you chose Install anyway)."
-# A missing platform the conversion cannot make (``convert`` raised CannotConvert) is a question too.
-CANNOT_CONVERT = ("Not converted: the pack's timeline holds data this server's MV Studio tools cannot convert, "
-                  "possibly from a newer MV Studio. With Install anyway this platform plays the source MV's original "
-                  "timeline, as with \"Convert a missing platform's timeline\" turned off.")
-WARN_NOT_CONVERTED = "Not converted (you chose Install anyway): this platform plays the source MV's original timeline."
-MESSAGES = (INVALID, TOO_LARGE, BAD_ENTRY, BAD_TIMELINE, NO_TIMELINE, NEWER, LEGACY_INVALID, CHOOSE_REGION,
+MESSAGES = (WARN_DIFFERENT, NOT_MV_STUDIO, INVALID, TOO_LARGE, BAD_ENTRY, BAD_TIMELINE, NO_TIMELINE, NEWER, LEGACY_INVALID,
+            LEGACY_FILE, LEGACY_TARGET, LEGACY_STAGE, LEGACY_MULTIPLE, CHOOSE_REGION,
             CHOOSE_TARGET, SOURCE_MISSING, ORIGINAL_UNAVAILABLE, ORIGINAL_DOWNLOAD, CONSENT_NEEDED, CHECK_FAILED,
-            WARN_UNCHECKED, CANNOT_CONVERT, WARN_NOT_CONVERTED)
+            WARN_UNCHECKED)
 
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 # What zipfile raises for a damaged or crafted zip besides BadZipFile: an entry whose "version needed to
@@ -127,27 +135,15 @@ _LEGACY_UNITY = re.compile(r"[0-9]{1,10}(android|ios)?\.unity\Z", re.IGNORECASE)
 
 
 class UncheckedValues(ValueError):
-    """install_pack's answer when the editor check could not confirm a timeline, or a missing platform
-    could not be converted, and the caller did not consent (``accept_unchecked``): nothing was written.
-    ``items`` [{"platform", "text"}] say why, one per such timeline or platform; ``code`` is
-    UNCHECKED_VALUES. Installing it then needs ``accept_unchecked=True``."""
+    """install_pack's answer when the editor check could not confirm a timeline and the caller did not
+    consent (``accept_unchecked``): nothing was written. ``items`` [{"platform", "text"}] say why, one per
+    such timeline; ``code`` is UNCHECKED_VALUES. Installing it then needs ``accept_unchecked=True``."""
 
     code = UNCHECKED_VALUES
 
     def __init__(self, items):
         super().__init__(CONSENT_NEEDED)
         self.items = [dict(item) for item in items]
-
-
-class CannotConvert(ValueError):
-    """What ``convert`` raises when the pack's timeline holds content the conversion cannot write
-    (modtools' ConversionError: a value or a track layout its export does not write, as in a pack from
-    a newer MV Studio). install_pack does not refuse the pack for it: once the caller consents, that
-    platform is left out and plays the source MV's original timeline. ``labels`` names the tracks."""
-
-    def __init__(self, message, labels=()):
-        super().__init__(message)
-        self.labels = [str(label) for label in labels]
 
 
 # ---------------------------------------------------------------- small checks
@@ -315,18 +311,21 @@ def _safe_name(name):
             and ":" not in name and not any(unicodedata.category(char).startswith("C") for char in name))
 
 
-def _entries(data):
-    """{name: ZipInfo} of a zip whose every entry is a plain, unique, unencrypted file name."""
+def _entries(data, *, folders=False, limit=MAX_ENTRIES):
+    """{name: ZipInfo} of a zip whose every entry is a plain, unique, unencrypted file name. ``folders``: old zips
+    can have some, and the hidden files a Mac adds. Nothing is unpacked, so a name is only a key."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except ZIP_ERRORS:
         raise ValueError(INVALID) from None
-    infos = archive.infolist()
-    if len(infos) > MAX_ENTRIES:
+    infos = [info for info in archive.infolist() if not folders or not (
+        info.is_dir() or info.filename.startswith("__MACOSX/") or info.filename.rpartition("/")[2].startswith("._"))]
+    if len(infos) > limit:
         raise ValueError(TOO_LARGE)
     entries, total = {}, 0
     for info in infos:
-        if info.is_dir() or not _safe_name(info.filename) or info.filename in entries:
+        parts = info.filename.split("/") if folders else [info.filename]
+        if info.is_dir() or not all(map(_safe_name, parts)) or info.filename in entries:
             raise ValueError(BAD_ENTRY)
         if info.flag_bits & 0x1:
             raise ValueError(BAD_ENTRY)
@@ -417,6 +416,13 @@ def read_pack(pack):
     return {"manifest": manifest, "timelines": timelines, "legacy": False, "editor": editor}
 
 
+def _legacy_number(value):
+    # Older installers passed decimal strings straight to SQLite. Keep the modern manifest strict.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value.strip()):
+        return int(value.strip())
+    return value
+
+
 def _legacy_stage(values):
     """The stage fields an old livetimeline.txt sets. An empty or missing value keeps the target's original
     (the legacy tool wrote its empty defaults, which the game cannot load)."""
@@ -425,13 +431,13 @@ def _legacy_stage(values):
         value = values.get(name)
         if value is None or value == "":
             continue
-        stage[name] = value
+        stage[name] = _legacy_number(value) if name in ("live_stage_master_id", "quality_setitng_set_id") else value
     if not stage:
         return None
     try:
         return stock._stage_input(stage)
     except ValueError:
-        raise ValueError(LEGACY_INVALID) from None
+        raise ValueError(LEGACY_STAGE) from None
 
 
 def read_legacy_livetimeline_zip(pack):
@@ -440,30 +446,50 @@ def read_legacy_livetimeline_zip(pack):
     The txt is parsed for literal assignments only (live_install_core.parse_modinstall_txt); nothing
     in it runs. ``live_timeline_num`` is the target asset, ``timeline`` the stock key whose dependency
     rows the legacy tool copied (returned as ``legacyTimelineKey``, used to find the source MV). The
-    legacy file is one bundle for both platforms: it is taken as the iOS timeline when its name says
-    ios, else as the Android one (installing validates the platform)."""
+    zip names no platform: the header of its file says which game it is for."""
     from live_install_core import parse_modinstall_txt
 
     data = _bytes(pack)
-    archive, entries = _entries(data)
+    archive, entries = _entries(data, folders=True)
     with archive:
-        texts = [name for name in entries if name.lower().endswith(".txt")]
-        if len(texts) != 1:
+        values, folder = {}, ""
+        for name, info in entries.items():
+            if not name.lower().endswith(".txt"):
+                continue
+            raw_text = _read_entry(archive, info, MAX_TXT_BYTES)
+            # Unrelated readmes can be in a different encoding. Never combine two install records.
+            if name.rsplit("/", 1)[-1].lower() != LEGACY_TXT and b"live_timeline_file" not in raw_text:
+                continue
+            try:
+                record = parse_modinstall_txt(raw_text.decode("utf-8-sig"))
+            except (UnicodeError, MemoryError, RecursionError):
+                raise ValueError(LEGACY_INVALID) from None
+            if "live_timeline_file" not in record:
+                continue
+            if values:
+                raise ValueError(LEGACY_MULTIPLE)
+            values = record
+            folder = name.removesuffix(name.rsplit("/", 1)[-1])
+        if not values:
             raise ValueError(LEGACY_INVALID)
-        try:
-            text = _read_entry(archive, entries[texts[0]], MAX_TXT_BYTES).decode("utf-8-sig")
-        except UnicodeError:
-            raise ValueError(LEGACY_INVALID) from None
-        try:
-            values = parse_modinstall_txt(text)
-        except (MemoryError, RecursionError):  # a crafted txt can overflow the literal parser
-            raise ValueError(LEGACY_INVALID) from None
-        file_name, target = values.get("live_timeline_file"), values.get("live_timeline_num")
-        if not isinstance(file_name, str) or file_name not in entries or not _positive(target):
-            raise ValueError(LEGACY_INVALID)
+        target = _legacy_number(values.get("live_timeline_num"))
+        if not _positive(target):
+            raise ValueError(LEGACY_TARGET)
+        file_name = values["live_timeline_file"]
+        if not isinstance(file_name, str):
+            raise ValueError(LEGACY_FILE)
+        file_name = file_name.replace("\\", "/").removeprefix("./")
+        # Only ZIP member keys. No filesystem lookup or basename guessing.
+        if not all(_safe_name(part) for part in file_name.split("/")):
+            raise ValueError(LEGACY_FILE)
+        relative = file_name.removeprefix(OLD_FOLDER)
+        candidates = {file_name, relative, folder + relative}.intersection(entries)
+        if len(candidates) != 1:
+            raise ValueError(LEGACY_FILE)
+        file_name = candidates.pop()
         raw = _timeline(_read_entry(archive, entries[file_name], native.MAX_TIMELINE_BYTES))
     key = values.get("timeline")
-    platform = "ios" if "ios" in file_name.lower() else "android"
+    platform = platform_of(raw) or ("ios" if "ios" in file_name.lower() else "android")
     manifest = {"format": FORMAT, "version": VERSION, "name": file_name, "note": "", "created": None, "song": None,
                 "source": None, "target": {"assetId": target}, "stage": _legacy_stage(values),
                 "platforms": {platform: {"file": file_name, "sha256": hashlib.sha256(raw).hexdigest(),
@@ -475,9 +501,20 @@ def read_legacy_livetimeline_zip(pack):
 def read_any(pack):
     """read_pack for a pack with a manifest, read_legacy_livetimeline_zip for an old livetimeline zip."""
     data = _bytes(pack)
-    archive, entries = _entries(data)
+    archive, entries = _entries(data, folders=True)
     archive.close()
     return read_pack(data) if MANIFEST in entries else read_legacy_livetimeline_zip(data)
+
+
+def inside(pack):
+    """[(name, bytes)] of the zips in a zip of several old zips or packs; [] for a pack or an old zip itself."""
+    data = _bytes(pack)
+    archive, entries = _entries(data, folders=True, limit=MAX_INSIDE)
+    with archive:
+        if MANIFEST in entries or any(name.lower().endswith((".txt", ".unity")) for name in entries):
+            return []
+        return [(name.rpartition("/")[2], _read_entry(archive, info, native.MAX_TIMELINE_BYTES))
+                for name, info in entries.items() if name.lower().endswith((".zip", EXTENSION))]
 
 
 # ---------------------------------------------------------------- install
@@ -489,7 +526,53 @@ def _regions(value):
     return regions
 
 
-def _source_asset(repo_root, region, pack, target):
+def _names(raw):
+    """(the name of the file inside a timeline, which an edit keeps, and the number of its song), as far as they are there."""
+    from unity_platforms import _errors, _open
+
+    try:
+        file, = _open(raw).files()
+        song = next(filter(None, (re.search(rb"so(\d{4})_", file.body(path)[:256]) for path in file.of(142))), None)  # AssetBundle
+    except _errors():
+        return None, None
+    return file.name, song and int(song[1])
+
+
+def _by_content(repo_root, region, timelines, first, target, fetch, log):
+    """The 3D MV whose original an old zip's timeline was made from. Its text can name none, or the slot it is for: the old
+    tool did not check. The MVs of one song share its number, so a few originals are enough to tell."""
+    import mv_studio_manage as manage
+
+    platform, raw = sorted(timelines.items())[0]
+    wanted, song = _names(raw)
+    if wanted is None:
+        return first
+    with manage._read_master(repo_root, region, catalogs=False) as database:
+        known = {row[0] for row in database.execute("SELECT id FROM m_live_3d_asset")}
+    candidates = [asset for asset in dict.fromkeys((first, target, *sorted(known))) if asset in known and (
+        asset in (first, target) or song is not None and asset // 100 == 10000 + song)]
+    missing = []
+    for asset in candidates:
+        try:
+            originals = stock.local_originals(repo_root, region=region, asset_id=asset)
+        except ValueError:
+            continue
+        if any(_names(original)[0] == wanted for original in originals.values()):
+            return asset
+        if not originals:
+            missing.append(asset)
+    for asset in missing if fetch is not None else ():
+        try:
+            original = fetch(region, asset, platform)
+        except Exception as error:  # noqa: BLE001 - the provider's own refusal or a network error
+            log(f"[{region}] {error}")
+            continue
+        if original is not None and _names(original)[0] == wanted:
+            return asset
+    return first
+
+
+def _source_asset(repo_root, region, pack, target, fetch=None, log=lambda message: None):
     """The asset id whose TRUE stock the pack's timelines were made from, in this region."""
     import mv_studio_manage as manage
 
@@ -503,7 +586,7 @@ def _source_asset(repo_root, region, pack, target):
                 raise  # e.g. incomplete databases: their own message
             raise ValueError(SOURCE_MISSING) from None
         return source
-    key = manifest.get("legacyTimelineKey")
+    key, first = manifest.get("legacyTimelineKey"), target
     if key:
         with manage._read_master(repo_root, region, catalogs=False) as database:
             rows = [row[0] for row in database.execute("SELECT id FROM m_live_3d_asset WHERE timeline=? ORDER BY id",
@@ -512,14 +595,15 @@ def _source_asset(repo_root, region, pack, target):
                 rows += [row[0] for row in database.execute(
                     f"SELECT asset_id FROM {stock.TABLE} WHERE stock_key=? ORDER BY asset_id", (key,))]
         if rows:
-            return target if target in rows else rows[0]
-    return target
+            first = target if target in rows else rows[0]
+    return _by_content(repo_root, region, pack["timelines"], first, target, fetch, log)
 
 
-def plan_install(repo_root, pack, *, regions, target_asset_id=None, apply_stage=True, convert=None):
+def plan_install(repo_root, pack, *, regions, target_asset_id=None, apply_stage=True, originals=None, log=None):
     """What install_pack would do, without writing: per region {region, assetId, sourceAssetId,
-    timelineKey, platforms {platform: pack|convert|missing}, stage (applied fields or None),
-    stageWarning, usage, current}. Raises the first refusal (unknown source or target)."""
+    timelineKey, platforms {platform: pack|convert}, stage (applied fields or None),
+    stageWarning, usage, current}. Raises the first refusal (unknown source or target). ``originals``
+    is install_pack's: the source of an old zip is found by its content."""
     if not isinstance(pack, dict):
         pack = read_any(pack)
     manifest = pack["manifest"]
@@ -530,17 +614,31 @@ def plan_install(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
         raise ValueError(CHOOSE_TARGET)
     plans = []
     for region in _regions(regions):
-        source = _source_asset(repo_root, region, pack, target)
+        source = _source_asset(repo_root, region, pack, target, originals, log or (lambda message: None))
         current = stock.describe_mv_timeline(repo_root, region=region, asset_id=target)
         stage = manifest["stage"] if apply_stage else None
-        platforms = {platform: "pack" if platform in pack["timelines"] else
-                     "convert" if convert is not None else "missing" for platform in PLATFORMS}
+        platforms = {platform: "pack" if platform in pack["timelines"] else "convert" for platform in PLATFORMS}
         cross = source != target
         plans.append({"region": region, "assetId": target, "sourceAssetId": source, "crossSlot": cross,
                       "timelineKey": current["timelineKey"], "platforms": platforms, "stage": stage,
                       "stageWarning": cross and stage is None, "usage": current["usage"], "current": current})
     return {"name": manifest["name"], "song": manifest.get("song"), "legacy": pack.get("legacy", False),
             "packStage": manifest["stage"], "regions": plans}
+
+
+def download_original(repo_root, region, asset_id, platform):
+    """install_pack's ``originals`` for a server without the asset editing tools: the 3D MV's TRUE stock timeline
+    from this device or the download server, or None."""
+    import mv_studio_manage as manage
+    from unity_platforms import _pack
+
+    name = f"asset_{native.PLATFORMS[platform][0]}_{manage.REGIONS[region][0]}"
+    with manage._read_master(repo_root, region) as database:
+        key = stock._true_stock_key(database, asset_id)[1]
+        row = database.execute(f"SELECT pack_name,head,size,key1,key2 FROM {name}.live_timeline WHERE asset_path=?",
+                               (key,)).fetchone()
+    return row and _pack(Path(repo_root).resolve(), manage._regional_root(repo_root, region) / (name + ".db"), tuple(row),
+                         True, platform_of)
 
 
 def _fetch_original(fetch, region, source, platform, log):
@@ -591,9 +689,187 @@ def _check_values(check, pack, region, source, log):
     return items
 
 
-def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=True, convert=None, backup=True,
+def _with_targets(timelines):
+    """A timeline without a target platform, as some tools save it, gets the one it is meant for."""
+    result = {}
+    for platform, raw in timelines.items():
+        result[platform] = raw
+        if platform_of(raw) is None and _names(raw)[0] is not None:
+            try:
+                result[platform] = native.timeline_bytes(fit(raw, platform)[0])
+            except CannotFit:
+                pass  # the validation says what is wrong with it
+    return result
+
+
+def _different(timelines):
+    """The names of what differs between the two timelines of a pack, or None when they are one timeline."""
+    from unity_platforms import _errors, _open, _string, same_content
+
+    if len(timelines) < 2:
+        return None
+    try:
+        android, ios = fit(timelines["android"], "ios")[0], timelines["ios"]
+        if same_content(android, ios):
+            return None
+        names, files = [], [list(_open(data).files()) for data in (android, ios)]
+        for one, two in zip(*files):
+            for path in sorted(one.objects.keys() | two.objects.keys()):
+                if path in one.objects and path in two.objects and one.body(path) == two.body(path):
+                    continue
+                file = one if path in one.objects else two
+                try:
+                    body, fields = file.fields(path)
+                    names.append(_string(body, fields["m_Name"]))
+                except _errors():
+                    pass
+        return list(dict.fromkeys(name for name in names if name))
+    except (CannotFit, *_errors()):
+        return None  # the validation says what is wrong with them
+
+
+PENLIGHT_REPAIR = "Repaired a truncated legacy penlight clip from the complete clip on the same track."
+
+
+def _legacy_penlight(raw, log):
+    """Repair only the identified truncated two-clip aud_01 record, never an arbitrary
+    parse failure. Its second clip stops 88 bytes before the track version. The first
+    clip has the complete suffix, identical to the stock track's serialization.
+    The rebuilt payload still has to pass the normal stock validation before use.
+    """
+    import unity_platforms as unity
+
+    try:
+        bundle = unity._open(raw)
+        files = list(bundle.files())
+    except unity._errors():
+        return raw  # The regular reader reports invalid bundles.
+    if len(files) != 1:
+        return raw
+    file = files[0]
+    for key, entry in file.objects.items():
+        if entry[1] != 560 or file.kind(key) != 114:
+            continue
+        body = file.body(key)
+        if hashlib.sha256(body).hexdigest() != "2564fe6bd3d140040d213220fa181c614e73b8c223bb406021caa3ff279d2210":
+            continue
+        fixed = body[:-4] + body[304:392] + body[-4:]
+        edits, size = unity.packs.file_edits(file, {key: fixed}, file.platform)
+        parts = unity.packs.rebuild(bundle, edits, {file.index: size} if size else {}, fast=True)
+        repaired = native.timeline_bytes(b"".join(bundle.source.read(*part) if isinstance(part, tuple)
+                                                  else part for part in parts))
+        log(PENLIGHT_REPAIR)
+        return repaired
+    return raw
+
+
+CAMERA_FALLBACK = "Camera conversion failed. Only the original platform was updated."
+CAMERA_MISMATCH = "The base timelines do not have matching editable objects."
+CAMERA_UNAVAILABLE = "The target platform’s original timeline is unavailable."
+CAMERA_INVALID = "The converted camera did not pass the original MV checks."
+
+
+def _transfer_camera(raw, original, target):
+    """Port only edited AnimationClip and MonoBehaviour objects. Do not transplant
+    shaders, textures, streaming resources or platform-specific bundle headers."""
+    import unity_platforms as unity
+
+    source_bundle, base_bundle, target_bundle = (unity._open(data) for data in (raw, original, target))
+    source, = source_bundle.files()
+    base, = base_bundle.files()
+    dest, = target_bundle.files()
+    if not (source.name == base.name == dest.name and source.objects.keys() == base.objects.keys() == dest.objects.keys()):
+        raise ValueError(CAMERA_MISMATCH)
+    patches = {}
+    for key in source.objects:
+        if source.body(key) == base.body(key):
+            continue
+        if (source.kind(key) not in (74, 114) or source.kind(key) != base.kind(key)
+                or source.kind(key) != dest.kind(key) or base.body(key) != dest.body(key)):
+            raise ValueError(CAMERA_MISMATCH)
+        patches[key] = source.body(key)
+    if not patches:
+        return target
+    edits, size = unity.packs.file_edits(dest, patches, dest.platform)
+    parts = unity.packs.rebuild(target_bundle, edits, {dest.index: size} if size else {}, fast=True)
+    result = native.timeline_bytes(b"".join(target_bundle.source.read(*part) if isinstance(part, tuple)
+                                            else part for part in parts))
+    check, = unity._open(result).files()
+    if (check.platform != dest.platform or check.objects.keys() != dest.objects.keys()
+            or any(check.body(key) != (patches[key] if key in patches else dest.body(key)) for key in dest.objects)):
+        raise ValueError(CAMERA_INVALID)
+    return result
+
+
+def _legacy_other(root, item, timelines, fetched, fetch, log, warnings):
+    """The source has passed validation. Only conversion and destination checks are optional.
+    Database writes, cancellation and source validation stay outside this fallback."""
+    import unity_platforms as unity
+
+    region, target, source = item["region"], item["assetId"], item["sourceAssetId"]
+    origin, = timelines
+    other = unity.other(origin)
+    source_id = source if source != target else None
+    reason = CAMERA_UNAVAILABLE
+    try:
+        originals = stock.local_originals(root, region=region, asset_id=source)
+        originals.update(fetched)
+        verified = dict(fetched)
+        for name in (origin, other):
+            if name in originals:
+                continue
+            try:
+                data = _fetch_original(fetch, region, source, name, log)
+            except ValueError:
+                # Mirror the stock validator only for platform-neutral bundles.
+                # Never pass a synthesized twin as a catalogued original.
+                twin = originals.get(unity.other(name))
+                if not twin:
+                    raise
+                file, = unity._open(twin).files()
+                if any(file.kind(key) in (28, 48) for key in file.objects):
+                    raise
+                data = native._from_other_game(bytes(twin), name)
+                if not data:
+                    raise
+            else:
+                verified[name] = data
+            originals[name] = data
+        reason = CAMERA_MISMATCH
+        converted = _transfer_camera(timelines[origin], originals[origin], originals[other])
+        reason = CAMERA_INVALID
+        stock.validate_mv_timelines(root, region=region, asset_id=target, timelines={other: converted},
+                                    originals=verified or None, source_asset_id=source_id, stage=item["stage"])
+    except (CannotFit, *unity._errors()):
+        current = item["current"]
+        if current["platforms"][other] == "custom" and (current.get("source") or {}).get("assetId", target) == source:
+            timelines[other] = stock.KEEP
+        warnings.append({"region": region, "code": "missing-platform", "platform": other,
+                         "text": CAMERA_FALLBACK, "reason": reason})
+        return [], [other]
+    timelines[other] = converted
+    fetched.update(verified)
+    return [other], []
+
+
+def _made(provided, log):
+    """({platform: timeline}, {platform: why not}) of the platforms the pack has no timeline for."""
+    made, problems = {}, {}
+    for platform in PLATFORMS:
+        if platform not in provided:
+            origin = next(iter(sorted(provided)))
+            log(f"Making the {platform} timeline from the {origin} one")
+            try:
+                made[platform] = native.timeline_bytes(fit(provided[origin], platform)[0])
+            except CannotFit as error:
+                problems[platform] = error
+                log(str(error))
+    return made, problems
+
+
+def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=True, backup=True,
                  log=print, around_writes=None, stage_tracks=None, originals=None, check=None,
-                 accept_unchecked=False):
+                 accept_unchecked=False, backed_up_regions=None):
     """Install an MV timeline pack (a read_pack/read_legacy_livetimeline_zip result, bytes or a path).
 
     Per region of ``regions`` ("gl", "jp" or both): the target slot (``target_asset_id``, default the
@@ -602,23 +878,20 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
     must exist in that region). ``apply_stage`` (default True) applies the pack's stage; False puts
     the target's original stage back.
 
-    A platform the pack has no timeline for is converted with ``convert`` when given, else it plays
-    the source MV's original timeline (or the target's own stock, for a pack made from the target)
-    and is listed in ``missing``. The convert contract (modtools webtools/core/mv_timeline_platform.py
-    ``convert_timeline``): ``convert(src_bytes, src_platform, dst_platform, region, asset_id) -> bytes``
-    returns the plaintext UnityFS timeline for ``dst_platform`` made from ``src_bytes`` (the
-    ``src_platform`` timeline), using the stock timeline of 3D MV ``asset_id`` (the SOURCE asset) on
-    ``dst_platform`` as its template, or raises ValueError with a user-facing message. Its result is
-    validated like any payload. CannotConvert (content the conversion cannot write) is not a refusal:
-    that platform is left out (listed in ``missing``) and asked about like an unchecked timeline
-    (CANNOT_CONVERT); with ``accept_unchecked=True`` it plays the source MV's original timeline.
+    Legacy cameras are validated first. Edits are transferred to the other platform's own
+    stock template when possible. Only the supplied platform is installed if that conversion
+    is unavailable, keeping a compatible existing edit on the other one. For MV Studio packs, a platform
+    the pack has no timeline for gets the pack's other one with another target platform
+    (``unity_platforms.fit``, which compares every object of the result with the given file). No original is
+    needed for it. If that is not possible, it plays the source MV's original timeline (or the target's
+    own stock, for a pack made from the target) and is listed in ``missing``, with a warning that says why.
 
     Payloads are validated against the source MV's TRUE stock timeline of each region (GL and JP
-    keep the same timeline in different packs). When that stock pack is not on this server,
-    ``originals(region, source_asset_id, platform) -> bytes | None`` supplies it (modtools'
-    ``mv_timeline_platform.template(..., download=True)``: the same original a conversion uses as
-    its template); without a provider, or when it gives nothing, the install is refused with
-    ORIGINAL_UNAVAILABLE or ORIGINAL_DOWNLOAD. The fetched bytes go to the write as well.
+    keep the same timeline in different packs). The original of one game is enough for both. When
+    neither is on this server, ``originals(region, source_asset_id, platform) -> bytes | None`` supplies
+    it (modtools' ``mv_timeline_platform.template(..., download=True)``); without a provider, or when it
+    gives nothing, the install is refused with ORIGINAL_UNAVAILABLE or ORIGINAL_DOWNLOAD. The fetched
+    bytes go to the write as well.
 
     The validation checks structure (the timeline is the source MV's, with its objects, tracks and
     clips) and is the only gate: a refusal stops the install. ``check(raw, platform, region,
@@ -627,9 +900,8 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
     pack's exporter record or None) also looks at content: it returns None when a timeline is
     exactly what this server's MV Studio writes for its own parsed content, else the reason (a pack
     made by a newer MV Studio, data changed elsewhere, or a check that could not run). It runs on
-    every timeline the pack carries, in the first region, after every region validated; an old
-    livetimeline zip is checked the same way against the source asset its timeline key names
-    (``_source_asset``; the target itself when the key names none, as its validation does). A timeline it could not confirm is never refused: without
+    every timeline the pack carries, in the first region, after every region validated, but not on those of an
+    old livetimeline zip, which no MV Studio wrote (a line in the log says so). A timeline it could not confirm is never refused: without
     ``accept_unchecked=True`` the install raises UncheckedValues (code UNCHECKED_VALUES, nothing
     written) so the caller can ask the user; with it, the install goes on and lists each one as an
     unchecked-values warning.
@@ -640,8 +912,8 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
     (optional ``callable(bytes) -> int``) counts a timeline's stage-bound tracks for the warning.
     Returns {regions: [{region, assetId, sourceAssetId, converted, missing, stageApplied, result}],
     warnings: [{region, code, text, ...}], stageBoundTracks: int | None}; codes: missing-platform
-    (+platform), stage-not-applied (+stageBoundTracks), shared-asset (+usage), unchecked-values
-    (+platform, reason), not-converted (+platform), store (the store's own clean-up warnings)."""
+    (+platform, note: unity_platforms' reason), different-timelines (+names), stage-not-applied (+stageBoundTracks), shared-asset (+usage), unchecked-values
+    (+platform, reason), store (the store's own clean-up warnings)."""
     import database_maintenance
 
     if not isinstance(pack, dict):
@@ -650,9 +922,21 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
         raise ValueError(CHOOSE_TARGET)
     log = log or (lambda message: None)
     plan = plan_install(repo_root, pack, regions=regions, target_asset_id=target_asset_id, apply_stage=apply_stage,
-                        convert=convert)
-    provided = pack["timelines"]
-    jobs, warnings, not_converted = [], [], {}
+                        originals=originals, log=log)
+    provided = _with_targets(pack["timelines"])
+    if pack.get("legacy"):
+        provided = {key: _legacy_penlight(raw, log) for key, raw in provided.items()}
+        made, problems = {}, {}
+    else:
+        made, problems = _made(provided, log)
+    pack = dict(pack, timelines=provided)
+    jobs, warnings = [], []
+    different = _different(provided)
+    if different is not None:
+        warnings.append({"region": plan["regions"][0]["region"], "code": "different-timelines", "names": different, "text": WARN_DIFFERENT})
+    if check is not None and pack.get("legacy"):
+        log(NOT_MV_STUDIO)
+        check = None  # its values were never what an MV Studio writes
     tracks = None
     if stage_tracks is not None:
         try:
@@ -661,26 +945,9 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
             tracks = None
     for item in plan["regions"]:
         region, target, source = item["region"], item["assetId"], item["sourceAssetId"]
-        timelines, converted, missing = dict(provided), [], []
-        for platform in PLATFORMS:
-            if platform in timelines:
-                continue
-            if convert is not None:
-                origin = next(iter(sorted(provided)))
-                log(f"[{region}] Converting the {origin} timeline for {platform}")
-                try:
-                    timelines[platform] = native.timeline_bytes(convert(provided[origin], origin, platform, region,
-                                                                        source))
-                except CannotConvert as error:  # a question, not a refusal: the platform is left out
-                    log(f"[{region}] {error}" + (" " + ", ".join(error.labels) if error.labels else ""))
-                    missing.append(platform)
-                    not_converted.setdefault(platform, []).append(region)
-                    continue
-                converted.append(platform)
-            else:
-                missing.append(platform)
-                warnings.append({"region": region, "code": "missing-platform", "platform": platform,
-                                 "text": WARN_MISSING_PLATFORM})
+        timelines = {**provided, **made}
+        warnings.extend({"region": region, "code": "missing-platform", "platform": platform,
+                         "text": WARN_MISSING_PLATFORM, "note": error.note} for platform, error in problems.items())
         if item["stageWarning"]:
             warnings.append({"region": region, "code": "stage-not-applied", "stageBoundTracks": tracks,
                              "text": WARN_STAGE})
@@ -689,26 +956,30 @@ def install_pack(repo_root, pack, *, regions, target_asset_id=None, apply_stage=
         source_id, stage = (source if source != target else None), item["stage"]
         log(f"[{region}] Checking the timelines against the original MV {source}")
         fetched = _validate_region(repo_root, region, target, source, source_id, timelines, stage, originals, log)
-        jobs.append((item, timelines, converted, missing, source_id, stage, fetched))
+        converted, missing = sorted(made), sorted(problems)
+        if pack.get("legacy") and len(provided) == 1:
+            converted, missing = _legacy_other(repo_root, item, timelines, fetched, originals, log, warnings)
+        jobs.append((item, timelines, source_id, stage, fetched, converted, missing))
     first = plan["regions"][0]
     unchecked = _check_values(check, pack, first["region"], first["sourceAssetId"], log) if check is not None else []
-    asked = unchecked + [{"platform": platform, "text": CANNOT_CONVERT} for platform in sorted(not_converted)]
-    if asked and not accept_unchecked:
-        raise UncheckedValues(asked)
+    if unchecked and not accept_unchecked:
+        raise UncheckedValues(unchecked)
     warnings.extend({"region": first["region"], "code": "unchecked-values", "platform": item["platform"],
                      "reason": item["text"], "text": WARN_UNCHECKED} for item in unchecked)
-    warnings.extend({"region": region, "code": "not-converted", "platform": platform, "text": WARN_NOT_CONVERTED}
-                    for platform, regions_left_out in sorted(not_converted.items()) for region in regions_left_out)
     results = []
     with (around_writes() if around_writes is not None else nullcontext()):
         with database_maintenance.guard(repo_root):
-            for item, timelines, converted, missing, source_id, stage, fetched in jobs:
+            for item, timelines, source_id, stage, fetched, converted, missing in jobs:
                 region, target = item["region"], item["assetId"]
                 log(f"[{region}] Installing into 3D MV {target}")
                 try:
                     result = stock.apply_mv_timeline(
                         repo_root, region=region, asset_id=target, timelines=timelines, expected_key=item["timelineKey"],
-                        originals=fetched or None, backup=backup, log=log, source_asset_id=source_id, stage=stage)
+                        originals=fetched or None, log=log, source_asset_id=source_id, stage=stage,
+                        backup=backup and (backed_up_regions is None or region not in backed_up_regions))
+                    # No-op slots do not create a snapshot. The first real write must still take one.
+                    if backed_up_regions is not None and result.get("backup"):
+                        backed_up_regions.add(region)
                 except BaseException:
                     if results:
                         log("Installed before the failure: " + ", ".join(entry["region"] for entry in results))

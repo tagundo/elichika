@@ -146,6 +146,9 @@ func downloadMissingFilesWithTimeout(ctx context.Context, workers int, names map
 			continue
 		}
 		if _, ok := localPath(name); !ok {
+			if strings.HasPrefix(name, "mvstudio_") {
+				continue // an installed MV; no CDN has it, its installer repairs it
+			}
 			todo = append(todo, name)
 		}
 	}

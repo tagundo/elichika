@@ -10,10 +10,11 @@ import (
 
 func FetchDailyTheater(session *userdata.Session, id generic.Nullable[int32]) (*response.FetchDailyTheaterResponse, *response.RecoverableExceptionResponse) {
 	if !id.HasValue {
-		id.Value = session.Gamedata.LastestDailyTheaterId
+		id.Value = getTodayDailyTheaterId(session)
 	}
 	dailyTheater, exist := session.Gamedata.DailyTheater[id.Value]
 	if exist {
+		markDailyTheaterAsRead(session, dailyTheater.DailyTheaterId)
 		return &response.FetchDailyTheaterResponse{
 			DailyTheaterDetail: client.DailyTheaterDetail{
 				DailyTheaterId: dailyTheater.DailyTheaterId,

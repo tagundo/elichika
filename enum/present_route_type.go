@@ -33,7 +33,7 @@ const (
 	PresentRouteTypeStoryMember                       int32 = 0x0000001e // handled
 	PresentRouteTypeSubscriptionDailyReward           int32 = 0x0000001f // unused for now
 	PresentRouteTypeSubscriptionContinueReward        int32 = 0x00000020 // unused for now
-	PresentRouteTypeStoryLinkage                      int32 = 0x00000021 // unused for now
+	PresentRouteTypeStoryLinkage                      int32 = 0x00000021 // handled
 	PresentRouteTypeStoryLinkageAddtional             int32 = 0x00000022 // unused for now
 	PresentRouteTypeExternalMovieReward               int32 = 0x00000023 // unused for now
 	PresentRouteTypeMemberGuildSupportReward          int32 = 0x00000024 // handled

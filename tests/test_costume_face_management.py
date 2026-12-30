@@ -8,22 +8,34 @@ from contextlib import closing
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 import zipfile
 
 import UnityPy
+from UnityPy.helpers.Tpk import get_typetree_node
+from UnityPy.helpers.UnityVersion import UnityVersion
 from PIL import Image
 
+import addon_store
+from adminui.tools import costume_clone as adapter
 import costume_clone
 import costume_face_installer as installer
+import costume_installed
 import costume_management as management
+import costume_prepare
 import costume_scene_installer as publisher
 from sifas_asset_crypto import crypt_section
+import sifac_ios_pack as packs
 import test_costume_clone as clone_fixture
 from test_costume_clone import _bundle, fixture_bundle
+import test_costume_clone_batch as clone_batch
+import unity_platforms
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +78,19 @@ def native_face(platform, member):
     return _bundle(entries + [(MOUTH_CAB, env.file.save())])
 
 
+def with_trees(raw):
+    """The same bundle with type trees, as costumes have them: it can be converted."""
+    env = UnityPy.load(raw)
+    for asset in env.assets:
+        asset._enable_type_tree = True
+        for kind in asset.types:
+            kind.node = get_typetree_node(kind.class_id, UnityVersion.from_str(clone_fixture.VERSION))
+            for index, node in enumerate(kind.node.traverse()):
+                node.m_TypeFlags, node.m_Index = int(node.m_Type in ('Array', 'TypelessData')), index
+        asset.mark_changed()
+    return env.file.save()
+
+
 def unity_facts(raw):
     """Read actual runtime identities and serialized mask/texture payloads."""
     env = UnityPy.load(raw)
@@ -89,10 +114,13 @@ def unity_facts(raw):
     return result
 
 
-class FaceManagementTests(unittest.TestCase):
+class FaceServer(unittest.TestCase):
     def setUp(self):
         self.fx = clone_fixture.CloneIntegrationTests('test_default_clone_preserves_independent_rina_view')
         self.fx.setUp(); self.addCleanup(self.fx.doCleanups)
+        # The made-up face has a shader for no game, so these costumes stay in one. Nothing is downloaded.
+        self.addCleanup(patch.stopall)
+        patch('unity_platforms.originals', lambda root: lambda data, target: None).start()
         self.root, self.packs = self.fx.root, self.fx.packs
         # Complete real schemas without replacing the clone fixture's stock rows.
         for region in ('gl', 'jp'):
@@ -132,6 +160,25 @@ class FaceManagementTests(unittest.TestCase):
         self.baseline = {path: rows(path) for path in self.root.rglob('*.db')}
         self.stock = {path: path.read_bytes() for path in self.packs.iterdir()}
 
+    def delete(self, receipt):
+        plan = management.plan_delete(receipt['install_id'], self.root)
+        self.assertTrue(plan['deletable'], plan['blocked_reasons'])
+        with patch.object(management, 'assert_server_stopped'):
+            management.delete_install(receipt['install_id'], root=self.root, expected_token=plan['review_token'], log=lambda _: None)
+        self.assertEqual(json.loads((self.root / '.costume-management/receipts' / (receipt['install_id'] + '.json')).read_text())['state'], 'deleted')
+        return plan
+
+    def assert_stock_preserved(self):
+        for path, raw in self.stock.items(): self.assertEqual(path.read_bytes(), raw, str(path))
+        for path, tables in self.baseline.items():
+            current = rows(path)
+            for table, original in tables.items():
+                for row in original:
+                    if table == 'm_asset_package' and row[0] == 'main': continue
+                    self.assertIn(row, current[table], (str(path), table, row))
+
+
+class FaceManagementTests(FaceServer):
     def archive(self, member=201, native='android', thumbnail=False, body_member=None):
         platform = 13 if native == 'android' else 9
         prefix = 'v' + 'a' * 16 + 'role'
@@ -242,23 +289,6 @@ class FaceManagementTests(unittest.TestCase):
         self.assertTrue(closure[roots[-1]]['facts']['dependencies'] & closure[mouth[0]]['facts']['runtime'])
         return closure, mouth[0]
 
-    def delete(self, receipt):
-        plan = management.plan_delete(receipt['install_id'], self.root)
-        self.assertTrue(plan['deletable'], plan['blocked_reasons'])
-        with patch.object(management, 'assert_server_stopped'):
-            management.delete_install(receipt['install_id'], root=self.root, expected_token=plan['review_token'], log=lambda _: None)
-        self.assertEqual(json.loads((self.root / '.costume-management/receipts' / (receipt['install_id'] + '.json')).read_text())['state'], 'deleted')
-        return plan
-
-    def assert_stock_preserved(self):
-        for path, raw in self.stock.items(): self.assertEqual(path.read_bytes(), raw, str(path))
-        for path, tables in self.baseline.items():
-            current = rows(path)
-            for table, original in tables.items():
-                for row in original:
-                    if table == 'm_asset_package' and row[0] == 'main': continue
-                    self.assertIn(row, current[table], (str(path), table, row))
-
     def lifecycle(self, member, native, original_first, reinstall=False, body_member=None):
         path, fields, payloads = self.archive(member, native, body_member=body_member)
         if body_member is not None:
@@ -287,8 +317,8 @@ class FaceManagementTests(unittest.TestCase):
         self.assertEqual(producer_facts['meshes'], installed_facts['meshes'])
         before_duplicate = {path: digest(path.read_bytes()) for path in self.root.rglob('*.db')}
         before_files = {path: digest(path.read_bytes()) for path in self.packs.iterdir()}
-        with self.assertRaisesRegex(ValueError, 'already installed'):
-            installer.install_package(path, root=self.root, do_backup=False, log=lambda _: None)
+        again = installer.install_package(path, root=self.root, do_backup=False, log=lambda _: None)
+        self.assertEqual((again['installed'], again['suit_id'], again['notes'][0]['kind']), (False, suit, 'known'))
         self.assertEqual(before_duplicate, {path: digest(path.read_bytes()) for path in self.root.rglob('*.db')})
         self.assertEqual(before_files, {path: digest(path.read_bytes()) for path in self.packs.iterdir()})
         clone = costume_clone.clone_costume(member, suit, 101, do_backup=False, log=lambda _: None)
@@ -476,6 +506,246 @@ class FaceManagementTests(unittest.TestCase):
             installer.install_package(legacy, root=self.root, do_backup=False, log=lambda _: None)
         self.assertFalse((self.root / '.costume-management/receipts').exists())
         self.assert_stock_preserved()
+
+
+class BothGamesTests(FaceServer):
+    """A ZIP with a private face for one game: the costume works in both, and its record knows both versions."""
+
+    BODY, FACE = ('v' + 'b' * 16 + f'role{number}.unity' for number in (1, 2))
+
+    def setUp(self):
+        super().setUp()
+        self.files = {self.BODY: with_trees(fixture_bundle(13, 'body', cab=BODY_CAB, bundle_name='private_body', model_dependency=(FACE_CAB, 'private_face'))),
+                      self.FACE: with_trees(fixture_bundle(13, 'face', cab=FACE_CAB, bundle_name='private_face'))}
+        self.path = self.root / 'one-game.zip'
+        self.zip(self.files)
+
+    def zip(self, files, **more):
+        package = installer._modules()[1]
+        fields = dict.fromkeys(package._SUPPORTED_CONFIG, '') | dict(
+            costume_file=self.BODY, costume_facedynamic_file=self.FACE, chara_id=201, chara_id_append=None,
+            id_costume=None, id_trade_product=None, costume_name_en='Dress') | more
+        with zipfile.ZipFile(self.path, 'w') as archive:
+            archive.writestr('modinstall.txt', ''.join(f'{key} = {value!r}\n' for key, value in fields.items()))
+            for name, raw in files.items():
+                archive.writestr(name, raw)
+
+    def record(self):
+        path, = (self.root / '.costume-management/receipts').glob('*.json')
+        return json.loads(path.read_text())
+
+    def add(self):
+        return installer.install_package(self.path, root=self.root, do_backup=False, log=lambda _: None)
+
+    def assert_works_in(self, *games):
+        """The body and its private face, for each game, under names of this costume alone."""
+        receipt = self.record()
+        self.assertEqual(receipt['source']['native_platforms'], sorted(games))
+        for region, languages in publisher.REGION_LANGUAGES.items():
+            body, face = self.fx.primary(region, receipt['suit_ids'][0]), receipt['source']['private_model_paths']['face']
+            for path in [self.root / f'assets/db/{region}/asset_{game[0]}_{language}.db' for language in languages for game in games]:
+                files = {}
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertTrue(db.execute('SELECT 1 FROM member_model_dependency WHERE asset_path=? AND dependency=?', (body, face)).fetchone())
+                    for model in (body, face):
+                        pack, = db.execute('SELECT pack_name FROM member_model WHERE asset_path=?', (model,)).fetchone()
+                        raw = bytes(packs.crypt((self.packs / pack).read_bytes()))
+                        self.assertEqual(unity_platforms.platform_of(raw)[0], path.name[6])
+                        files[model], = packs.Bundle(packs.Source(io.BytesIO(raw))).files()
+                self.assertIn(files[face].name.lower(), files[body].externals[1].lower())
+                self.assertNotIn(FACE_CAB.lower(), files[body].externals[1].lower())
+        return receipt
+
+    def assert_removed_without_a_trace(self):
+        self.delete(self.record())
+        self.assertEqual({path for path in self.packs.iterdir() if path.is_file()}, set(self.stock))
+        for path, tables in self.baseline.items():
+            current = rows(path)
+            for table, original in tables.items():
+                self.assertEqual(len(current[table]), len(original), (str(path), table))
+        self.assert_stock_preserved()
+
+    def test_one_game_becomes_two(self):
+        result = self.add()
+        self.assertEqual([note['kind'] for note in result['notes']], ['finished', 'made'])
+        receipt = self.assert_works_in('android', 'ios')
+        self.assertEqual(Path(receipt['source']['archive_path']).read_bytes(), self.path.read_bytes())  # the user's ZIP as it was
+        self.assertEqual(receipt['source']['package_sha256'], digest(self.path.read_bytes()))
+        self.assertEqual(self.add()['notes'], [{'kind': 'installed', 'name': 'Dress'}])
+        self.assert_removed_without_a_trace()
+
+    def test_a_damaged_record_does_not_block_other_costumes(self):
+        self.one_game_first()
+        noted = self.root / '.costume-management' / management.VERSIONS
+        for text in ('{', '{"install_id": "' + '0' * 32 + '"}'):
+            noted.write_text(text)
+            management.finish_versions(self.root)
+            self.assertFalse(noted.exists())
+
+    def one_game_first(self):
+        """As earlier installers did it, and as it still is when there is no space."""
+        with patch.object(costume_prepare.Session, 'room', return_value=0):
+            result = self.add()
+        self.assertEqual([note['kind'] for note in result['notes']], ['space', 'home'])
+        return self.assert_works_in('android')
+
+    def test_the_same_zip_adds_the_missing_version_and_removal_finds_it(self):
+        before = self.one_game_first()
+        result = self.add()
+        self.assertEqual((result['installed'], result['suit_id']), (True, before['suit_ids'][0]))
+        self.assertEqual(result['notes'], [{'kind': 'added', 'B': 'ios', 'name': 'Dress'}])
+        after = self.assert_works_in('android', 'ios')
+        self.assertEqual(len(after['owned_files']), len(before['owned_files']) + 2)
+        self.assertEqual(self.add()['notes'][0]['kind'], 'installed')
+        self.assert_removed_without_a_trace()
+
+    def test_lost_files_come_back_with_the_same_zip(self):
+        self.add()
+        first = self.assert_works_in('android', 'ios')
+        for path in self.packs.iterdir():
+            if path.is_file() and path not in self.stock:
+                path.unlink()
+        result = self.add()
+        self.assertEqual((result['installed'], result['suit_id']), (True, first['suit_ids'][0]))
+        self.assertEqual(result['notes'], [{'kind': 'restored', 'name': 'Dress'}])
+        after = self.assert_works_in('android', 'ios')
+        self.assertEqual([len(after[key]) for key in ('owned_files', 'owned_rows')], [len(first[key]) for key in ('owned_files', 'owned_rows')])
+        self.assertEqual(self.add()['notes'][0]['kind'], 'installed')
+        self.assert_removed_without_a_trace()
+
+    def test_two_different_models_and_the_choice_of_one(self):
+        """The buttons did nothing here, because the same ZIP was installed already."""
+        from adminui.tools import installers
+        android = {name: unity_platforms.fit(raw, 'android')[0] for name, raw in self.files.items()}
+        ios = {name.replace('role', 'role1'): unity_platforms.fit(raw, 'ios')[0] for name, raw in self.files.items()}
+        body, face = ios
+        changed = with_trees(fixture_bundle(9, 'another body', cab=BODY_CAB, bundle_name='private_body', model_dependency=(FACE_CAB, 'private_face')))
+        self.zip({**android, **ios, body: changed}, costume_file_ios=body, costume_facedynamic_file_ios=face)
+        job = clone_batch.Job()
+
+        def run(**params):
+            with patch.object(installers, '_locate', return_value=str(self.path)):
+                return installers.run_costume(job, {'addon': ['one-game.zip'], 'backup': False, 'stop_server': False} | params)
+
+        def labels():
+            """What the body of each game holds; its names are private."""
+            found, receipt = [], self.assert_works_in('android', 'ios')
+            for path in ('assets/db/gl/asset_a_en.db', 'assets/db/gl/asset_i_en.db'):
+                with closing(sqlite3.connect(self.root / path)) as db:
+                    pack, = db.execute('SELECT pack_name FROM member_model WHERE asset_path=?', (receipt['source']['private_model_paths']['primary'],)).fetchone()
+                raw = b''.join(file.body(number) for file in packs.Bundle(packs.Source(io.BytesIO((self.packs / pack).read_bytes()))).files() for number in file.objects)
+                found.append(b'another body' in raw)
+            return found
+        self.assertIn('are different', run())
+        self.assertEqual([offer['params']['make_from'] for offer in job.offers], ['android', 'ios'])
+        self.assertEqual(labels(), [False, True])
+        for choice, wanted in (('android', False), ('ios', True)):
+            self.assertIn(f'was made again from the {unity_platforms.GAMES[choice]} model.', run(make_from=choice))
+            self.assertEqual(labels(), [wanted] * 2)
+            result = run()
+            self.assertIn('already installed for both games: Dress', result)
+            self.assertIn(f'was made from the {unity_platforms.GAMES[choice]} model of this ZIP.', result)
+            self.assertEqual([offer['params']['make_from'] for offer in job.offers], [unity_platforms.other(choice)])
+        for path in self.packs.iterdir():
+            if path.is_file() and path not in self.stock:
+                path.unlink()
+        self.assertIn('were put back', run())
+        self.assertEqual(labels(), [True] * 2)
+        # The menu of Termux asks.
+        menu = self.root / 'library/suit'
+        menu.mkdir(parents=True)
+        (menu / 'mod.zip').write_bytes(self.path.read_bytes())
+        (self.root / 'config.json').write_text(json.dumps({'cdn_cache_dir': str(self.packs)}))
+        done = subprocess.run([sys.executable, '-B', str(Path(installer.__file__).with_name('costume_addon_installer.py'))], input='1\ny\nn\n1\n',
+                              capture_output=True, text=True, timeout=60, env={**os.environ, 'ELICHIKA_TOOL_MODE': 'cli', 'TERM': 'dumb', 'LANG': 'C.UTF-8',
+                                                                               'SUKUSTA_DIR': str(self.root / 'library'), 'PYTHONIOENCODING': 'utf-8'})
+        self.assertIn('was made again from the Android model.', done.stdout, done.stderr)
+        self.assertEqual(labels(), [False] * 2)
+        self.assert_removed_without_a_trace()
+
+    def test_a_costume_that_a_restored_backup_does_not_have_is_installed_anew(self):
+        before = {path: path.read_bytes() for path in self.root.rglob('*.db')}
+        self.add()
+        old = self.record()
+        for path, data in before.items():
+            path.write_bytes(data)
+        self.assertTrue(self.add()['installed'])
+        path = self.root / '.costume-management/receipts' / (old['install_id'] + '.json')
+        self.assertEqual(json.loads(path.read_text())['state'], 'rolled_back')
+        path.unlink()
+        self.assertNotEqual(self.assert_works_in('android', 'ios')['suit_ids'], old['suit_ids'])
+        self.assertEqual(self.add()['notes'][0]['kind'], 'installed')
+
+    def test_removal_after_the_backup_from_before_the_other_version_was_restored(self):
+        """The record names rows that the databases do not have yet. The backup is how the repair is undone."""
+        self.one_game_first()
+        backup = {path: path.read_bytes() for path in self.root.rglob('*.db')}
+        self.add()
+        self.assert_works_in('android', 'ios')
+        for path, data in backup.items():
+            path.write_bytes(data)
+        plan = management.plan_delete(self.record()['install_id'], self.root)
+        self.assertTrue(plan['deletable'], plan['blocked_reasons'])
+        self.assert_removed_without_a_trace()
+
+    def test_a_clone_of_a_costume_for_one_game_works_in_both(self):
+        source, = self.one_game_first()['suit_ids']
+        said = []
+        clone = costume_clone.clone_costume(201, source, 101, do_backup=False, log=lambda line: said.append(str(line)))
+        self.assertIn('The iOS version was added to the installed costume "Dress".', said)
+        receipts = [json.loads(path.read_text()) for path in (self.root / '.costume-management/receipts').glob('*.json')]
+        for receipt in receipts:
+            for region, languages in publisher.REGION_LANGUAGES.items():
+                body = self.fx.primary(region, receipt['suit_ids'][0])
+                for path in [self.root / f'assets/db/{region}/asset_{game}_{language}.db' for language in languages for game in 'ai']:
+                    with closing(sqlite3.connect(path)) as db:
+                        pack, = db.execute('SELECT pack_name FROM member_model WHERE asset_path=?', (body,)).fetchone()
+                    self.assertEqual(unity_platforms.platform_of(self.packs / pack)[0], path.name[6])
+        for receipt in sorted(receipts, key=lambda receipt: receipt['suit_ids'] != [clone]):
+            self.delete(receipt)
+        self.assert_stock_preserved()
+        self.assertEqual({path for path in self.packs.iterdir() if path.is_file()}, set(self.stock))
+
+    def test_a_clone_says_when_its_source_cannot_be_completed(self):
+        source, = self.one_game_first()['suit_ids']
+        with patch.object(costume_installed, '_convert', side_effect=unity_platforms.CannotFit('shader', name='x', A='android', B='ios')), \
+                patch.object(adapter, 'stop_server'):
+            job = clone_batch.Job()
+            job.lang = 'ko'
+            result = adapter.run_costume_clone(job, {'src_id': '201', 'costume': str(source), 'tgt_ids': [101], 'backup': False})
+        self.assertRegex(result, r'\(1/1 targets\).*\nAndroid 게임에서만 쓸 수 있습니다\. "x" 셰이더는 Android 전용이라 변환할 수 없습니다\.$')
+        costume_installed._hopeless.clear()
+
+    @unittest.skipUnless(hasattr(os, 'fork'), 'Needs a process of its own')
+    def test_a_process_that_ends_anywhere_leaves_a_costume_that_can_be_completed_and_removed(self):
+        self.one_game_first()
+        states = {path: path.read_bytes() for path in [*self.root.rglob('*.db'), *(self.root / '.costume-management').rglob('*.json')]}
+
+        def in_the_middle():
+            for connection in list(addon_store._databases.values())[:5]:
+                connection.commit()
+            os._exit(9)
+        for stop in ('before the rows', 'in the middle', 'before the record'):
+            for path, data in states.items():
+                path.write_bytes(data)
+            child = os.fork()
+            if not child:
+                try:
+                    if stop == 'before the record':
+                        real, calls = management.finish_versions, []
+                        management.finish_versions = lambda root: os._exit(9) if len(calls) == 2 else calls.append(real(root))
+                    else:
+                        addon_store.commit = in_the_middle if stop == 'in the middle' else lambda: os._exit(9)
+                    self.add()
+                finally:
+                    os._exit(1)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 9, stop)
+            with self.subTest(stop):
+                self.assertIn(self.add()['notes'][0]['kind'], ('added', 'installed'))
+                self.assert_works_in('android', 'ios')
+                plan = management.plan_delete(self.record()['install_id'], self.root)
+                self.assertTrue(plan['deletable'], plan['blocked_reasons'])
+        self.assert_removed_without_a_trace()
 
 
 if __name__ == '__main__':

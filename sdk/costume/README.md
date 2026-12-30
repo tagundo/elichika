@@ -31,6 +31,8 @@ you don't need thumbnail_file, it will use character thumbnail if is empty
 
 on new version, chara_id variable is no longer neccessary but still used for old version mod
 
+one model is enough, from the Android or the iOS game: the installer makes the version for the other game. Add costume_file_ios (and rina_unmask_costume_file_ios) only if you have made both yourself
+
 Create .txt file & copy this
 ```
 costume_name_en = ""

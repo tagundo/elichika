@@ -2,6 +2,7 @@ package router
 
 import (
 	"elichika/config"
+	"elichika/gamecontact"
 	"elichika/i18n"
 	"elichika/log"
 	"elichika/nativeaccess"
@@ -116,6 +117,9 @@ func ManagementRouterWithCredentials(r *gin.Engine, localToken string) {
 
 func configureWithCredentials(r *gin.Engine, management bool, readyToken, localToken string) {
 	r.Use(nativeaccess.Middleware(localToken))
+	if contact := gamecontact.FromEnvironment(); contact != nil && !management {
+		r.Use(contact.Middleware())
+	}
 	r.GET(readiness.Path, gin.WrapH(readiness.Handler(readyToken)))
 	// whole pack/metapack files are served by the cache-aware /static/:fileName handler
 	// (handler/asset/whole.go), which can download missing packs from the upstream CDN when

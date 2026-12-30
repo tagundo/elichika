@@ -25,18 +25,30 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"xorm.io/xorm"
 )
 
 // return the userId if it is not given
 func CreateNewAccount(ctx *gin.Context, userId int32, passWord string) int32 {
+	db := userdata.Engine.NewSession()
+	// closing without a commit is a rollback
+	defer db.Close()
+	err := db.Begin()
+	utils.CheckErr(err)
+	userId = CreateNewAccountInTransaction(ctx, db, userId, passWord)
+	err = db.Commit()
+	utils.CheckErr(err)
+	return userId
+}
+
+// Create the account in a transaction that belongs to the caller.
+// Nothing may be committed in between: a user that has a status is an existing user for every
+// later request, so an account that was cut short would never get its cards and members.
+func CreateNewAccountInTransaction(ctx *gin.Context, db *xorm.Session, userId int32, passWord string) int32 {
 	// TODO(now, new_account): Initialize from a table instead.
 	gamedata := ctx.MustGet("gamedata").(*gamedata.Gamedata)
 	dictionary := ctx.MustGet("dictionary").(*dictionary.Dictionary)
 	{
-		db := userdata.Engine.NewSession()
-		defer db.Close()
-		err := db.Begin()
-		utils.CheckErr(err)
 		isRandomId := (userId == -1)
 		if isRandomId {
 			userId = int32(rand.Intn(1000000000))
@@ -69,7 +81,7 @@ func CreateNewAccount(ctx *gin.Context, userId int32, passWord string) int32 {
 			LatestLiveDeckId:                          1,
 			MainLessonDeckId:                          1,
 			FavoriteMemberId:                          1,
-			LastLiveDifficultyId:                      10001101,
+			LastLiveDifficultyId:                      userdata.DefaultLastLiveDifficultyId,
 			LpMagnification:                           1,
 			EmblemId:                                  10500521, // new player
 			TutorialPhase:                             tutorialPhase,
@@ -92,21 +104,23 @@ func CreateNewAccount(ctx *gin.Context, userId int32, passWord string) int32 {
 			UserId: userId,
 			Object: &status,
 		}
-		_, err = db.Table("u_status").AllCols().Insert(wrapper)
+		_, err := db.Table("u_status").AllCols().Insert(wrapper)
 		if (err != nil) && (isRandomId) { // reroll once for random userId
 			userId = int32(rand.Intn(1000000000))
 			wrapper.UserId = userId
-			_, err = db.Table("u_status").AllCols().Insert(&status)
+			_, err = db.Table("u_status").AllCols().Insert(wrapper)
 		}
 		utils.CheckErr(err)
-		db.Commit()
 	}
-	session := userdata.GetSession(ctx, userId)
+	session := userdata.GetSessionWithSharedDb(ctx, userId, &userdata.Session{Db: db, Time: time.Now()})
 	defer session.Close()
 	{
-		// passwords
-		user_authentication.SetPassWord(session, passWord)
+		// an account that is created again after a reset keeps its password, unless there is a new one
+		if passWord != "" || !user_authentication.HasPassWord(session) {
+			user_authentication.SetPassWord(session, passWord)
+		}
 	}
+	user_content.InsertDefaultContents(session)
 	{ // members, initial cards
 		members := []client.UserMember{}
 		cards := []client.UserCard{}

@@ -44,7 +44,7 @@ func resultEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.
 		session := userdata.GetBasicSession(userdata_db, timePoint, result.Id)
 		rewardGroupId := eventMining.GetPointRankingReward(pointRank)
 		for _, content := range gamedata.Instance.EventMiningReward[rewardGroupId] {
-			user_present.AddPresent(session, client.PresentItem{
+			user_present.AddEventRankingPresent(session, client.PresentItem{
 				Content:          *content,
 				PresentRouteType: enum.PresentRouteTypeEventMiningPointRankingReward,
 				PresentRouteId:   generic.NewNullable(eventMining.EventId),
@@ -58,11 +58,11 @@ func resultEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.
 		if isVoltageRanked {
 			rewardGroupId := eventMining.GetVoltageRankingReward(int32(voltageRank))
 			for _, content := range gamedata.Instance.EventMiningReward[rewardGroupId] {
-				user_present.AddPresent(session, client.PresentItem{
+				user_present.AddEventRankingPresent(session, client.PresentItem{
 					Content:          *content,
 					PresentRouteType: enum.PresentRouteTypeEventMiningVoltageRankingReward,
 					PresentRouteId:   generic.NewNullable(eventMining.EventId),
-					ParamClient:      generic.NewNullable(strconv.Itoa(int(pointRank))),
+					ParamClient:      generic.NewNullable(strconv.Itoa(voltageRank)),
 					ParamServer: generic.NewNullable(client.LocalizedText{
 						DotUnderText: eventName, // this is resolved everytime user fetch present
 					}),
@@ -70,6 +70,9 @@ func resultEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.
 			}
 		}
 		user_info_trigger.AddTriggerBasic(session, client.UserInfoTriggerBasic{
+			// two events that were started on the same day also have the same result time,
+			// so the time alone is not unique if the user hasn't seen the first result yet
+			TriggerId:       timePoint.UnixNano() + int64(eventId),
 			InfoTriggerType: enum.InfoTriggerTypeEventMiningShowResult,
 			ParamInt:        generic.NewNullable(eventId),
 		})

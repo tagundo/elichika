@@ -54,7 +54,7 @@ func normalLoginBonusHandler(_ string, session *userdata.Session, loginBonus *ga
 	}
 	target.LoginBonuses.Append(naviLoginBonus)
 	for _, content := range loginBonus.LoginBonusRewards.Slice[userLoginBonus.LastReceivedReward].LoginBonusContents.Slice {
-		user_present.AddPresent(session, client.PresentItem{
+		user_present.AddPresentWithDuration(session, client.PresentItem{
 			Content:          content,
 			PresentRouteType: enum.PresentRouteTypeLoginBonus,
 			PresentRouteId:   generic.NewNullable(int32(1000002)), // this doesn't really matter much even though it's sent
@@ -62,7 +62,7 @@ func normalLoginBonusHandler(_ string, session *userdata.Session, loginBonus *ga
 				DotUnderText: "daily_login_bonus",
 			}),
 			ParamClient: generic.NewNullable(fmt.Sprint(userLoginBonus.LastReceivedReward + 1)),
-		})
+		}, user_present.Duration30Days)
 	}
 	updateUserLoginBonus(session, userLoginBonus)
 }

@@ -178,7 +178,7 @@ async function test(name, callback) { await callback(); report.cases.push({ name
       await test('stamped-batch-review-is-not-deletion-and-confirmation-is-reachable', async () => {
         const { context, page } = await newPage(browser); const before = requests.filter(j => j.params.action === 'delete').length;
         await reviewed(page, [B, A]);
-        assert.equal(await page.locator('#tool-panel h2').textContent(), '코스튬 삭제');
+        assert.equal(await page.locator('#tool-panel h2').textContent(), '의상 삭제');
         assert.ok((await page.locator('#console-title').textContent()).includes(T('Review complete — not deleted yet')));
         assert.ok((await page.locator('#delete-phase').textContent()).includes(T('Review complete — not deleted yet')));
         assert.equal(await page.locator('#delete-confirm').textContent(), T('Back up and remove selected costumes'));
@@ -271,7 +271,7 @@ async function test(name, callback) { await callback(); report.cases.push({ name
         assert.equal(await page.locator('#tool-panel h2').textContent(), 'Backup Database');
         // The source-labelled historical job may finish in its own log sheet;
         // its confirmation must never attach to a different current tool.
-        assert.ok((await page.locator('#console-title').textContent()).startsWith('코스튬 삭제 — ')); await context.close();
+        assert.ok((await page.locator('#console-title').textContent()).startsWith('의상 삭제 — ')); await context.close();
       });
       await test('built-in-costume-popup-cancel-and-explicit-batch-consent', async () => {
         const { context, page } = await newPage(browser); await page.locator('#f_allow_original').check();
@@ -310,7 +310,7 @@ async function test(name, callback) { await callback(); report.cases.push({ name
         await reviewed(page, [A]);
         await page.locator('#tool-list button[data-id="clone_delete"]').click();
         await page.waitForFunction(() => document.querySelector('#f_installation')?.options.length === 2);
-        assert.equal(await page.locator('#tool-panel h2').textContent(), '클론 삭제');
+        assert.equal(await page.locator('#tool-panel h2').textContent(), '복제 의상 삭제');
         assert.equal(await page.locator('#f_allow_original, #delete-confirm, #delete-review').count(), 0);
         assert.deepEqual(await page.locator('#f_installation').evaluate(sel => [...sel.options].map(o => o.value)), [D, E]);
         assert.deepEqual(await page.locator('#f_installation').evaluate(sel => [...sel.selectedOptions].map(o => o.value)), []);

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Exact GL 3.12.0 native adapter. Hooks are installed by the offline IPA
+/* Exact native adapter of the pinned 3.12.0 game (SIFASMVRegion.h). Hooks are installed by the offline IPA
  * patcher; this module never changes executable memory. All operations and
  * callbacks below run on Unity's main thread. */
 @class ELMVPixelFrame;
@@ -25,6 +25,13 @@ typedef struct {
     uint32_t width, height;
     uint32_t simulationHz; /* max(60, fps), fixed game clock. */
     uint32_t outputFps; /* 30, 60 or 120; no real-time throughput gate. */
+    bool supersample;
+    uint64_t availableBytes; /* Process allowance when this clip starts. */
+    uint64_t maxRenderPixels; /* Supersampling only. UINT64_MAX for no interruption. */
+    uint32_t samples; /* 0 uses the original camera settings. */
+    uint32_t *_Nullable appliedSamples; /* Synchronous output only, never retained. */
+    uint32_t sampleSupport; /* Sample counts supported by this window's GPU. */
+    uint32_t *_Nullable appliedPanelSamples; /* Synchronous, like appliedSamples. */
 } SIFASMVBindingConfiguration;
 
 /* Original/trampoline entrypoints supplied by the SHA-pinned offline shim.
@@ -50,12 +57,36 @@ typedef struct {
 
 FOUNDATION_EXPORT BOOL SIFASMVBindingsInstallOriginals(const SIFASMVBindingOriginals *originals, NSError **error);
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsStatus(void);
+/* Only call on the established original Unity main thread. No native scene
+ * is impersonated when the selected MV has not been loaded in the game. */
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorCurrentTarget(void);
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorRequest(NSDictionary *request, NSString *_Nullable *_Nullable error);
+typedef NS_ENUM(NSUInteger, SIFASMVEditorVisibility) {
+    SIFASMVEditorVisible, SIFASMVEditorHidden, SIFASMVEditorDetached,
+};
+/* Only a pause owned by this editor may be resumed on handoff to the game. */
+FOUNDATION_EXPORT void SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisibility visibility);
+
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsSongSnapshot(void);
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsAudioSelection(void);
 /* The loaded MV's selection only when the scene load itself confirms it: a
  * completed queue navigation opened it, or its load was fully observed. Use it
  * to decide whether the loaded scene already is a queued entry. */
 FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsQueueSelection(void);
+/* Playback preference only. Nil when this build has no renderer. */
+FOUNDATION_EXPORT NSNumber *_Nullable SIFASMVBindingsPlaybackOutlines(void);
+FOUNDATION_EXPORT void SIFASMVBindingsSetPlaybackOutlines(BOOL enabled);
+FOUNDATION_EXPORT NSNumber *_Nullable SIFASMVBindingsPlaybackFabric(void);
+FOUNDATION_EXPORT void SIFASMVBindingsSetPlaybackFabric(BOOL enabled);
+FOUNDATION_EXPORT NSData *_Nullable SIFASMVBindingsStagePicture(int number);
+// -1 lists local stages, 0 resets, positive selects. Remember per song only by explicit request.
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsStageChoices(NSDictionary *expected,int number,BOOL remember);
+// Consumes fd even on rejection. Never pass tickets through a URL or web view.
+FOUNDATION_EXPORT BOOL SIFASMVBindingsPreviewActive(void);
+FOUNDATION_EXPORT void SIFASMVBindingsStopPreview(void);
+FOUNDATION_EXPORT BOOL SIFASMVBindingsConnectCostume(int fd,int port,NSData *_Nonnull ticket);
+/* nil/0 reads the current formation. A change requires its unchanged snapshot. */
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsStagePicker(NSDictionary *_Nullable expected,int requested);
 /* For "Add to export queue": like SIFASMVBindingsQueueSelection, but when the
  * load observation is incomplete the missing parts are read from live game
  * state (never for a load a queue navigation overrode without confirming it).
@@ -74,9 +105,28 @@ FOUNDATION_EXPORT NSString *_Nullable SIFASMVBindingsQueueSelectionDefect(NSDict
 FOUNDATION_EXPORT BOOL SIFASMVBindingsQueueOpen(NSDictionary *selection,
                                               void (^completion)(NSString *_Nullable error));
 FOUNDATION_EXPORT void SIFASMVBindingsQueueCancelNavigation(void);
+/* Synchronous setup only. The old scene is restored and no failure
+ * callback is delivered for this retryable ElichikaMV error. */
+enum { SIFASMVScaledTargetRefused = 3, SIFASMVSampleTargetRefused = 4 };
 FOUNDATION_EXPORT BOOL SIFASMVBindingsBegin(SIFASMVBindingConfiguration configuration,
                                           SIFASMVBindingCallbacks callbacks, NSError **error);
 FOUNDATION_EXPORT void SIFASMVBindingsEnd(void);
+
+/* For SIFASMVDeviceCheck.mm, on the main thread. What the loaded MV is to the
+ * SIFAC renderer: "live", "song", "stage", "model", "tables", "bound", the
+ * loader's own words in "problem", "parts" with [shown now, attached], and in
+ * "mp4" the effects that the last exported MP4 lacks (empty: none).
+ * Empty while the game's interfaces are not ready. */
+FOUNDATION_EXPORT NSDictionary<NSString *,id> *SIFASMVBindingsSifacStatus(void);
+/* Timeline requests only. These counts do not establish visual output. */
+FOUNDATION_EXPORT NSDictionary<NSString *,NSNumber *> *SIFASMVBindingsHandGaze(BOOL offline);
+/* "tables": whether this build can draw SIFAC stages at all; "folder", "set" and
+ * "origin" of the sifac-runtime files in use, when there are any. */
+FOUNDATION_EXPORT NSDictionary<NSString *,NSString *> *SIFASMVBindingsSifacRuntime(void);
+/* YES starts to count the game's frames; NO ends that and returns the numbers. */
+FOUNDATION_EXPORT NSDictionary<NSString *,NSNumber *> *SIFASMVBindingsMeasureFrames(BOOL measure);
+/* The frames counted so far; 0 while nothing is measured. */
+FOUNDATION_EXPORT uint64_t SIFASMVBindingsMeasuredFrames(void);
 
 #if defined(SIFAS_STANDALONE)
 /* A main-thread export lease for the exact standalone game on Apple Silicon. */

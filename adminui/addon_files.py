@@ -32,9 +32,11 @@ SPACE_RESERVE = 64 * 1024 * 1024
 CHUNK = 64 * 1024
 IDLE_TIMEOUT = 30
 UPLOAD_TIMEOUT = 5 * 60
-TOOL_KEYS = {"install_costume": "costume", "install_live": "live", "install_card": "card",
-             "install_tower": "tower", "install_camera": "camera", "install_db": "db",
-             "install_mv_timeline_pack": "mvpack", "install_mv_song_pack": "mvsong"}
+TOOL_KEYS = {"recover_card_zip": "card", "recover_live_zip": "live",
+             "recover_live_record": "live", "install_costume": "costume", "install_live": "live", "install_card": "card",
+             "install_tower": "tower", "install_db": "db",
+             "install_camera": "mvpack", "install_mv_timeline_pack": "mvpack", "install_mv_song_pack": "mvsong",
+             "install_sifac": "sifac", "install_sifac_charts": "sifac", "sifac_common_install": "sifac"}
 _PUBLISH_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 # Partial uploads in the Android private folder (see _remove_stale_temporaries).

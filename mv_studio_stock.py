@@ -191,11 +191,15 @@ def _describe(database, region, asset_id):
     record = manage._timeline_override(database, asset_id)
     key = asset["timeline"]
     packs = _packs(database, region, key) if record is not None else {platform: None for platform in PLATFORMS}
+    custom = {platform for platform in PLATFORMS if packs[platform]}
+    if (record or {}).get("foreign"):  # another tool gave its own pack to both platforms, or to one
+        custom = {manage._platform(schema) for schema in manage._asset_schemas(region) if database.execute(
+            f"SELECT 1 FROM {schema}.live_timeline WHERE asset_path=? AND CAST(key1 AS INTEGER)=0 AND CAST(key2 AS INTEGER)=0", (key,)).fetchone()}
     source = _source_of(record)
     current, stock = _stage_of(asset), _original_stage(record, asset)
     return {"assetId": asset_id, "region": region, "stockKey": record["stock_key"] if record else key,
             "timelineKey": key, "override": record is not None,
-            "platforms": {platform: "custom" if packs[platform] else "stock" for platform in PLATFORMS},
+            "platforms": {platform: "custom" if platform in custom else "stock" for platform in PLATFORMS},
             "revision": record["revision"] if record else 0, "updatedAt": record["updated_at"] if record else None,
             "fingerprints": dict(record["fingerprints"]) if record else {}, "lives": _lives(database, asset_id),
             "usage": _usage(database, asset_id), "song": asset_id in _song_assets(database),
@@ -220,13 +224,38 @@ def describe_mv_timeline(repo_root, *, region, asset_id):
         return _describe(database, region, asset_id)
 
 
-def list_mv_timelines(repo_root, *, region):
-    """Every stock MV of the region whose timeline MV Studio replaced."""
+def replaced_elsewhere(repo_root, *, region, asset_id):
+    """Whether another tool replaced the timeline of this 3D MV (manage._foreign_override). MV Studio takes it for the original."""
     with manage._read_master(repo_root, region) as database:
-        if not manage._table_exists(database, "main", TABLE):
-            return []
-        ids = [row[0] for row in database.execute(f"SELECT asset_id FROM {TABLE} ORDER BY asset_id")]
-        return [_describe(database, region, asset_id) for asset_id in ids]
+        return bool((manage._timeline_override(database, asset_id) or {}).get("foreign"))
+
+
+def list_mv_timelines(repo_root, *, region):
+    """Every stock MV of the region whose timeline MV Studio or another tool replaced."""
+    with manage._read_master(repo_root, region) as database:
+        ids = ({row[0] for row in database.execute(f"SELECT asset_id FROM {TABLE}")}
+               if manage._table_exists(database, "main", TABLE) else set())
+        others = {row[0] for schema in manage._asset_schemas(region) for row in database.execute(
+            f"SELECT a.id FROM m_live_3d_asset a JOIN {schema}.live_timeline t ON t.asset_path=a.timeline "
+            "WHERE CAST(t.key1 AS INTEGER)=0 AND CAST(t.key2 AS INTEGER)=0")} - _song_assets(database) - ids
+        ids |= {asset_id for asset_id in others if manage._timeline_override(database, asset_id)}
+        return [_describe(database, region, asset_id) for asset_id in sorted(ids)]
+
+
+def local_originals(repo_root, *, region, asset_id):
+    """{platform: plaintext bytes} of the TRUE stock timeline of a 3D MV, as far as this server has its packs."""
+    found, deadline = {}, time.monotonic() + 60
+    with manage._read_master(repo_root, region) as database:
+        key, schemas = _true_stock_key(database, asset_id)[1], manage._asset_schemas(region)
+        for schema, row in _stock_rows(database, schemas, key).items():
+            platform = manage._platform(schema)
+            physical = database.execute(f"SELECT file_size,metapack_name,metapack_offset FROM {schema}.m_asset_package_mapping "
+                                        "WHERE package_key=? AND pack_name=?", (f"live:{asset_id}", row["pack_name"])).fetchone()
+            if platform not in found and physical is not None:
+                data = native._stock_timeline(repo_root, row, physical, deadline)
+                if data is not None:
+                    found[platform] = bytes(data)
+    return found
 
 
 # ---------------------------------------------------------------- inputs (no database open)
@@ -333,7 +362,7 @@ def validate_mv_timelines(repo_root, *, region, asset_id, timelines, originals=N
         stock_rows = _stock_rows(database, schemas, stock_key)
         for platform, payload in sorted(payloads.items()):
             native._verify_timeline(repo_root, database, schemas, stock_rows, template, platform, payload,
-                                    originals.get(platform), _VALIDATED)
+                                    originals, _VALIDATED)
         return {"assetId": asset_id, "timelineKey": asset["timeline"], "validated": sorted(payloads),
                 "sourceAssetId": source_id}
 
@@ -482,8 +511,9 @@ def _apply(repo_root, region, asset_id, timelines, expected_key, originals, fing
             schemas = manage._asset_schemas(region)
             stock_key = record["stock_key"] if record else asset["timeline"]
             template, template_key, source_record = _template_of(database, asset_id, source_id)
-            previous_source = _source_of(record)
-            source_changes = (previous_source or {}).get("assetId") != source_id
+            previous_source, foreign = _source_of(record), bool(record and record.get("foreign"))
+            # What another tool put in cannot be kept: one file for both games, and its source is unknown.
+            source_changes = (previous_source or {}).get("assetId") != source_id or foreign
             if source_changes and any(value is KEEP for value in timelines.values()):
                 raise ValueError(SOURCE_CHANGED)
             current = _packs(database, region, asset["timeline"]) if record else {platform: None for platform in PLATFORMS}
@@ -521,23 +551,25 @@ def _apply(repo_root, region, asset_id, timelines, expected_key, originals, fing
                 if isinstance(value, bytes):
                     log(f"Checking the {platform} timeline against the original MV")
                     native._verify_timeline(repo_root, database, schemas, stock_rows, template, platform, value,
-                                            originals.get(platform), _VALIDATED)
+                                            originals, _VALIDATED)
             operation = manage._operation_name(repo_root, operation_kind, asset_id)
             if backup:
                 log("Backing up the game databases")
                 folder = manage._backup(repo_root, operation, region, database)
             previous = {pack[0]: pack[1] for pack in current.values() if pack}
             new_key, packs, extras = asset["timeline"], dict(current), _record_extras(record)
-            digests = {}
+            digests, others = {}, ()
             if parts:
                 log("Installing the native timelines" if targets or source_id else "Restoring the original timeline")
                 new_key, packs, digests = native.install_timelines(
                     repo_root, database, schemas, template_key, template, targets, publish, originals, _VALIDATED,
                     always_new=source_id is not None)
                 database.execute("UPDATE m_live_3d_asset SET timeline=? WHERE id=?", (new_key, asset_id))
+                if foreign:
+                    others = set(manage._drop_foreign_packages(database, schemas, asset["timeline"]))
                 if asset["timeline"] != stock_key:
                     manage._drop_timeline_key(database, region, asset["timeline"])
-                headers = record["packages"] if record else _headers(database, schemas, asset_id)
+                headers = record["packages"] if record and not foreign else _headers(database, schemas, asset_id)
                 old_extras = extras
                 strip = lambda schema: set(previous) | old_extras.get(schema, set())
                 added = (_source_packs(database, schemas, asset_id, source_id, source_record, strip)
@@ -545,7 +577,7 @@ def _apply(repo_root, region, asset_id, timelines, expected_key, originals, fing
                 _sync_package(database, schemas, asset_id, stock_key, packs, strip, headers, added)
                 extras = {schema: {row["pack_name"] for row in rows} for schema, rows in added.items() if rows}
                 after = {pack[0]: pack[1] for pack in packs.values() if pack}
-                manage._sync_pack_rows(database, region, set(previous) | set(after))
+                manage._sync_pack_rows(database, region, set(previous) | set(after) | set(others))
                 dropped = set(previous) - set(after)
             else:
                 headers = record["packages"] if record else _headers(database, schemas, asset_id)
@@ -563,7 +595,8 @@ def _apply(repo_root, region, asset_id, timelines, expected_key, originals, fing
                     content.pop(platform, None)
                     stored.pop(platform, None)
             if new_key == stock_key and final_stage == original_stage:
-                database.execute(f"DELETE FROM {TABLE} WHERE asset_id=?", (asset_id,))
+                if manage._table_exists(database, "main", TABLE):
+                    database.execute(f"DELETE FROM {TABLE} WHERE asset_id=?", (asset_id,))
             else:
                 _write_record(database, asset_id, stock_key=stock_key, timeline_key=new_key,
                               revision=(record["revision"] if record else 0) + 1, packs=packs, content=content,

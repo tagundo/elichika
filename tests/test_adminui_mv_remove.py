@@ -335,7 +335,7 @@ class TextTests(unittest.TestCase):
         import database_maintenance
 
         texts = set(mv_song_remove.MESSAGES) | {mv_remove.SELECT, mv_remove.NOT_INSTALLED, mv_remove.REVIEW_FIRST,
-                                                 mv_studio_manage.PACK_SONG, str(database_maintenance.BusyError()),
+                                                 mv_studio_manage.PACK_SONG, mv_studio_manage.SIFAC_SONG, str(database_maintenance.BusyError()),
                                                  str(database_maintenance.LockError())}
         tool = registry.get_tool(TOOL)
         texts |= {tool["label"], tool["description"], tool["run_label"], tool["fields"][0]["label"]}

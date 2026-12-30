@@ -16,17 +16,11 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def addon_function(path):
-    tree = ast.parse(path.read_text())
-    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_addon")
-    values = {}
-    exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), values)
-    return values["_addon"]
-
-
 def mac_wrapper():
     path = ROOT / "macos/runtime/elichika_macos.py"
-    nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("_host_matches", "_matches", "secure_ui_handler")]
+    nodes = [node for node in ast.parse(path.read_text()).body
+             if isinstance(node, ast.FunctionDef) and node.name in ("_host_matches", "_matches", "secure_ui_handler")
+             or isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in ("MIB", "ADDON_UPLOADS", "REQUEST_LIMITS")]
     values = {"secrets": secrets, "SimpleCookie": SimpleCookie, "COOKIE_NAME": "fixture-session", "urlsplit": urlsplit,
               "_json": lambda handler, body, status=200: setattr(handler, "reply", (status, body))}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), values)
@@ -69,7 +63,7 @@ class NativeWrapperTests(unittest.TestCase):
         return handler
 
     def test_exact_addon_routes_stream_above_one_mib_without_body_buffering(self):
-        for tool in ("costume", "live", "card", "tower", "camera", "db", "mv_timeline_pack", "mv_song_pack"):
+        for tool in ("costume", "live", "card", "tower", "db", "mv_timeline_pack", "mv_song_pack", "sifac"):
             handler = self.handler("/api/addon-files/install_" + tool)
             handler.do_POST()
             self.assertEqual(handler.streamed, 2 * 1024 * 1024)
@@ -99,13 +93,21 @@ class NativeWrapperTests(unittest.TestCase):
 
 class SharedSchemaTests(unittest.TestCase):
     def test_original_single_multi_defaults_and_paths_are_preserved_for_all_six(self):
-        current = ROOT / "adminui/tools/registry.py"
-        before = ROOT.parent / "before/adminui/tools/registry.py"
-        old, new = addon_function(before), addon_function(current)
+        # Compare the public contract, not text from an untracked sibling checkout.
+        from adminui.tools.registry import _addon
         for folder, multi in (("suit", True), ("live", False), ("card", False), ("tower", False), ("livetimeline", True), ("sql", False)):
-            result = new(folder, multi)
+            result = _addon(folder, multi)
             metadata = result.pop("file_add")
-            self.assertEqual(result, old(folder, multi))
+            expected = {"name": "addon", "label": "Files to install" if multi else "File to install",
+                        "type": "dynamic_select", "source": "addon", "required": True,
+                        "help_folder": folder}
+            if multi:
+                expected["multi"] = True
+            help_text = result.pop("help")
+            self.assertIn("sukusta/{folder}", help_text)
+            self.assertIn("Add files", help_text)
+            self.assertEqual("Ctrl/Cmd" in help_text, multi)
+            self.assertEqual(result, expected)
             self.assertEqual(metadata["extensions"], ["sql" if folder == "sql" else "zip"])
             self.assertEqual(metadata["max_files"], 128)
             self.assertEqual(metadata["max_bytes"], 512 * 1024 * 1024)
@@ -131,14 +133,20 @@ class SharedSchemaTests(unittest.TestCase):
                 return True
             server = SimpleNamespace(restart_allowed=False, restart_pending=False, restarted=False)
             job = SimpleNamespace(log=lambda *_: None, progress=lambda *_: None, should_stop=lambda: False)
+            def packed(text):  # a real ZIP: a file that is none is refused before the server is stopped
+                import zipfile
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, 'w') as archive: archive.writestr('a.txt', text)
+                return data.getvalue()
+            first, second = packed('first chosen bytes'), packed('second chosen bytes')
             with patch.object(installers, '_candidate_dirs', return_value=[str(drop), str(legacy)]):
-                for name, content in [('one.zip', b'first chosen bytes'), ('two.zip', b'second chosen bytes')]:
+                for name, content in [('one.zip', first), ('two.zip', second)]:
                     choices.append(addon_files.store_upload('live', name, io.BytesIO(content), len(content))['file']['value'])
                 with patch.object(installers, '_install_one', side_effect=installed), patch.object(installers, 'installation_server', return_value=contextlib.nullcontext(server)) as lease:
                     result = installers.run_live(job, {'addon': choices, 'backup': True, 'stop_server': False})
                     lease.assert_called_once()
             self.assertIn('installed 2/2', result)
-            self.assertEqual(records, [('one.zip', b'first chosen bytes', True), ('two.zip', b'second chosen bytes', False)])
+            self.assertEqual(records, [('one.zip', first, True), ('two.zip', second, False)])
             self.assertEqual((legacy / 'existing.zip').read_bytes(), b'leave default untouched')
 
 

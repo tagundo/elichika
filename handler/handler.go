@@ -45,6 +45,7 @@ import (
 	_ "elichika/handler/scene_tips"
 	_ "elichika/handler/shop"
 	_ "elichika/handler/sif_2_data_link"
+	_ "elichika/handler/sifac_runtime"
 	_ "elichika/handler/still"
 	_ "elichika/handler/story"
 	_ "elichika/handler/story_event_history"

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"elichika/config"
 	"elichika/gamedata"
 	"elichika/i18n"
 	"elichika/router"
@@ -10,6 +11,7 @@ import (
 	"elichika/webui/form/object_form"
 	"elichika/webui/webui_utils"
 
+	"html"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +31,12 @@ func initializeEventOptions() {
 	object_form.SetExternalOptions("events", gamedata.GamedataByLocale["en"].EventAvailable.GetEventToIdList())
 }
 
+// asked before the running event is ended and its rewards are given out
+const changeEventQuestion = "End the current event now, give out its rewards and start the selected event? This cannot be undone."
+
+// shown while the event frequency is "Disabled": nothing starts a scheduled event then
+const schedulerIsOff = "The event frequency is Disabled in the settings, so an event you schedule here does not start and the server picks none. Choose a frequency in the Config Editor first, or start an event right away in the Event Selector."
+
 func EventSelector(ctx *gin.Context) {
 	ctx.Header("Content-Type", "text/html")
 	lang := webui_utils.Lang(ctx)
@@ -44,7 +52,7 @@ func EventSelector(ctx *gin.Context) {
 	}
 	*eventForm.Event = 30001
 	ctx.HTML(http.StatusOK, "logged_in_admin.html", gin.H{
-		"body": starts + object_form.GenerateWebForm(&eventForm, "config_form", ` onclick="submit_form('config_form', './change_event')"`, "", i18n.T(lang, "Select and start new event")),
+		"body": starts + object_form.Translated(object_form.GenerateWebForm(&eventForm, "config_form", ` data-confirm="`+html.EscapeString(i18n.T(lang, changeEventQuestion))+`" onclick="if (confirm(this.dataset.confirm)) submit_form('config_form', './change_event')"`, "", i18n.T(lang, "Select and start new event")), i18n.T(lang, object_form.EnterHint)),
 		"lang": lang,
 	})
 }
@@ -66,15 +74,19 @@ func EventScheduler(ctx *gin.Context) {
 
 	starts := `<head><meta name="viewport" content="width=device-width, initial-scale=1"/></head>
 	<div>` + i18n.T(lang, "Schedule next event") + `</div>
-	<div>` + i18n.T(lang, "Only one event can be scheduled at a time, the scheduled one are displayed") + `</div>
-	<div>` + i18n.T(lang, "If no event is scheduled, then None will be displayed, and the server will automatically choose an event.") + `</div>
+	<div>` + i18n.T(lang, "The event you choose below becomes the next event. Only one can be scheduled; choosing again replaces it.") + `</div>
+	<div>` + i18n.T(lang, "The list does not show what is scheduled now. If nothing is scheduled, the server picks the next event itself.") + `</div>
 	`
+	if *config.Conf.EventAutoSchedulerPeriod == "disabled" { // the default, see eventAutoScheduler
+		starts += `<div role="alert"><b>` + html.EscapeString(i18n.T(lang, schedulerIsOff)) + `</b></div>
+	`
+	}
 	eventForm := EventSelectForm{
 		Event: new(int32),
 	}
 	*eventForm.Event = 0
 	ctx.HTML(http.StatusOK, "logged_in_admin.html", gin.H{
-		"body": starts + object_form.GenerateWebForm(&eventForm, "config_form", ` onclick="submit_form('config_form', './schedule_event')"`, "", i18n.T(lang, "Select and schedule event")),
+		"body": starts + object_form.Translated(object_form.GenerateWebForm(&eventForm, "config_form", ` onclick="submit_form('config_form', './schedule_event')"`, "", i18n.T(lang, "Select and schedule event")), i18n.T(lang, object_form.EnterHint)),
 		"lang": lang,
 	})
 }

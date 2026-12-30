@@ -227,3 +227,55 @@ func TestGlobalCatalogDropsUnusedJPPacks(t *testing.T) {
 		})
 	}
 }
+
+func TestGlobalCatalogBackupIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	db := testDatabase(t, path)
+	execTestSQL(t, db, "CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT)", "INSERT INTO sample VALUES(1, 'stock')")
+	db.Close()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(body[24:28], []byte{0, 0, 0, 42})
+	copy(body[40:44], []byte{0, 0, 0, 39})
+	copy(body[92:100], []byte{0, 0, 0, 42, 0, 46, 102, 234})
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := jpGlobalFingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := append([]byte(nil), body...)
+	backup[27], backup[43], backup[95], backup[99] = 1, 1, 1, 201
+	for _, tc := range []struct {
+		name   string
+		change int
+		match  bool
+	}{
+		{"sqlite backup", -1, true}, {"interrupted counter", 95, false},
+		{"user version", 63, false}, {"schema", 104, false}, {"data", len(body) - 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append([]byte(nil), backup...)
+			if tc.change >= 0 {
+				data[tc.change] ^= 1
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := jpGlobalFingerprint(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := catalogBackupMatches(path, digest)
+			if err != nil || got != tc.match {
+				t.Fatalf("match %v, error %v", got, err)
+			}
+			if after, err := jpGlobalFingerprint(path); err != nil || before != after {
+				t.Fatal("source changed")
+			}
+		})
+	}
+}

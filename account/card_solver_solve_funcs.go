@@ -52,7 +52,19 @@ func (solver *TrainingTreeSolver) SolveCard(session *userdata.Session, card clie
 	user_training_tree.InsertUserTrainingTreeCells(session, card.CardMasterId, solver.Cells)
 }
 
+// Usually a costume that is owned was unlocked by its cell, but that isn't always the case:
+// accounts that are created by this server own every costume from the start.
 func (solver *TrainingTreeSolver) SolveForTileSet() bool {
+	solver.IsSuitFromCell = true
+	if solver.solveForTileSet() {
+		return true
+	}
+	solver.Cells = []client.UserCardTrainingTreeCell{}
+	solver.IsSuitFromCell = false
+	return solver.solveForTileSet()
+}
+
+func (solver *TrainingTreeSolver) solveForTileSet() bool {
 	// setup
 	solver.OperationCount = 0
 	for i := range solver.BFNodes {

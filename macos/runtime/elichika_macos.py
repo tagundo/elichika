@@ -16,6 +16,7 @@ import mimetypes
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import signal
 import socket
@@ -35,7 +36,7 @@ if str(CODE_DIR) not in sys.path:
 
 from archive_profile_download import Cancelled, DownloadError
 from archive_profile_download_bridge import run_from_config, load_source_config, resolve_download_settings, console_progress_record, byte_label
-from elichika_macos_lifecycle import ServerController
+from elichika_macos_lifecycle import GAME_DATA_LOCALES, ServerController
 from elichika_macos_memory import fresh_macos_memory_env
 from elichika_macos_payload import atomic_json, ensure_config, install_payload, install_tool_data
 
@@ -49,7 +50,51 @@ CONSOLE_COMMANDS = {
     "cdn_cache_toggle": ("cdn_cache", "toggle"),
     "rebuild_assets": ("rebuild_assets",),
     "fix_training_trees": ("fix_training_trees",),
+    "reset_progress": ("reset_accounts",),
     "reset_server": ("reset_accounts",),
+}
+
+
+MAX_AUTO_STOP_MINUTES = 7 * 24 * 60
+MIB = 1024 * 1024
+ADDON_UPLOADS = ("recover_live_record", "recover_live_zip", "recover_card_zip",
+                 "install_costume", "install_live", "install_card", "install_tower", "install_db",
+                 "install_camera", "install_mv_timeline_pack", "install_mv_song_pack", "install_sifac", "install_sifac_charts")
+# The shared endpoints validate their contents and impose these same limits
+# themselves. Every other route keeps the 1 MiB default. Allowances are
+# exact-route only; host, origin, session and transfer-encoding gates still apply.
+REQUEST_LIMITS = {
+    # Raw File bodies, streamed in 64 KiB chunks before JSON dispatch.
+    **{"/api/addon-files/" + name: 512 * MIB for name in ADDON_UPLOADS},
+    **{"/api/addon-files/" + name + "/batch": 64 * 1024 for name in ADDON_UPLOADS},
+    "/api/fs/import-file": 512 * MIB,
+    "/api/costume-thumbnail/plan": 4 * MIB,
+    "/api/texture/editor/decode": 12 * MIB,
+    "/api/viewer/texture/decode": 12 * MIB,
+    "/api/texture/editor/save": 12 * MIB,
+    "/api/texture/editor/resize": 4096 * 4096 * 4,  # raw RGBA pixels
+    "/api/texture/editor/project/save": 32 * MIB + 64 * 1024,
+    "/api/viewer/edit/export": 32 * MIB,
+    "/api/viewer/edit/package": 32 * MIB,
+    "/api/viewer/edit/restore": 64 * MIB,
+    "/api/viewer/mesh/export": 32 * MIB,
+    "/api/viewer/mesh/uv-move": 32 * MIB,
+    "/api/viewer/mesh/uv-plan": 2 * MIB,
+    **{"/api/viewer/fbx/" + name: 32 * MIB for name in ("inspect", "export", "import")},
+    # An edit of the 3D view is kept while it is made.
+    "/api/viewer/session/store": 64 * MIB,
+    "/api/viewer/session/write": 32 * MIB,
+    "/api/viewer/transplant/run": 32 * MIB,
+    "/api/viewer/thumbnail/plan": 16 * MIB,
+    "/api/viewer/thumbnail/model": 4 * MIB,
+    "/api/viewer/thumbnail/render": 4 * MIB,
+    # A 3D MV project is up to 16 MiB; the soundtrack is raw PCM.
+    "/api/mv-studio/pcm": 96 * MIB,
+    "/api/mv-studio/camera-track": 16 * MIB,
+    "/api/mv-studio/save": 16 * MIB + 4096,
+    "/api/mv-studio/export-timeline": 16 * MIB + 4096,
+    **{"/api/mv-studio/" + name: 16 * MIB + 65536 for name in (
+        "registration-plan", "register-job", "apply-plan", "apply-job", "pack-export")},
 }
 
 
@@ -59,16 +104,196 @@ class RuntimeErrorResponse(Exception):
         super().__init__(message)
 
 
+class LogFile:
+    """Append the console to a file without ever delaying whoever writes to it."""
+    ROTATE_BYTES = 2_000_000
+    PENDING_BYTES = 4 * MIB
+
+    def __init__(self, path, failed):
+        self.path = Path(path)
+        self._failed = failed
+        self._pending, self._size, self._closing, self._broken = deque(), 0, False, False
+        self._wake = threading.Condition()
+        self._thread = threading.Thread(target=self._run, name="macos-log-file", daemon=True)
+        self._thread.start()
+
+    def write(self, line):
+        with self._wake:
+            if self._broken or self._closing:
+                return
+            raw = (line + "\n").encode("utf-8", "replace")
+            self._pending.append(raw)
+            self._size += len(raw)
+            if self._size > self.PENDING_BYTES:  # a disk that stopped answering
+                self._broken = True
+                self._pending.clear()
+            self._wake.notify()
+            broken = self._broken
+        if broken:
+            self._failed()
+
+    def _run(self):
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(os.open(self.path, flags, 0o600), "ab", buffering=0) as output:
+                if os.fstat(output.fileno()).st_size > self.ROTATE_BYTES:
+                    output.truncate(0)
+                output.write(f"\n==== session {int(time.time() * 1000)} ====\n".encode())
+                while True:
+                    with self._wake:
+                        while not self._pending and not self._closing and not self._broken:
+                            self._wake.wait()
+                        if self._broken or (self._closing and not self._pending):
+                            return
+                        batch = b"".join(self._pending)
+                        self._pending.clear()
+                        self._size = 0
+                    while batch:
+                        batch = batch[output.write(batch):]
+        except OSError:
+            with self._wake:
+                if self._broken:
+                    return
+                self._broken = True
+                self._pending.clear()
+            self._failed()
+
+    def close(self):
+        with self._wake:
+            self._closing = True
+            self._wake.notify()
+        self._thread.join(timeout=2)
+
+
+# Words for the person using the app. The sentences stay in English where they arise (the tests
+# and the app's own table of exact sentences rely on that); they are put into Korean and Japanese
+# only here, on the way out: in replies, in the state and in the console lines, which the log file
+# repeats as shown. Anything not listed is passed on as it came.
+_LOCAL_ERRORS = (
+    (re.compile(r"^Port (\d+) is already in use\. The other process was left running\.$"), {
+        "ko": "포트 {0}번을 다른 프로그램이 이미 쓰고 있어 서버를 시작할 수 없습니다. 그 프로그램을 끄거나 "
+              "앱 설정 > 네트워크의 ‘서버 수신 주소’ 끝에 있는 숫자를 바꾸세요.",
+        "ja": "ポート{0}は別のアプリが使用中のため、サーバーを開始できません。そのアプリを終了するか、"
+              "アプリ設定 > ネットワークの「待ち受けアドレス」の末尾の数字を変更してください。"}),
+    (re.compile(r"^Server exited with code (-?\d+)\. Check the console\.$"), {
+        "ko": "서버가 갑자기 멈췄습니다 (코드 {0}). ‘서버’ 화면의 콘솔 기록을 확인하세요.",
+        "ja": "サーバーが突然停止しました（コード{0}）。「サーバー」画面のコンソールを確認してください。"}),
+    (re.compile(r"^Console action exited with code (-?\d+)\. Check the console\.$"), {
+        "ko": "작업이 실패했습니다 (코드 {0}). ‘서버’ 화면의 콘솔 기록을 확인하세요.",
+        "ja": "処理に失敗しました（コード{0}）。「サーバー」画面のコンソールを確認してください。"}),
+    (re.compile(r"^Offline management (?:exited with code -?\d+|preparation timed out)\. Retry opening the panel\.$"), {
+        "ko": "서버 설정·계정 화면을 준비하지 못했습니다. ‘다시 시도’를 누르세요.",
+        "ja": "サーバー設定・アカウント画面を準備できませんでした。「再試行」を押してください。"}),
+    (re.compile(r"^Database maintenance is busy\. Retry after the current operation finishes\.$"), {
+        "ko": "다른 작업이 게임 데이터를 고치는 중입니다. 끝난 뒤 다시 시도하세요.",
+        "ja": "別の処理がゲームデータを変更中です。終了後にもう一度お試しください。"}),
+)
+# The app has Korean and Japanese for these codes; in English it showed the bare code.
+_ENGLISH_FOR_CODES = {
+    "SERVER_ADDRESS_INVALID": "Enter a valid server address, for example 127.0.0.1:8080.",
+    "CDN_URL_INVALID": "Enter a valid original CDN address.",
+    "CONFIG_INVALID": "The settings file cannot be used. Check config.json.",
+    "CONFIG_SYMLINK": "The settings file cannot be used. Check config.json.",
+}
+# Whole lines the runtime itself writes to the console. Lines passed on from the game server or a
+# command-line tool are never matched: these are compared as complete lines.
+_LOCAL_LOG_LINES = {
+    "[setup] Ready. The game server is stopped.": {
+        "ko": "[setup] 준비 완료. 게임 서버는 꺼져 있습니다.",
+        "ja": "[setup] 準備完了。ゲームサーバーは停止中です。"},
+    "[server] Starting…": {"ko": "[server] 시작 중…", "ja": "[server] 開始しています…"},
+    "[server] Stopped.": {"ko": "[server] 중지됨.", "ja": "[server] 停止しました。"},
+    "[server] automatic stop timer expired.": {
+        "ko": "[server] 자동 종료 시간이 되어 서버를 중지합니다.",
+        "ja": "[server] 自動停止の時間になったためサーバーを停止します。"},
+    "[management] Offline server settings and user management are ready.": {
+        "ko": "[management] 서버 설정과 계정 화면이 준비되었습니다.",
+        "ja": "[management] サーバー設定とアカウント画面の準備ができました。"},
+    "[console] Restoring bundled vanilla game data; installed mods will be removed.": {
+        "ko": "[console] 원본 게임 데이터를 복원합니다. 설치한 모드는 삭제됩니다.",
+        "ja": "[console] 元のゲームデータを復元します。インストールしたMODは削除されます。"},
+    "[console] Resetting all account progress while retaining logins.": {
+        "ko": "[console] 모든 계정의 진행 상황을 초기화합니다. 로그인 정보는 유지됩니다.",
+        "ja": "[console] すべてのアカウントの進行状況を初期化します。ログイン情報は保持されます。"},
+}
+_LOCAL_LOG_PATTERNS = (
+    (re.compile(r"^\[console\] Archive complete: (\d+) verified files; (\d+) downloaded, (\d+) reused\.$"), {
+        "ko": "[console] archive.org 받기 완료: 확인한 파일 {0}개 (새로 받은 파일 {1}개, 이미 있던 파일 {2}개).",
+        "ja": "[console] archive.orgからの取得が完了：確認済み{0}件（新規取得{1}件、既存{2}件）。"}),
+    (re.compile(r"^\[console\] Retained (\d+) local files outside Archive\.$"), {
+        "ko": "[console] archive.org에 없는 내 파일 {0}개는 그대로 두었습니다.",
+        "ja": "[console] archive.orgにないローカルファイル{0}件はそのまま残しました。"}),
+    (re.compile(r"^\[setup\] Repairing the installed SIFAC stages: (\d+)/(\d+)$"), {
+        "ko": "[setup] 설치된 SIFAC 무대를 고치는 중: {0}/{1}",
+        "ja": "[setup] インストール済みのSIFACステージを修復中：{0}/{1}"}),
+)
+# A failure the runtime writes to the console itself: "[console] <failure>", "[action] <failure>",
+# and the closing line of a failed task, which repeats it with " (exit N)".
+_LOCAL_LOG_FAILURE = re.compile(r"^(\[(?:console|action)\] )(.+?)(?: \(exit (-?\d+)\))?$")
+_LOCAL_LOG_FINISHED = re.compile(r"^\[console\] (Complete|Cancelled)\. The game server remains stopped\.(?: \(exit (-?\d+)\))?$")
+_LOCAL_LOG_FINISHED_TEXT = {
+    ("Complete", "ko"): "[console] 완료{0}. 서버는 꺼져 있습니다. ‘서버 시작’을 눌러 다시 켜세요.",
+    ("Complete", "ja"): "[console] 完了{0}。サーバーは停止中です。「サーバー開始」で再開してください。",
+    ("Cancelled", "ko"): "[console] 취소했습니다{0}. 서버는 꺼져 있습니다. ‘서버 시작’을 눌러 다시 켜세요.",
+    ("Cancelled", "ja"): "[console] キャンセルしました{0}。サーバーは停止中です。「サーバー開始」で再開してください。",
+}
+
+
+def localize_error(message, language):
+    """A failure text as the app should show it in this language."""
+    if not isinstance(message, str):
+        return message
+    if language not in ("ko", "ja"):
+        return _ENGLISH_FOR_CODES.get(message, message)
+    for pattern, texts in _LOCAL_ERRORS:
+        match = pattern.match(message)
+        if match:
+            return texts[language].format(*match.groups())
+    return message
+
+
+def localize_log_line(line, language):
+    """One of the runtime's own console lines in this language; every other line unchanged."""
+    if language not in ("ko", "ja") or not isinstance(line, str):
+        return line
+    known = _LOCAL_LOG_LINES.get(line)
+    if known:
+        return known[language]
+    match = _LOCAL_LOG_FINISHED.match(line)
+    if match:
+        code = match.group(2)
+        shown = "" if code is None else (f" (코드 {code})" if language == "ko" else f"（コード{code}）")
+        return _LOCAL_LOG_FINISHED_TEXT[match.group(1), language].format(shown)
+    for pattern, texts in _LOCAL_LOG_PATTERNS:
+        match = pattern.match(line)
+        if match:
+            return texts[language].format(*match.groups())
+    match = _LOCAL_LOG_FAILURE.match(line)
+    if match:
+        failure = localize_error(match.group(2), language)
+        if failure != match.group(2):  # one of the known failures; the sentence already holds its code
+            return match.group(1) + failure
+    return line
+
+
 class LogBuffer:
     PAGE_BYTES = 512 * 1024
 
-    def __init__(self, secrets_to_hide=(), limit=2000):
+    def __init__(self, secrets_to_hide=(), limit=2000, translate=None):
+        self._translate = translate
         self._entries = deque(maxlen=limit)
         self._entry_bytes = deque(maxlen=limit)
         self._counter = 0
         self._bytes = 0
         self._lock = threading.Lock()
         self._secrets = tuple(secrets_to_hide)
+        self.file = None
+
+    def attach(self, path):
+        """Keep the same redacted lines in a file that outlives the app."""
+        self.file = LogFile(path, lambda: self._append(
+            "[log] Log file paused: check storage and restart the app. Recent logs are still available."))
 
     def redact(self, value):
         value = str(value)
@@ -80,6 +305,13 @@ class LogBuffer:
 
     def write(self, line):
         line = self.redact(line)
+        if self._translate:
+            line = self._translate(line)
+        self._append(line)
+        if self.file:
+            self.file.write(line)
+
+    def _append(self, line):
         raw_bytes = len(line.encode("utf-8"))
         # Cache escaped wire size once at ingestion. Counting only raw UTF-8
         # misses JSON punctuation and escaping and can exceed the native cap.
@@ -150,6 +382,7 @@ class AuthorizedPaths:
             "extracted": str(self.sukusta / "extracted"),
             "models": str(self.sukusta / "extracted/3d_model"),
             "modded": str(self.sukusta / "modded"),
+            "mods": str(self.sukusta / "mods"),
             "suit": str(self.sukusta / "suit"),
         }
         with self._lock:
@@ -166,6 +399,11 @@ class AuthorizedPaths:
         with self._lock:
             return any(path == Path(chosen) or (directory and path.is_relative_to(Path(chosen)))
                        for chosen, directory in self._chosen.items())
+
+
+def library_listing(list_dir, library):
+    """The folder list of the tools, which starts in the library here; its options are those of the original."""
+    return lambda path, **options: list_dir(path or str(library), **options)
 
 
 def _json(handler, value, status=200):
@@ -210,6 +448,69 @@ def _body(handler):
     return value
 
 
+class OriginalMVRelay:
+    """Single paired renderer. Commands are delivered at most once, in order."""
+
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.queue = deque()
+        self.pending = {}
+        self.token = None
+        self.expires = self.seen = 0
+
+    def pair(self, token):
+        with self.condition:
+            self.pending.clear()
+            self.queue.clear()
+            self.token = token
+            self.seen = time.monotonic()
+            self.expires = self.seen + PLAYCOVER_SESSION_SECONDS
+            self.condition.notify_all()
+
+    def exchange(self, token, body):
+        with self.condition:
+            if not self.token or not _matches(token, self.token) or time.monotonic() >= self.expires:
+                return None
+            self.seen = time.monotonic()
+            reply = body.get("reply")
+            if isinstance(reply, dict) and isinstance(reply.get("key"), str):
+                slot = self.pending.get(reply["key"])
+                if slot is not None and not slot:
+                    slot.append(reply)
+                    self.condition.notify_all()
+            if not self.queue:
+                self.condition.wait_for(lambda: self.queue or token != self.token, .75)
+            if token != self.token:
+                return None
+            while self.queue:
+                item = self.queue.popleft()
+                if item["key"] in self.pending:
+                    return item
+            return {}
+
+    def request(self, data):
+        command = data.get("command")
+        if data.get("version") != 1 or command not in ("status", "open", "close", "pause", "play", "seek", "previewEdits"):
+            return {"error": "Unsupported original MV action."}
+        with self.condition:
+            now = time.monotonic()
+            if not self.token or now >= self.expires or now - self.seen > 3:
+                if command == "status":
+                    return {"result": {"available": False, "phase": "idle", "actions": []}}
+                return {"error": "PlayCover is not connected."}
+            if len(self.pending) >= 4 or len(self.queue) >= 4:
+                return {"error": "PlayCover is busy."}
+            key = secrets.token_hex(16)
+            slot = self.pending[key] = []
+            self.queue.append({"key": key, "request": data})
+            self.condition.notify_all()
+            try:
+                self.condition.wait_for(lambda: slot or key not in self.pending, 2)
+                return slot[0] if slot else {"error": "PlayCover did not respond."}
+            finally:
+                self.pending.pop(key, None)
+
+
 def playcover_mv_route(path, method):
     if path.startswith("/api/mv-studio/"):
         return True
@@ -223,6 +524,9 @@ def playcover_mv_route(path, method):
 
 def secure_ui_handler(base, runtime, *, playcover=False):
     """Authenticate all local UI reads and reject foreign-origin writes."""
+    def recovery_only():
+        return getattr(runtime, "_error", None) == "COSTUME_RECOVERY_REQUIRED"
+
     class SecureUI(base):
         def log_message(self, *_args):
             pass
@@ -255,46 +559,14 @@ def secure_ui_handler(base, runtime, *, playcover=False):
                     length = int(lengths[0]) if len(lengths) == 1 else -1
                 except ValueError:
                     length = -1
-                # Texture endpoints validate PNG/project contents and impose
-                # their own limits. Admit their existing bounded envelopes so
-                # native editing supports the same images as the shared UI.
-                texture_limits = {
-                    # The add-on handler streams raw File bodies in 64 KiB chunks
-                    # before JSON dispatch. Keep this allowance exact-route only;
-                    # host, origin, session and transfer-encoding gates still apply.
-                    "/api/addon-files/install_costume": 512 * 1024 * 1024,
-                    "/api/addon-files/install_live": 512 * 1024 * 1024,
-                    "/api/addon-files/install_card": 512 * 1024 * 1024,
-                    "/api/addon-files/install_tower": 512 * 1024 * 1024,
-                    "/api/addon-files/install_camera": 512 * 1024 * 1024,
-                    "/api/addon-files/install_db": 512 * 1024 * 1024,
-                    "/api/addon-files/install_mv_timeline_pack": 512 * 1024 * 1024,
-                    "/api/addon-files/install_mv_song_pack": 512 * 1024 * 1024,
-                    "/api/addon-files/install_costume/batch": 64 * 1024,
-                    "/api/addon-files/install_live/batch": 64 * 1024,
-                    "/api/addon-files/install_card/batch": 64 * 1024,
-                    "/api/addon-files/install_tower/batch": 64 * 1024,
-                    "/api/addon-files/install_camera/batch": 64 * 1024,
-                    "/api/addon-files/install_db/batch": 64 * 1024,
-                    "/api/addon-files/install_mv_timeline_pack/batch": 64 * 1024,
-                    "/api/addon-files/install_mv_song_pack/batch": 64 * 1024,
-                    "/api/texture/editor/decode": 12 * 1024 * 1024,
-                    "/api/viewer/texture/decode": 12 * 1024 * 1024,
-                    "/api/texture/editor/save": 12 * 1024 * 1024,
-                    "/api/texture/editor/project/save": 32 * 1024 * 1024 + 64 * 1024,
-                    "/api/viewer/edit/export": 32 * 1024 * 1024,
-                    "/api/viewer/edit/package": 32 * 1024 * 1024,
-                    "/api/viewer/edit/restore": 64 * 1024 * 1024,
-                    "/api/viewer/mesh/export": 32 * 1024 * 1024,
-                    "/api/viewer/mesh/uv-move": 32 * 1024 * 1024,
-                    "/api/viewer/transplant/run": 32 * 1024 * 1024,
-                    "/api/viewer/thumbnail/plan": 16 * 1024 * 1024,
-                    "/api/viewer/thumbnail/render": 4 * 1024 * 1024,
-                }
-                limit = texture_limits.get(urlsplit(self.path).path, 1024 * 1024)
+                limit = REQUEST_LIMITS.get(urlsplit(self.path).path, MIB)
                 if self.headers.get("Transfer-Encoding") or not 0 <= length <= limit:
                     _json(self, {"error": "Invalid request length."}, 413)
                     return False
+            self._renderer = False
+            if playcover and write and self.path == "/playcover-editor/exchange":
+                self._renderer = True
+                return True  # The one-time code or renderer token is checked in do_POST.
             headers = self.headers.get_all("X-Elichika-Session", [])
             trusted_header = len(headers) == 1 and _matches(headers[0], runtime.ui_token)
             cookie = SimpleCookie()
@@ -325,6 +597,18 @@ def secure_ui_handler(base, runtime, *, playcover=False):
 
         def do_GET(self):
             if self._authorize():
+                if recovery_only():
+                    path = urlsplit(self.path).path
+                    if playcover:
+                        return _json(self, {"error": "COSTUME_RECOVERY_REQUIRED"}, 409)
+                    if path == "/api/tools":
+                        from adminui.tools.registry import public_tools
+                        return _json(self, {"tools": [t for t in public_tools(self._lang())
+                                                      if t["id"] in ("backup", "restore")]})
+                    if path.startswith("/api/") and not (path == "/api/options/restore" or
+                                                         path.startswith("/api/jobs/") or
+                                                         path.startswith("/api/i18n")):
+                        return _json(self, {"error": "COSTUME_RECOVERY_REQUIRED"}, 409)
                 if playcover and urlsplit(self.path).path == "/mv-studio":
                     query = urlsplit(self.path).query
                     self.path = "/?" + query
@@ -339,11 +623,40 @@ def secure_ui_handler(base, runtime, *, playcover=False):
 
         def do_POST(self):
             if self._authorize(write=True):
+                if recovery_only() and (playcover or urlsplit(self.path).path not in
+                                        ("/api/run/backup", "/api/run/restore")):
+                    self.close_connection = True
+                    return _json(self, {"error": "COSTUME_RECOVERY_REQUIRED"}, 409)
                 with runtime._lock:
                     console_busy = bool(runtime._console_job and runtime._console_job["running"])
                 if console_busy:
                     return _json(self, {"error": "A Console operation is running. Retry after it finishes.",
                                         "reason": "DATABASE_MAINTENANCE_BUSY", "retryable": True}, 409)
+                if playcover and self.path in ("/playcover-editor/exchange", "/playcover-editor/request"):
+                    size = int(self.headers["Content-Length"])
+                    if size > 16384:
+                        self.close_connection = True
+                        return _json(self, {}, 413)
+                    try:
+                        body = json.loads(self.rfile.read(size))
+                        if not isinstance(body, dict):
+                            raise ValueError()
+                    except (ValueError, RecursionError):
+                        return _json(self, {}, 400)
+                    if self._renderer:
+                        if isinstance(body.get("pair"), str):
+                            with runtime._lock:
+                                pair = runtime._playcover_pair
+                                if not pair or time.monotonic() >= pair[1] or not _matches(body["pair"], pair[0]):
+                                    return _json(self, {}, 403)
+                                runtime._playcover_pair = None
+                                token = secrets.token_urlsafe(32)
+                                runtime.mv_relay.pair(token)
+                            return _json(self, {"token": token})
+                        token = self.headers.get("X-Elichika-MV", "")
+                        response = runtime.mv_relay.exchange(token, body)
+                        return _json(self, response or {}, 403 if response is None else 200)
+                    return _json(self, runtime.mv_relay.request(body))
                 return super().do_POST()
 
         def do_OPTIONS(self):
@@ -413,6 +726,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return _json(self, runtime.controller.network_config())
             except (OSError, ValueError):
                 return _json(self, {"error": "Configuration could not be read. Retry after the current operation."}, 409)
+        if url.path == "/v1/settings" and not url.query:
+            return _json(self, runtime.settings())
         if url.path == "/v1/logs":
             values = parse_qs(url.query)
             try:
@@ -435,16 +750,36 @@ class ControlHandler(BaseHTTPRequestHandler):
             path = urlsplit(self.path)
             if path.query:
                 raise RuntimeErrorResponse("Unexpected request query.")
+            if path.path == "/v1/costume/recovery":
+                if not (runtime._prepared and runtime._error == "COSTUME_RECOVERY_REQUIRED"
+                        and not runtime.stop_event.is_set() and not runtime.controller.is_running()):
+                    raise RuntimeErrorResponse("Recovery unavailable.", 409)
+                if value and (set(value) != {"confirmation", "token"} or
+                              value["confirmation"] != "UNDO_INTERRUPTED_INSTALL" or not value["token"]):
+                    raise RuntimeErrorResponse("Review this installation again.", 409)
+                if not runtime.controller.begin_job():
+                    raise RuntimeErrorResponse("Server busy.", 409)
+                try:
+                    from adminui.costume_recovery import recover
+                    result = recover(runtime.data, value.get("token"))
+                finally:
+                    runtime.controller.finish_job(False)
+                return _json(self, result)
             if path.path == "/v1/files/authorize":
                 if set(value) != {"paths"}:
                     raise RuntimeErrorResponse("Expected selected paths.")
                 return _json(self, {"paths": runtime.paths.authorize(value["paths"])})
             if path.path == "/v1/server/config":
                 return _json(self, runtime.controller.update_network_config(value))
+            if path.path == "/v1/settings":
+                return _json(self, runtime.update_settings(value))
             if path.path == "/v1/console/run":
                 return _json(self, runtime.run_console(value), 202)
             if value:
                 raise RuntimeErrorResponse("Unexpected request fields.")
+            if path.path in ("/v1/home-preview/gl", "/v1/home-preview/jp", "/v1/home-preview/stop"):
+                # ControlHandler only. Never forward tickets through either WebKit service.
+                return _json(self, runtime.home_preview(path.path.rsplit("/", 1)[1]))
             if path.path == "/v1/playcover/pair":
                 return _json(self, runtime.new_playcover_pair())
             if path.path == "/v1/management/stop":
@@ -460,6 +795,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             if path.path == "/v1/server/start":
                 runtime.controller.manual_start()
                 return _json(self, runtime.state())
+            if path.path == "/v1/server/restart":
+                runtime.controller.manual_start(restart=True)
+                return _json(self, runtime.state())
             if path.path == "/v1/server/stop":
                 runtime.controller.manual_stop()
                 return _json(self, runtime.state())
@@ -468,13 +806,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return _json(self, {"ok": True})
             return _json(self, {"error": "Not found."}, 404)
         except RuntimeErrorResponse as error:
-            return _json(self, {"error": str(error)}, error.status)
+            return _json(self, {"error": localize_error(str(error), runtime.language)}, error.status)
         except Exception as error:
             from database_maintenance import BusyError
             if isinstance(error, BusyError):
-                return _json(self, {"error": str(error), "reason": error.reason, "retryable": True}, 409)
+                return _json(self, {"error": localize_error(str(error), runtime.language),
+                                    "reason": error.reason, "retryable": True}, 409)
             runtime.logs.write("[action] " + str(error))
-            return _json(self, {"error": runtime.logs.redact(error)}, 400)
+            return _json(self, {"error": localize_error(runtime.logs.redact(error), runtime.language)}, 400)
 
     def do_OPTIONS(self):
         return _json(self, {"error": "Cross-origin access is unavailable."}, 405)
@@ -497,7 +836,8 @@ class Runtime:
         self.data.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.sukusta.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.token, self.ui_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        self.logs = LogBuffer((self.token, self.ui_token))
+        self.logs = LogBuffer((self.token, self.ui_token),
+                              translate=lambda line: localize_log_line(line, self.language))
         self.paths = AuthorizedPaths(self.data, self.sukusta)
         machine = platform.machine().lower()
         self.arch = "arm64" if machine in ("arm64", "aarch64") else "x86_64" if machine in ("x86_64", "amd64") else ""
@@ -518,6 +858,7 @@ class Runtime:
         self._prepare_thread = None
         self._instance_lock = None
         self._manager = None
+        self.mv_relay = OriginalMVRelay()
         self._playcover_pair = None
         self._playcover_session = None
         self._console_job = None
@@ -525,7 +866,49 @@ class Runtime:
         self._console_cancel = threading.Event()
         self.stop_event = threading.Event()
         self.controller = ServerController(self.binary, self.data, log=self.logs.write,
-                                           ready=lambda: self._prepared and not self.stop_event.is_set())
+                                           ready=lambda: self._prepared and not self.stop_event.is_set(),
+                                           started=self._publish_sifac)
+        self._language_pending = False  # chosen before config.json existed
+        self.settings_file = self.data / "app-settings.json"
+        self.controller.set_auto_stop(self._read_auto_stop())
+
+    def _read_auto_stop(self):
+        try:
+            minutes = json.loads(self.settings_file.read_text(encoding="utf-8"))["auto_stop_minutes"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return 0
+        return minutes if type(minutes) is int and 0 <= minutes <= MAX_AUTO_STOP_MINUTES else 0
+
+    def settings(self):
+        with self._lock:
+            return {"language": self.language, "auto_stop_minutes": self.controller.state()["auto_stop_minutes"],
+                    "locales": self.controller.locales()}
+
+    def update_settings(self, value):
+        if not value or set(value) - {"language", "auto_stop_minutes", "locales"}:
+            raise RuntimeErrorResponse("Unexpected settings fields.")
+        minutes, language = value.get("auto_stop_minutes", 0), value.get("language", self.language)
+        if type(minutes) is not int or not 0 <= minutes <= MAX_AUTO_STOP_MINUTES:
+            raise RuntimeErrorResponse("AUTO_STOP_INVALID")
+        if language not in ("en", "ko", "ja", "zh"):
+            raise RuntimeErrorResponse("Unsupported language.")
+        if "locales" in value:
+            if value["locales"] not in GAME_DATA_LOCALES:
+                raise RuntimeErrorResponse("Unsupported game-data language.")
+            self.controller.write_locales(value["locales"])
+        with self._lock:
+            if "auto_stop_minutes" in value:
+                atomic_json(self.settings_file, {"auto_stop_minutes": minutes})
+                self.controller.set_auto_stop(minutes)
+            if "language" in value:
+                self.language = language
+                # The installers in this process read it for their next job.
+                os.environ["SIFAS_LANG"] = language
+                if self._prepared:
+                    self.controller.write_webui_language(language)
+                else:
+                    self._language_pending = True
+        return self.settings()
 
     def _progress_update(self, stage, completed, total, current=""):
         details = {
@@ -574,15 +957,33 @@ class Runtime:
     def state(self):
         with self._lock:
             server = self.controller.state()
+            management = self.controller.management_state()
+            from adminui.connection_help import connection_help, lan_urls
+            urls = []
+            if server.get("http_ready"):
+                try:
+                    urls = lan_urls(self.controller.network_config()["server_address"])
+                except (ValueError, KeyError, OSError, RuntimeError):
+                    pass
+            tip = connection_help(self.data, server.get("http_ready"), server.get("status") == "starting",
+                                  server.get("error") or self._error, mac=True)
+            # The stored texts stay in English; only the copies sent to the app are put into its language.
+            server["error"] = localize_error(server.get("error"), self.language)
+            management["error"] = localize_error(management.get("error"), self.language)
             return {
                 "phase": self._phase, "prepared": self._prepared,
+                "lan_urls": urls,
+                "connection_tip": tip.get(self.language, tip["en"]),
+                "home_preview": self.home_preview_state(),
+                "costume_recovery": self._error == "COSTUME_RECOVERY_REQUIRED",
                 "busy": self._phase == "preparing" or self.controller.busy(),
-                "server_running": server["running"], "error": self._error,
+                "server_running": server["running"], "error": localize_error(self._error, self.language),
                 "detail": self._detail, "progress": dict(self._progress) if self._progress else None,
                 "server": server, "data_dir": str(self.data), "sukusta_dir": str(self.sukusta),
                 "runtime": {"pid": os.getpid(), "architecture": self.arch, "language": self.language},
                 "console": self.console_state(),
-                "management": self.controller.management_state(),
+                "log_file": str(self.logs.file.path) if self.logs.file else None,
+                "management": management,
             }
 
     def console_state(self):
@@ -590,6 +991,8 @@ class Runtime:
             job = dict(self._console_job) if self._console_job else None
             if job and job["progress"]:
                 job["progress"] = dict(job["progress"])
+            if job:
+                job["error"] = localize_error(job.get("error"), self.language)
         enabled = None
         try:
             path = self.data / "config.json"
@@ -646,6 +1049,9 @@ class Runtime:
         if action == "reset_server":
             if value.get("reset_confirmation") != "RESET_SERVER_AND_ACCOUNTS":
                 raise RuntimeErrorResponse("Confirm removal of installed mods and reset of all account progress; logins are retained.")
+        elif action == "reset_progress":
+            if value.get("reset_confirmation") != "RESET_PROGRESS_ONLY":
+                raise RuntimeErrorResponse("Confirm reset of progress for every account.")
         elif "reset_confirmation" in value:
             raise RuntimeErrorResponse("This action does not accept a reset confirmation.")
         with self._lock:
@@ -745,12 +1151,13 @@ class Runtime:
                     raise RuntimeError("The CDN cache setting could not be read. Check config.json.")
                 with self._lock:
                     self._console_job.update(status="running", message="Running " + action + "…")
-                if action == "reset_server":
+                if action in ("reset_progress", "reset_server"):
                     with self._lock:
                         if cancelled.is_set():
                             return
                         protected_reset = True
                         self._console_job["cancellable"] = False
+                if action == "reset_server":
                     self.logs.write("[console] Restoring bundled vanilla game data; installed mods will be removed.")
                     # Vanilla definitions and account progress are coupled.
                     # Once admitted, cancellation/quit must finish both stages.
@@ -850,6 +1257,7 @@ class Runtime:
     def start(self):
         self._claim_instance()
         try:
+            self.logs.attach(self.data / "logs/elichika.log")
             for name, handler in (("control", ControlHandler), ("admin", PreparingHandler), ("tools", PreparingHandler)):
                 selected = handler if name == "control" else secure_ui_handler(handler, self)
                 server = _LoopbackHTTPServer(("127.0.0.1", 0), selected)
@@ -885,6 +1293,8 @@ class Runtime:
             self._load_tools()
             with self._lock:
                 self._prepared = True
+                if self._language_pending:
+                    self.controller.write_webui_language(self.language)
                 self._phase, self._detail = "ready", "Ready."
                 self._progress = None
             self.logs.write("[setup] Ready. The game server is stopped.")
@@ -892,6 +1302,9 @@ class Runtime:
             # Keep the database restore/backup tools available while refusing
             # to merge or launch interrupted costume changes as normal data.
             if str(error) == "COSTUME_RECOVERY_REQUIRED" and not self.stop_event.is_set():
+                # Restrict requests before any recovery handler can be reached.
+                with self._lock:
+                    self._error = "COSTUME_RECOVERY_REQUIRED"
                 try:
                     self._load_tools()
                     with self._lock:
@@ -913,6 +1326,18 @@ class Runtime:
             install_tool_data(self.resources, self.data)
             ensure_config(self.data, self.sukusta, self.language)
         self.logs.write("[setup] Game data: " + result["action"])
+        try:
+            import sifac_install
+            sifac_install.mend(self.data, lambda number, count: self.logs.write(
+                f"[setup] Repairing the installed SIFAC stages: {number}/{count}"))
+        except Exception as error:  # The server can run without them; the SIFAC tool repairs them too.
+            self.logs.write(f"[setup] The SIFAC stages were not repaired: {error}")
+
+    def _publish_sifac(self):
+        """An iOS client that uses this server downloads its SIFAC cue data from it."""
+        import sifac_runtime_data
+        sifac_runtime_data.configure(self.resources / "sifac-runtime.zip")
+        sifac_runtime_data.refresh(self.data, self.logs.write)
 
     def _load_tools(self):
         os.chdir(self.data)
@@ -950,18 +1375,45 @@ class Runtime:
         admin = importlib.import_module("adminui.server")
         tools = importlib.import_module("webtools.server")
         from webtools import jobs as mod_jobs, filebrowser
+        manager.apple_costume_region = "both"
         admin.MANAGER = tools.MANAGER = mod_jobs.MANAGER = manager
         self._manager = manager
         filebrowser.allowed_roots = self.paths.roots
         filebrowser.is_within_allowed = self.paths.allows
-        original_list = filebrowser.list_dir
-        filebrowser.list_dir = lambda path: original_list(path or str(self.sukusta))
+        filebrowser.list_dir = library_listing(filebrowser.list_dir, self.sukusta)
         self._servers["admin"].RequestHandlerClass = secure_ui_handler(admin.Handler, self)
         self._servers["tools"].RequestHandlerClass = secure_ui_handler(tools.Handler, self, playcover=True)
 
+    def home_preview_state(self):
+        channel = getattr(self._manager, "apple_costume_channel", None)
+        if channel is None:
+            return "idle"
+        if channel.session is None or getattr(self._manager, "apple_costume_session", None) is not channel.session:
+            return "waiting"
+        return channel.region
+
+    def home_preview(self, action):
+        with self._lock:
+            manager = self._manager
+            if manager is None:
+                raise RuntimeErrorResponse("Editor unavailable.", 409)
+            from webtools.core import apple_costume_channel as channel
+            if action == "stop":
+                channel.stop(manager)
+                return {"ok": True}
+
+            def allowed(region):
+                return (region == action and self._manager is manager and self._prepared
+                        and self._phase == "ready" and not self.stop_event.is_set())
+
+            if action not in ("gl", "jp") or not allowed(action) or self.home_preview_state() != "idle":
+                raise RuntimeErrorResponse("Home preview unavailable.", 409)
+            port, _, key = channel.offer(manager, action, authorized=allowed)
+            return {"code": f"{action.upper()}-{port}-{key.hex()}"}
+
     def new_playcover_pair(self):
         with self._lock:
-            if not self._prepared or self.stop_event.is_set():
+            if not self._prepared or self._phase != "ready" or self.stop_event.is_set():
                 raise RuntimeErrorResponse("The 3D MV editor is unavailable.", 409)
             code = secrets.token_urlsafe(16)
             self._playcover_pair = (code, time.monotonic() + PLAYCOVER_PAIR_SECONDS)
@@ -991,6 +1443,13 @@ class Runtime:
             self._phase, self._detail = "stopping", "Stopping…"
             self._progress = None
         if self._manager:
+            channel = getattr(self._manager, "apple_costume_channel", None)
+            if channel is not None:
+                channel.close()
+            session = getattr(self._manager, "apple_costume_session", None)
+            if session is not None:
+                self._manager.apple_costume_session = None
+                session.close()
             with self._manager._lock:
                 for job in self._manager._jobs.values():
                     job.cancel_event.set()
@@ -1011,6 +1470,8 @@ class Runtime:
             thread.join(timeout=1)
         if self._prepare_thread and self._prepare_thread is not threading.current_thread():
             self._prepare_thread.join(timeout=1)
+        if self.logs.file:
+            self.logs.file.close()
         if self._instance_lock is not None:
             os.close(self._instance_lock)
             self._instance_lock = None

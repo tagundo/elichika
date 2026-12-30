@@ -5,6 +5,7 @@ package main
 import (
 	"elichika/locale"
 	"elichika/log"
+	"elichika/subsystem/managedcredential"
 	"elichika/subsystem/user_account"
 	"elichika/userdata"
 	"elichika/userdata/database"
@@ -17,7 +18,8 @@ import (
 
 // resetAllAccounts wipes EVERY account in userdata.db back to a brand-new-account
 // state while preserving each account's login (u_authentication), so game clients
-// keep authenticating with their saved AuthorizationKey afterwards.
+// keep authenticating with their saved AuthorizationKey afterwards. The take-over
+// passwords are kept too, else everyone could take over every account.
 //
 // This is the account half of the app's "Reset server" console action: the app
 // first restores the bundled vanilla game data (removing installed mods), then
@@ -28,34 +30,26 @@ import (
 func resetAllAccounts() {
 	userdata.Init()
 
+	// One transaction for everything: if this is interrupted, no account is left empty.
+	db := userdata.Engine.NewSession()
+	defer db.Close()
+	err := db.Begin()
+	utils.CheckErr(err)
 	ids := []int32{}
-	{
-		db := userdata.Engine.NewSession()
-		err := db.Begin()
+	rows, err := db.QueryString("SELECT user_id FROM u_authentication")
+	utils.CheckErr(err)
+	for _, row := range rows {
+		id, err := strconv.Atoi(row["user_id"])
 		utils.CheckErr(err)
-		rows, err := db.QueryString("SELECT user_id FROM u_authentication")
-		utils.CheckErr(err)
-		for _, row := range rows {
-			id, err := strconv.Atoi(row["user_id"])
-			utils.CheckErr(err)
-			ids = append(ids, int32(id))
-		}
-		for table := range database.UserDataTableNameToInterface {
-			if table == "u_authentication" {
-				// Preserve identity + AuthorizationKey so saved logins keep working.
-				continue
-			}
-			_, err := db.Exec("DELETE FROM \"" + table + "\"")
-			utils.CheckErr(err)
-		}
-		err = db.Commit()
-		utils.CheckErr(err)
-		db.Close()
+		ids = append(ids, int32(id))
 	}
-
-	if len(ids) == 0 {
-		log.Println("reset_accounts: no accounts found, nothing to re-seed")
-		return
+	for table := range database.UserDataTableNameToInterface {
+		if table == "u_authentication" || table == "u_pass_word" || table == managedcredential.Table {
+			// Preserve identity + AuthorizationKey so saved logins keep working, and the passwords.
+			continue
+		}
+		_, err := db.Exec("DELETE FROM \"" + table + "\"")
+		utils.CheckErr(err)
 	}
 
 	// CreateNewAccount reads gamedata/dictionary from the gin context; outside a
@@ -68,7 +62,10 @@ func resetAllAccounts() {
 		// Re-seeds a fresh account for the same userId; the preserved
 		// u_authentication row is loaded and its AuthorizationKey re-saved
 		// unchanged, so the game client's saved login stays valid.
-		user_account.CreateNewAccount(ctx, id, "")
-		log.Println("reset_accounts: account", id, "was reset (login preserved)")
+		user_account.CreateNewAccountInTransaction(ctx, db, id, "")
 	}
+	err = db.Commit()
+	utils.CheckErr(err)
+	// The log is made to be shared: it says how many accounts, not which.
+	log.Println("reset_accounts:", len(ids), "accounts were reset (login preserved)")
 }

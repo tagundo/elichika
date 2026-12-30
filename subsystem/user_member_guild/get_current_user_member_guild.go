@@ -31,12 +31,17 @@ func GetCurrentUserMemberGuild(session *userdata.Session) client.UserMemberGuild
 	if int64(userMemberGuild.DailySupportPointResetAt) <= session.Time.Unix() {
 		// reset the daily point
 		// TODO(extra): This system can't handle more than 1 rally goal, not sure if the client can handle it
-		previousDayPoint := GetPreviousDailyCoopPoint(session, utils.CurrentMidDay(session.Time).Unix())
+		// the end of the last day of this user is not at noon anymore after the timezone was changed
+		resetAt := int64(userMemberGuild.DailySupportPointResetAt)
+		isPreviousDay := resetAt == utils.CurrentMidDay(session.Time).Unix() || session.Time.Unix() < resetAt+24*60*60
+		previousDayPoint := int32(0)
+		if isPreviousDay {
+			previousDayPoint = GetPreviousDailyCoopPoint(session, resetAt)
+		}
 		memberMasterId := session.UserStatus.MemberGuildMemberMasterId.Value
 		reward := session.Gamedata.MemberGuildPointClearReward[memberMasterId]
-		if (previousDayPoint >= reward.TargetPoint) &&
-			(userMemberGuild.DailySupportPoint+userMemberGuild.DailyLovePoint > 0) &&
-			(utils.CurrentMidDay(session.Time).Unix() == int64(userMemberGuild.DailySupportPointResetAt)) {
+		if isPreviousDay && (previousDayPoint >= reward.TargetPoint) &&
+			(userMemberGuild.DailySupportPoint+userMemberGuild.DailyLovePoint > 0) {
 			user_info_trigger.AddTriggerBasic(session,
 				client.UserInfoTriggerBasic{
 					InfoTriggerType: enum.InfoTriggerTypeMemberGuildTopRewardReceived,

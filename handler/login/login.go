@@ -41,23 +41,9 @@ func login(ctx *gin.Context) {
 
 	resp := session.Login()
 	session.NormalizeHomeSuits()
+	session.NormalizeLiveCharts()
 	resp.SessionKey = session.EncodedSessionKey(req.Mask)
-	{
-		exist, _, startLiveRequest := user_live.LoadUserLive(session)
-		if exist {
-			liveDifficulty := session.Gamedata.LiveDifficulty[startLiveRequest.LiveDifficultyId]
-			if (liveDifficulty.UnlockPattern != enum.LiveUnlockPatternCoopOnly) &&
-				(liveDifficulty.UnlockPattern != enum.LiveUnlockPatternTowerOnly) {
-				resp.LiveResume = generic.NewNullable(client.LiveResume{
-					LiveDifficultyId: startLiveRequest.LiveDifficultyId,
-					DeckId:           startLiveRequest.DeckId,
-					ConsumedLp:       liveDifficulty.ConsumedLP, // this thing is only to show how much lp is spent
-				})
-			} else { // just cancel this as it's not a relevant live (event and such)
-				user_live.ClearUserLive(session)
-			}
-		}
-	}
+	resp.LiveResume = liveResume(session)
 	resp.CheckMaintenance = true
 	previewModel, err := user_live_mv.NativePreviewLoginModel(session.UserId, resp.UserModel)
 	utils.CheckErr(err)
@@ -70,6 +56,32 @@ func login(ctx *gin.Context) {
 		utils.CheckErr(err)
 		utils.WriteAllText(fmt.Sprint(config.UserDataBackupPath, "login_", session.UserId, ".json"), string(backupText))
 	}
+}
+
+// liveResume offers the live the account did not finish.
+func liveResume(session *userdata.Session) generic.Nullable[client.LiveResume] {
+	none := generic.Nullable[client.LiveResume]{}
+	exist, _, startLiveRequest := user_live.LoadUserLive(session)
+	if !exist {
+		return none
+	}
+	liveDifficulty := session.Gamedata.LiveDifficulty[startLiveRequest.LiveDifficultyId]
+	if liveDifficulty == nil {
+		// An added song that this region does not have, or not any more. The account is the same in
+		// both regions, so the live stays for the other one until the next live replaces it.
+		return none
+	}
+	if (liveDifficulty.UnlockPattern == enum.LiveUnlockPatternCoopOnly) ||
+		(liveDifficulty.UnlockPattern == enum.LiveUnlockPatternTowerOnly) {
+		// just cancel this as it's not a relevant live (event and such)
+		user_live.ClearUserLive(session)
+		return none
+	}
+	return generic.NewNullable(client.LiveResume{
+		LiveDifficultyId: startLiveRequest.LiveDifficultyId,
+		DeckId:           startLiveRequest.DeckId,
+		ConsumedLp:       liveDifficulty.ConsumedLP, // this thing is only to show how much lp is spent
+	})
 }
 
 func init() {

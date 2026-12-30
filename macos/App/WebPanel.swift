@@ -22,6 +22,17 @@ enum BrowserDownloadSavePolicy {
         panel.allowedContentTypes = [type]
         panel.allowsOtherFileTypes = false
     }
+
+    /// An account export must be saved even where WebKit could show the JSON.
+    static func isAttachment(_ response: URLResponse) -> Bool {
+        guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") else { return false }
+        return value.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "attachment"
+    }
+
+    /// Pages build exported files as blob:<their own origin>/<id>.
+    static func blobOrigin(_ url: URL) -> URL? {
+        url.scheme == "blob" ? URL(string: String(url.absoluteString.dropFirst("blob:".count))) : nil
+    }
 }
 
 @MainActor
@@ -34,6 +45,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     let initialRequest: URLRequest?
     private let bridgeEnabled: Bool
     private var loaded = false
+    private var pendingHomePreview = false
     private var pendingPerform: (AssetEditorCommand, [String]?)?
     private var activeRequests = Set<String>()
     private var windowObservers: [NSObjectProtocol] = []
@@ -41,13 +53,14 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var fullscreenOwned = false
     private var viewerFullscreen = false
     private var currentLanguage: String
+    private let initialLanguage: String
     private var assetNavigation: AssetNavigationState
     private var fullscreenCompletion: ((Result<Bool, Error>) -> Void)?
     @Published private(set) var navigationFailed = false
 
     init(model: AppModel, route: BrowserRoute) {
         self.model = model; self.route = route
-        currentLanguage = model.language
+        currentLanguage = model.language; initialLanguage = model.language
         let assetSection = model.selectedSection?.assetEditorSection ?? .tools
         assetNavigation = AssetNavigationState(desired: assetSection)
         bridgeEnabled = route == .content || route == .assets
@@ -63,7 +76,11 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             initialRequest = request
         } else if !bridgeEnabled {
             let path = route == .accounts ? "/webui/user/" : "/webui/admin/"
-            initialRequest = model.goEndpoint(path: path)?.initialRequest
+            initialRequest = model.goEndpoint(path: path).map { endpoint in
+                var request = endpoint.initialRequest
+                request.url = endpoint.url.appending(queryItems: [URLQueryItem(name: "l", value: model.language)])
+                return request
+            }
         } else { initialRequest = nil }
         origin = targetURL.flatMap(TrustedOrigin.init)
         let configuration = WKWebViewConfiguration()
@@ -88,6 +105,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     func retryNavigation() {
         guard navigationFailed, let initialRequest else { return }
         navigationFailed = false
+        if !bridgeEnabled { loaded = false; currentLanguage = initialLanguage }
         webView.load(initialRequest)
     }
 
@@ -107,6 +125,16 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
               assetNavigation.selectFromRender(surface,
                   currentSelection: model?.selectedSection?.assetEditorSection) else { return }
         applyAssetSection()
+    }
+
+    func homePreview(open: Bool) {
+        guard bridgeEnabled, route == .assets else { return }
+        pendingHomePreview = open && !loaded
+        guard loaded else { return }
+        if open { showAssetSection(.tools) }
+        webView.evaluateJavaScript(open
+            ? "window.ElichikaNavigation?.openHomeCostume()"
+            : "window.ElichikaNavigation?.refreshHomeCostume()")
     }
 
     func perform(_ action: String, paths: [String]? = nil) {
@@ -140,7 +168,15 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func setLanguage(_ language: String) {
-        guard bridgeEnabled, ["en", "ko", "ja"].contains(language), language != currentLanguage else { return }
+        guard ["en", "ko", "ja"].contains(language), language != currentLanguage else { return }
+        guard bridgeEnabled else {
+            // The server's pages take ?l= and switch with this same reload.
+            // Before the first load ends, didFinish asks again.
+            guard loaded else { return }
+            currentLanguage = language
+            webView.evaluateJavaScript("(function(){const u=new URL(location.href);u.searchParams.set('l','" + language + "');location.replace(u);})();")
+            return
+        }
         currentLanguage = language
         webView.configuration.userContentController.removeAllUserScripts()
         webView.configuration.userContentController.addUserScript(Self.platformScript(language: language, editorSurface: route == .assets ? assetNavigation.desired : nil))
@@ -175,6 +211,10 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
               let current = webView.url, origin.contains(current) else { return false }
         let sender = message.frameInfo.securityOrigin
         return sender.protocol == "http" && sender.host == "127.0.0.1" && sender.port == origin.port
+    }
+
+    private func allowsDownload(_ url: URL) -> Bool {
+        allowsNavigation(BrowserDownloadSavePolicy.blobOrigin(url) ?? url)
     }
 
     private func allowsNavigation(_ url: URL) -> Bool {
@@ -341,6 +381,9 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         applyAssetSection()
         observeWindow()
         if let model { setLanguage(model.language) }
+        if pendingHomePreview {
+            homePreview(open: model?.selectedSection == .assets)
+        }
         if let (command, paths) = pendingPerform {
             pendingPerform = nil
             if command.surface == model?.selectedSection?.assetEditorSection {
@@ -364,6 +407,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
             return
         }
+        if navigationAction.shouldPerformDownload, allowsDownload(url) { decisionHandler(.download); return }
         if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") {
             NSWorkspace.shared.open(url)
@@ -374,7 +418,8 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard let url = navigationResponse.response.url, allowsNavigation(url) else { decisionHandler(.cancel); return }
-        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+        let attachment = BrowserDownloadSavePolicy.isAttachment(navigationResponse.response)
+        decisionHandler(navigationResponse.canShowMIMEType && !attachment ? .allow : .download)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
@@ -382,7 +427,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-        guard let url = response.url, allowsNavigation(url) else { completionHandler(nil); return }
+        guard let url = response.url, allowsDownload(url) else { completionHandler(nil); return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
         panel.canCreateDirectories = true
@@ -402,6 +447,44 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         if allowsNavigation(url) { webView.load(navigationAction.request) }
         else if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         return nil
+    }
+
+    // Without these WebKit answers a page's alert, confirm and prompt itself,
+    // silently: every confirmed action would count as cancelled.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        showDialog(message, cancellable: false) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        showDialog(message, cancellable: true, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let input = NSTextField(string: defaultText ?? "")
+        input.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+        showDialog(prompt, cancellable: true, input: input) { completionHandler($0 ? input.stringValue : nil) }
+    }
+
+    private func showDialog(_ message: String, cancellable: Bool, input: NSTextField? = nil, completion: @escaping (Bool) -> Void) {
+        // Nobody can answer during the automated app test.
+        guard let model, model.smokeDirectory == nil else { completion(false); return }
+        let alert = NSAlert()
+        alert.messageText = "Elichika"
+        alert.informativeText = String(message.prefix(4096))
+        alert.addButton(withTitle: model.text("OK", "확인", "OK"))
+        if cancellable {
+            alert.addButton(withTitle: model.text("Cancel", "취소", "キャンセル")).keyEquivalent = "\u{1b}"
+        }
+        if let input {
+            alert.accessoryView = input
+            alert.window.initialFirstResponder = input
+        }
+        if let window = webView.window {
+            alert.beginSheetModal(for: window) { completion($0 == .alertFirstButtonReturn) }
+        } else { completion(alert.runModal() == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,

@@ -4,6 +4,7 @@ import (
 	"elichika/client"
 	"elichika/config"
 	"elichika/enum"
+	"elichika/item"
 	"elichika/log"
 	"elichika/subsystem/user_card"
 	"elichika/subsystem/user_content"
@@ -14,8 +15,12 @@ import (
 	"elichika/userdata"
 )
 
-// return the training tree for a card
+// activate the cells and pay for them with practice items
 func ActivateTrainingTreeCells(session *userdata.Session, cardMasterId int32, cellIds []int32) {
+	ActivateTrainingTreeCellsWithPayType(session, cardMasterId, cellIds, enum.TrainingTreePayTypeItem)
+}
+
+func ActivateTrainingTreeCellsWithPayType(session *userdata.Session, cardMasterId int32, cellIds []int32, payType int32) {
 
 	if session.UserStatus.TutorialPhase == enum.TutorialPhaseTrainingActivateCell {
 		session.UserStatus.TutorialPhase = enum.TutorialPhaseDeckEdit
@@ -25,11 +30,30 @@ func ActivateTrainingTreeCells(session *userdata.Session, cardMasterId int32, ce
 	masterCard := session.Gamedata.Card[cardMasterId]
 	trainingTree := masterCard.TrainingTree
 	cellContents := trainingTree.TrainingTreeMapping.TrainingTreeCellContents
+
+	// the client shows an old tree if the card was changed outside of the game, so it can ask for cells that are already active
+	isActive := map[int32]bool{}
+	for _, cell := range GetUserTrainingTree(session, cardMasterId).Slice {
+		isActive[cell.CellId] = true
+	}
+	newCellIds := []int32{}
+	for _, cellId := range cellIds {
+		if !isActive[cellId] {
+			isActive[cellId] = true
+			newCellIds = append(newCellIds, cellId)
+		}
+	}
+	cellIds = newCellIds
+
 	for _, cellId := range cellIds {
 		cell := &cellContents[cellId]
+		resources := cell.TrainingTreeCellItemSet.Resources
+		if payType == enum.TrainingTreePayTypeSnsCoin {
+			resources = []client.Content{item.StarGem.Amount(int32(cell.SnsCoin))}
+		}
 		// consume practice items only if this is not tutorial
 		if session.UserStatus.TutorialPhase == enum.TutorialPhaseTutorialEnd {
-			for _, resource := range cell.TrainingTreeCellItemSet.Resources {
+			for _, resource := range resources {
 
 				if config.Conf.ResourceConfig().ConsumePracticeItems {
 					user_content.RemoveContent(session, resource)
@@ -98,7 +122,8 @@ func ActivateTrainingTreeCells(session *userdata.Session, cardMasterId int32, ce
 
 	card.TrainingActivatedCellCount += int32(len(cellIds))
 
-	if card.TrainingActivatedCellCount+1 == int32(len(cellContents)) {
+	// use the real cells because the count of some cards includes cells that were activated twice
+	if len(isActive)+1 >= len(cellContents) {
 		card.IsAllTrainingActivated = true
 	}
 

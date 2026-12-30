@@ -7,6 +7,8 @@ import (
 	"elichika/subsystem/user_content"
 	"elichika/userdata"
 	"elichika/utils"
+
+	"slices"
 )
 
 func Receive(session *userdata.Session, presentId int32, resp *response.ReceivePresentResponse) {
@@ -21,8 +23,19 @@ func Receive(session *userdata.Session, presentId int32, resp *response.ReceiveP
 	// if (present.ExpiredAt.HasValue && (present.ExpiredAt.Value <= session.Time.Unix())) {
 	// 	log.Panic("has expired item")
 	// }
+	unreceivedCount := len(session.UnreceivedContent)
 	result := user_content.AddContent(session, present.Content)
-	if len(session.UnreceivedContent) == 0 {
+	remainingAmount := int32(0)
+	for i, content := range session.UnreceivedContent[unreceivedCount:] {
+		// A card can turn into another item that is full: the card itself is received, and that item
+		// stays in the list, so it's sent as a new present.
+		if content.ContentType == present.Content.ContentType && content.ContentId == present.Content.ContentId {
+			remainingAmount = content.ContentAmount
+			session.UnreceivedContent = slices.Delete(session.UnreceivedContent, unreceivedCount+i, unreceivedCount+i+1)
+			break
+		}
+	}
+	if remainingAmount == 0 {
 		// completely received, we just need to delete this thing
 		_, err := session.Db.Table("u_present_item").Where("user_id = ? AND id = ?", session.UserId, presentId).
 			Delete(&client.PresentItem{})
@@ -45,9 +58,7 @@ func Receive(session *userdata.Session, presentId int32, resp *response.ReceiveP
 		}
 	} else {
 		// partially received
-		remaining := session.UnreceivedContent[0]
-		session.UnreceivedContent = []client.Content{}
-		present.Content.ContentAmount -= remaining.ContentAmount
+		present.Content.ContentAmount -= remainingAmount
 		if present.Content.ContentAmount > 0 { // did receive something
 			// we need to update the history database
 			userdata.GenericDatabaseInsert(session, "u_present_history_item", client.PresentHistoryItem{
@@ -61,12 +72,12 @@ func Receive(session *userdata.Session, presentId int32, resp *response.ReceiveP
 			resp.ReceivedPresentItems.Append(present.Content)
 
 			// and the existing database
-			present.Content.ContentAmount = remaining.ContentAmount
+			present.Content.ContentAmount = remainingAmount
 			_, err := session.Db.Table("u_present_item").Where("user_id = ? AND id = ?", session.UserId, presentId).
 				Update(&present)
 			utils.CheckErr(err)
 		}
-		present.Content.ContentAmount = remaining.ContentAmount
+		present.Content.ContentAmount = remainingAmount
 		resp.LimitExceededItems.Append(present)
 	}
 }

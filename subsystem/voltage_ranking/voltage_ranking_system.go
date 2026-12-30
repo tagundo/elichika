@@ -11,6 +11,14 @@ type RankingType = ranking.Ranking[int32, int32]
 
 var rankingByLiveDifficultyId = map[int32]*RankingType{}
 
+func ResetRankings() {
+	rankingByLiveDifficultyId = map[int32]*RankingType{}
+}
+
+func init() {
+	userdata.AddRankingReset(ResetRankings)
+}
+
 func GetRankingByLiveDifficultyId(session *userdata.Session, liveDifficultyId int32) *RankingType {
 	rank, exist := rankingByLiveDifficultyId[liveDifficultyId]
 	if exist {
@@ -23,7 +31,7 @@ func GetRankingByLiveDifficultyId(session *userdata.Session, liveDifficultyId in
 	}
 	records := []userIdScore{}
 	err := session.Db.Table("u_voltage_ranking").Where("live_difficulty_id = ?", liveDifficultyId).
-		OrderBy("voltage_point DESC").Limit(VoltageRankingLimit).Find(&records)
+		OrderBy("voltage_point DESC, user_id").Limit(VoltageRankingLimit).Find(&records)
 	utils.CheckErr(err)
 
 	for _, record := range records {

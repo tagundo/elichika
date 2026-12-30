@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     // Shown in a web tab when the server isn't running yet (instead of a raw
     // "webpage not available" browser error). Its button starts the server.
     private lateinit var offlineOverlay: View
+    private lateinit var offlineProgress: ProgressBar
     private lateinit var offlineMessage: TextView
     private lateinit var offlineAction: Button
     private var tabLayout: TabLayout? = null
@@ -101,7 +102,7 @@ class MainActivity : AppCompatActivity() {
     private val pickAddon = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importAddon(uri)
     }
-    private val toolFileChooser = ToolFileChooser()
+    private val toolFileChooser = ToolFileChooser { trustedAccountPage(it, true) }
     private val pickToolFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         toolFileChooser.deliver(uris)
     }
@@ -110,6 +111,27 @@ class MainActivity : AppCompatActivity() {
             super.createIntent(context, input).setType(input.singleOrNull() ?: "*/*")
     }) { uri ->
         toolFileChooser.deliver(listOfNotNull(uri))
+    }
+
+    private val saveAccountFile = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { accountDocuments.deliver(it) }
+    private val accountDocuments: AccountDocuments by lazy {
+        AccountDocuments(contentResolver, ::trustedAccountPage) { saveAccountFile.launch(it) }
+    }
+
+    private val connectionHelp by lazy {
+        ConnectionHelp(this, object : ConnectionHelp.Host {
+            override fun dialog() = appDialog()
+            override fun startServer() = startServerUi()
+            override fun runAction(id: String) {
+                loadActions().firstOrNull { it.optString("id") == id }?.let { runAction(it) }
+            }
+            override fun openTab(id: String) {
+                tabLayout?.getTabAt(tabs.indexOfFirst { it.id == id })?.select()
+            }
+            override fun requestStorage() = requestStorageAccess()
+        })
     }
 
     // the CDN-cache toggle button, relabelled to show the current on/off state.
@@ -123,10 +145,11 @@ class MainActivity : AppCompatActivity() {
     private val tabs by lazy {
         listOf(
             Tab(TAB_CONSOLE, getString(R.string.tab_console), null),
+            // Accounts comes before server settings, as in the Mac and iOS apps.
+            Tab("account", getString(R.string.tab_user), "http://127.0.0.1:8080/webui/user/", managementPage = true),
             // The server has no /webui/ index — the panels live at /webui/admin/ and
             // /webui/user/. Point at the admin panel (server config, CDN cache, etc.).
             Tab("server", getString(R.string.tab_webui), "http://127.0.0.1:8080/webui/admin/", managementPage = true),
-            Tab("account", getString(R.string.tab_user), "http://127.0.0.1:8080/webui/user/", managementPage = true),
             Tab("server-content", getString(R.string.tab_dev), "http://127.0.0.1:8772/", localTools = true),
             Tab(TAB_ASSET_TOOLS, getString(R.string.tab_mod), webToolsUrl, localTools = true, section = "tools"),
             Tab(TAB_MODEL_VIEWER, getString(R.string.tab_model), webToolsUrl, localTools = true, section = "viewer"),
@@ -136,6 +159,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        accountDocuments.awaitingResult = savedInstanceState?.getBoolean("account_save_pending") == true
         toolFileChooser.restoreAwaitingResult(savedInstanceState?.getBoolean("tool_file_picker_pending") == true)
         Lang.applyToApp(this)
         appViewport = AppUiViewport(this, AppUiSize.load(this))
@@ -167,6 +191,18 @@ class MainActivity : AppCompatActivity() {
         logScroll = consolePanel.findViewById(R.id.log_scroll)
         logPanel = consolePanel.findViewById(R.id.log_panel)
         logToggle = consolePanel.findViewById(R.id.btn_toggle_log)
+        consolePanel.findViewById<Button>(R.id.btn_copy_log).setOnClickListener {
+            val text = Bus.snapshot()
+            if (text.isEmpty()) return@setOnClickListener
+            val clip = android.content.ClipData.newPlainText(getString(R.string.btn_copy_log), text)
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+            getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(this, R.string.log_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
         consolePanel.findViewById<Button>(R.id.btn_share_log).setOnClickListener { shareLog() }
         consolePanel.findViewById<Button>(R.id.btn_clear_log).setOnClickListener { clearLog() }
         logToggle.setOnClickListener { setLogExpanded(!logExpanded) }
@@ -190,8 +226,9 @@ class MainActivity : AppCompatActivity() {
 
         updateRunning(Bus.serverRunning)
         requestNotifications()
-        ensureStorageAccess()
-        showGuideOnce()
+        lifecycle.addObserver(connectionHelp)
+        // The first-run steps ask for storage access themselves.
+        if (!showSetupOnce()) ensureStorageAccess()
     }
 
     override fun onBackPressed() {
@@ -218,6 +255,12 @@ class MainActivity : AppCompatActivity() {
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
+        offlineProgress = ProgressBar(this).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        ll.addView(offlineProgress, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         offlineMessage = TextView(this).apply {
             text = getString(R.string.offline_msg)
             gravity = Gravity.CENTER
@@ -234,8 +277,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateOfflineOverlay(forTools: Boolean) {
         if (!forTools) {
+            offlineProgress.visibility = View.GONE
             offlineMessage.setText(R.string.offline_msg)
             offlineAction.setText(R.string.start_server)
+            offlineAction.visibility = View.VISIBLE
             offlineAction.isEnabled = true
             offlineAction.setOnClickListener { startServerUi() }
             return
@@ -243,7 +288,10 @@ class MainActivity : AppCompatActivity() {
         val preparing = PyServers.isPreparing()
         val failed = PyServers.hasPreparationError()
         offlineMessage.setText(if (failed && !preparing) R.string.tools_prepare_failed else R.string.tools_preparing)
+        offlineProgress.visibility = if (preparing) View.VISIBLE else View.GONE
         offlineAction.setText(if (failed) R.string.tools_retry else R.string.tools_open)
+        // Nothing to press while preparing: the page opens by itself when the tools are ready.
+        offlineAction.visibility = if (preparing) View.GONE else View.VISIBLE
         offlineAction.isEnabled = !preparing
         offlineAction.setOnClickListener { PyServers.prepareAsync(applicationContext) }
     }
@@ -258,11 +306,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showGuideOnce() {
+    private fun showSetupOnce(): Boolean {
         val prefs = getSharedPreferences("elichika", MODE_PRIVATE)
-        if (prefs.getBoolean("seen_guide", false)) return
+        if (prefs.getBoolean("seen_guide", false)) return false
         prefs.edit().putBoolean("seen_guide", true).apply()
-        showGuide()
+        connectionHelp.show(setup = true)
+        return true
     }
 
     private fun showGuide() {
@@ -280,6 +329,18 @@ class MainActivity : AppCompatActivity() {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "elichika log")
             putExtra(Intent.EXTRA_TEXT, text)
+        }
+        // Share the same redacted snapshot as Copy, never the runtime or a live log.
+        runCatching {
+            val folder = File(cacheDir, "shared-log").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            folder.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+            val file = File.createTempFile("elichika-", ".txt", folder)
+            file.writeText(full)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.sharedlog", file)
+            send.clipData = android.content.ClipData.newRawUri("elichika log", uri)
+            send.putExtra(Intent.EXTRA_STREAM, uri)
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(send, getString(R.string.btn_share_log)))
     }
@@ -334,7 +395,11 @@ class MainActivity : AppCompatActivity() {
         Bus.flushLogFile()
         viewerFullscreen.onStop()
         Bus.removeListener(this)
-        ManagementServer.releaseUi(this)
+        // The system picker covers the Activity. Dropping the local server here
+        // invalidates the account session and the grant before the result arrives.
+        if (!toolFileChooser.awaitingAccount() && !accountDocuments.awaitingResult) {
+            ManagementServer.releaseUi(this)
+        }
         super.onStop()
     }
 
@@ -355,6 +420,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("account_save_pending", accountDocuments.awaitingResult)
         outState.putBoolean("tool_file_picker_pending", toolFileChooser.awaitingResult())
         outState.putInt("current_tab", currentTab)
         outState.putString("current_tab_id", tabs[currentTab].id)
@@ -371,7 +437,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         toolFileChooser.cancel()
-        if (isFinishing) ManagementServer.releaseUi(this)
+        accountDocuments.dispose()
+        ManagementServer.releaseUi(this)
         headerDisposed = true
         cancelLogRefresh()
         headerLayoutObserver?.let { observer ->
@@ -394,8 +461,16 @@ class MainActivity : AppCompatActivity() {
         if (Bus.archiveDownloadProgress != null || Bus.serverRunning || Bus.serverStarting) stopServerUi() else startServerUi()
     }
 
+    /** True, after telling the user, while an install, download or other job owns the server. */
+    private fun busyNotice(): Boolean {
+        if (!ServerService.isBusy() && Bus.archiveDownloadProgress == null) return false
+        Toast.makeText(this, R.string.toast_busy, Toast.LENGTH_LONG).show()
+        return true
+    }
+
     private fun startServerUi() {
         if (Bus.serverRunning || Bus.serverStarting) return
+        if (busyNotice()) return
         Bus.setStarting(true)
         ServerService.start(this)
         updateRunning(false)  // reflect the "starting…" state immediately
@@ -414,6 +489,8 @@ class MainActivity : AppCompatActivity() {
         val archive = Bus.archiveDownloadProgress
         toggle.setText(if (archive != null) R.string.cancel else if (running || Bus.serverStarting) R.string.stop_server else R.string.start_server)
         val dataProgress = Bus.payloadProgress.takeIf { phase == AssetInstaller.PreparationPhase.UPDATING_GAME_DATA }
+        // A download, rebuild, reset or install has stopped the server and is still at work.
+        val working = archive == null && !running && ServerService.isBusy()
         statusText.text = when {
             archive?.cancelling == true -> getString(R.string.archive_download_cancelling)
             archive != null && archive.totalFiles == 0 -> getString(R.string.archive_download_preparing)
@@ -426,6 +503,7 @@ class MainActivity : AppCompatActivity() {
             phase == AssetInstaller.PreparationPhase.PREPARING -> getString(R.string.status_preparing)
             running && !Bus.serverReady -> getString(R.string.status_server_loading)
             running -> getString(R.string.status_running)
+            working -> getString(R.string.status_working)
             Bus.serverStartupFailed -> getString(R.string.status_server_start_failed)
             phase == AssetInstaller.PreparationPhase.FAILED -> getString(R.string.status_preparation_failed)
             Bus.serverStarting -> getString(R.string.status_starting)
@@ -436,7 +514,7 @@ class MainActivity : AppCompatActivity() {
             android.text.format.Formatter.formatShortFileSize(this, it.totalBytes)) + " · " + it.current } ?: dataProgress?.let {
             getString(R.string.progress_work_detail, it.percent, PayloadProgress.stageLabel(this, it.stage), it.completed, it.total)
         } ?: statusText.text
-        preparationProgress.visibility = if (archive != null || preparing || (running && !Bus.serverReady) ||
+        preparationProgress.visibility = if (archive != null || preparing || working || (running && !Bus.serverReady) ||
             (Bus.serverStarting && phase != AssetInstaller.PreparationPhase.FAILED)) View.VISIBLE else View.GONE
         scheduleHeaderReflow()
         // Frequent byte/count updates only change the native header. Keep an
@@ -520,7 +598,8 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.settings_ui_language),
             getString(R.string.settings_ui_size),
             getString(R.string.settings_gamedata_language),
-            getString(R.string.settings_auto_stop)
+            getString(R.string.settings_auto_stop),
+            getString(R.string.settings_live_costume)
         )
         appDialog()
             .setTitle(R.string.settings_title)
@@ -530,6 +609,7 @@ class MainActivity : AppCompatActivity() {
                     1 -> showUiSizeSetting()
                     2 -> showGamedataLanguageSetting()
                     3 -> showAutoStopSetting()
+                    4 -> LiveCostumeSetting.show(appDialog())
                 }
             }
             .setNegativeButton(R.string.close, null)
@@ -622,6 +702,7 @@ class MainActivity : AppCompatActivity() {
                 writeLocales(gamedataLocaleValues[which])
                 dialog.dismiss()
                 Bus.log(getString(R.string.log_settings_gamedata, labels[which], getString(R.string.restart_hint)))
+                Toast.makeText(this, R.string.gamedata_saved, Toast.LENGTH_LONG).show()
             }
             .setNegativeButton(R.string.close, null)
             .show()
@@ -649,6 +730,7 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
         appDialog()
             .setTitle("${getString(R.string.about_title)} · elichika ${version ?: ""}")
+            .setNeutralButton(R.string.about_releases) { _, _ -> connectionHelp.openReleases() }
             .setMessage(getString(R.string.about_body))
             .setPositiveButton(R.string.close, null)
             .show()
@@ -813,9 +895,23 @@ class MainActivity : AppCompatActivity() {
         else if (Bus.serverRunning || Bus.serverStarting) ServerService.localWebuiToken()
         else ManagementServer.localWebuiToken()
 
+    private fun trustedAccountPage(view: WebView, importing: Boolean): Boolean {
+        val tab = tabs[currentTab]
+        val key = tab.url ?: return false
+        if (tab.id != "account" || webViews[key] !== view || view.visibility != View.VISIBLE) return false
+        val destination = effectiveTabUrl(tab) ?: return false
+        val token = localWebuiToken(tab) ?: return false
+        if (token != webViewLocalTokens[key]) return false
+        val origin = AccountPage.origin(destination, token) ?: return false
+        return AccountPage.permits(view.url, origin, importing)
+    }
+
     private fun loadDocument(view: WebView, key: String, destination: String, section: String?, token: String?) {
         val document = documentUrl(destination, section)
         val accepted = LocalWebuiBootstrap.acceptedToken(document, token)
+        if (tabs.any { it.id == "account" && it.url == key }) {
+            accountDocuments.bind(view, AccountPage.origin(document, accepted))
+        }
         if (accepted == null) view.loadUrl(document)
         else view.loadUrl(document, LocalWebuiBootstrap.headers(document, accepted))
         webViewLocalTokens[key] = accepted
@@ -834,7 +930,9 @@ class MainActivity : AppCompatActivity() {
         val cause = ManagementServer.errorMessage()
         offlineMessage.text = getString(if (failed) R.string.management_prepare_failed else R.string.management_preparing) +
             (cause?.let { "\n\n$it" } ?: "")
+        offlineProgress.visibility = if (preparing && !failed) View.VISIBLE else View.GONE
         offlineAction.setText(R.string.tools_retry)
+        offlineAction.visibility = if (preparing && !failed) View.GONE else View.VISIBLE
         offlineAction.isEnabled = failed && !preparing
         offlineAction.setOnClickListener {
             if (!PyServers.isStarted()) PyServers.prepareAsync(applicationContext)
@@ -942,6 +1040,7 @@ class MainActivity : AppCompatActivity() {
                     override fun onPageStarted(view: WebView?, u: String?, favicon: android.graphics.Bitmap?) {
                         if (view != null) {
                             toolFileChooser.cancelFor(view)
+                            accountDocuments.cancelFor(view)
                             viewerFullscreen.onPageStarted(view)
                             assetNavigation.onPageStarted(view)
                         }
@@ -1059,12 +1158,15 @@ class MainActivity : AppCompatActivity() {
     private fun runAction(a: JSONObject) {
         when (a.optString("type")) {
             "url" -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.optString("url"))))
-            "binary" -> confirmAndRunBinary(a)
+            "binary" -> if (!busyNotice()) confirmAndRunBinary(a)
             "import_zip" -> pickAddon.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
             "settings" -> showSettings()
             "about" -> showAbout()
             "guide" -> showGuide()
-            "reset_server" -> confirmResetServer()
+            "connection_help" -> connectionHelp.show(setup = false)
+            "setup_steps" -> connectionHelp.show(setup = true)
+            "reset_progress" -> if (!busyNotice()) confirmResetProgress()
+            "reset_server" -> if (!busyNotice()) confirmResetServer()
             else -> Bus.log("[action] unknown action type: ${a.optString("id")}")
         }
     }
@@ -1077,14 +1179,42 @@ class MainActivity : AppCompatActivity() {
         if (id == "download_packs") { confirmGameDownload(a, archiveOnly = false); return }
         if (id == "download_sifac_stages") { confirmSifacStages(a); return }
         val stops = a.optBoolean("stop_server", true)
-        if (!(stops && Bus.serverRunning)) { runBinary(a); return }
-        val msg = getString(R.string.confirm_stops_server)
+        val question = when (id) {
+            "cdn_cache_toggle" -> when (readCdnCache()) {
+                true -> R.string.confirm_cdn_off
+                false -> R.string.confirm_cdn_on
+                null -> null
+            }
+            "rebuild_assets" -> R.string.confirm_rebuild_assets
+            "fix_training_trees" -> R.string.confirm_fix_training
+            else -> null
+        }
+        val stopsNow = stops && Bus.serverRunning
+        if (question == null && !stopsNow) { runBinary(a); return }
+        val msg = listOfNotNull(question?.let { getString(it) },
+            if (stopsNow) getString(R.string.confirm_stops_server) else null).joinToString("\n\n")
         appDialog()
-            .setTitle(R.string.confirm_title)
+            .setTitle(actionLabel(a))
             .setMessage(msg)
             .setPositiveButton(R.string.confirm_continue) { _, _ -> runBinary(a) }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private fun confirmResetProgress() {
+        appDialog()
+            .setTitle(R.string.act_reset_progress)
+            .setMessage(R.string.reset_progress_warning)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.confirm_continue) { _, _ ->
+                appDialog()
+                    .setTitle(R.string.act_reset_progress)
+                    .setMessage(R.string.reset_progress_final)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.act_reset_progress) { _, _ ->
+                        if (!busyNotice()) ServerService.runAction(this, listOf("reset_accounts"), true)
+                    }.show()
+            }.show()
     }
 
     /**
@@ -1181,7 +1311,8 @@ class MainActivity : AppCompatActivity() {
                 parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
-        val source = if (archiveOnly) null else selector(R.string.download_source, arrayOf("CDN", "archive.org"))
+        val source = if (archiveOnly) null else selector(R.string.download_source,
+            arrayOf(getString(R.string.download_source_cdn), getString(R.string.download_source_archive)))
         fun useArchiveSource() = source == null || source.selectedItemPosition == 1
         fun choices() = LinearLayout(dialogContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -1311,21 +1442,27 @@ class MainActivity : AppCompatActivity() {
             appDialog()
                 .setTitle(R.string.perm_title)
                 .setMessage(R.string.perm_msg)
-                .setPositiveButton(R.string.perm_open) { _, _ ->
-                    val pkg = Uri.parse("package:$packageName")
-                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)
-                    try {
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                    }
-                }
+                .setPositiveButton(R.string.perm_open) { _, _ -> requestStorageAccess() }
                 .setNegativeButton(R.string.perm_later, null)
                 .show()
         } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            requestStorageAccess()
+        }
+    }
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
+            return
+        }
+        val pkg = Uri.parse("package:$packageName")
+        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
     }
 

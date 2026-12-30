@@ -79,6 +79,14 @@ class AndroidInstallerPackagingTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "duplicate archive entry"):
                 verify(self.candidate(duplicate=path))
 
+    def test_user_charts_do_not_ship_in_the_apk(self):
+        for path in ("assets/sifac-charts.zip", "assets/sifac/charts.json"):
+            apk = self.candidate()
+            with zipfile.ZipFile(apk, "a") as package:
+                package.writestr(path, b"fixture")
+            with self.assertRaisesRegex(ValueError, "User chart data"):
+                verify(apk)
+
     def test_missing_python_payload_is_refused(self):
         apk = self.root / "empty.apk"
         with zipfile.ZipFile(apk, "w"):

@@ -1,0 +1,376 @@
+{
+  "adminui/i18n.py": [
+    [
+      1970,
+      1970,
+      [
+        "\n",
+        "# Android SIFAC installer and slot picker\n",
+        "_TABLES[\"ko\"].update({\n",
+        "    'SIFAC · 65 songs and 30 stages': 'SIFAC · 65곡 / 무대 30개',\n",
+        "    'GL Android · Archive.org · 2.70 GB for the first download. Later updates download only changed songs and stages.': 'GL Android · Archive.org · 최초 2.70 GB · 이후 변경된 곡과 무대만 받습니다.',\n",
+        "    'Install or update': '설치 또는 업데이트',\n",
+        "    'Charts · Beginner, Intermediate and Advanced': '채보 · 초급·중급·상급',\n",
+        "    'Install or update all three chart difficulties with the songs. A local sifac-charts.zip takes priority. If charts are unavailable, songs and stages still install. Use the converted chart tools to add or remove charts separately.': '설치·업데이트 때 초급·중급·상급을 자동으로 받습니다. 직접 추가한 sifac-charts.zip이 있으면 먼저 사용합니다. 받지 못하면 곡과 무대만 설치합니다. 채보만 설치하거나 제거할 때는 변환 채보 도구를 이용하세요.',\n",
+        "    'SIFAC · Stages for MVs and MP4 export': 'SIFAC · MV / MP4 무대 선택',\n",
+        "    'Apply': '적용',\n",
+        "    'Special stage': '특별 스테이지',\n",
+        "    'Auto · Download charts with songs': '자동 · 채보도 함께 받기',\n",
+        "    'Auto · {file}': '자동 · {file}',\n",
+        "    'Songs and stages only this time': '이번에는 곡과 무대만 설치',\n",
+        "})\n",
+        "_TABLES[\"ja\"].update({\n",
+        "    'SIFAC · 65 songs and 30 stages': 'SIFAC · 65曲 / ステージ30種',\n",
+        "    'GL Android · Archive.org · 2.70 GB for the first download. Later updates download only changed songs and stages.': 'GL Android · Archive.org · 初回は2.70 GBです。次回からは変更された楽曲とステージのみ取得します。',\n",
+        "    'Install or update': 'インストール・更新',\n",
+        "    'Charts · Beginner, Intermediate and Advanced': '譜面 · 初級・中級・上級',\n",
+        "    'Install or update all three chart difficulties with the songs. A local sifac-charts.zip takes priority. If charts are unavailable, songs and stages still install. Use the converted chart tools to add or remove charts separately.': '楽曲のインストール・更新時に初級・中級・上級の譜面も取得します。追加済みの sifac-charts.zip があれば優先します。取得できない場合は楽曲とステージのみインストールします。譜面だけを追加・削除するには変換譜面ツールを使用してください。',\n",
+        "    'SIFAC · Stages for MVs and MP4 export': 'SIFAC · MV・MP4出力のステージ選択',\n",
+        "    'Apply': '適用',\n",
+        "    'Special stage': '特別ステージ',\n",
+        "    'Auto · Download charts with songs': '自動 · 楽曲と一緒に譜面を取得',\n",
+        "    'Auto · {file}': '自動 · {file}',\n",
+        "    'Songs and stages only this time': '今回は楽曲とステージのみインストール',\n",
+        "})\n"
+      ]
+    ]
+  ],
+  "adminui/jobs.py": [
+    [
+      237,
+      238,
+      [
+        "_PLATFORM = \"android\"\n"
+      ]
+    ]
+  ],
+  "adminui/tools/registry.py": [
+    [
+      722,
+      722,
+      [
+        "    additions={}\n",
+        "    if \"sifac_common_install\" in _BY_ID:\n",
+        "        from adminui.jobs import sifac_updates\n",
+        "        if sifac_updates.current():\n",
+        "            additions={a[\"id\"]:a for a in sifac_common.tools()}\n",
+        "            inst=additions[\"sifac_common_install\"]\n",
+        "            inst.update(label=\"SIFAC\",description=\"GL Android · Archive.org\")\n",
+        "            additions[\"sifac_common_stage\"][\"description\"]=\"SIFAC\"\n"
+      ]
+    ],
+    [
+      723,
+      723,
+      [
+        "        t=additions.get(t[\"id\"],t)\n"
+      ]
+    ]
+  ],
+  "adminui/tools/sifac.py": [
+    [
+      105,
+      108,
+      []
+    ]
+  ],
+  "adminui/tools/sifac_android_data.py": [
+    [
+      83,
+      84,
+      [
+        "        verify(row.file_size == 8085276)\n"
+      ]
+    ],
+    [
+      85,
+      86,
+      [
+        "    verify(hashlib.sha256(raw).hexdigest() == \"060ae4f62bb53740fd77eab63365c6e6d78114fdb879a357b00540bf695a4f92\")\n"
+      ]
+    ]
+  ],
+  "adminui/tools/sifac_common.py": [
+    [
+      4,
+      5,
+      [
+        "from adminui.tools.sifac import _root, STAGE_NAMES\n",
+        "from adminui import i18n\n"
+      ]
+    ],
+    [
+      7,
+      8,
+      [
+        "HASH = \"5424c90a7c8131d9cd846c80949fbbedbc9e465fe508d9b7a154b282104fcfd0\"\n"
+      ]
+    ],
+    [
+      13,
+      13,
+      [
+        "    from adminui.jobs import sifac_updates\n",
+        "    active=sifac_updates.current()\n",
+        "    if active:return active[1]\n"
+      ]
+    ],
+    [
+      97,
+      98,
+      [
+        "    return f\"{len(groups(info))}곡 · 무대 {len(stage_numbers(info))}개 · 자료 {revision(info)[:12]} · 제어 파일 {control_count}개 복구\"\n"
+      ]
+    ],
+    [
+      123,
+      125,
+      [
+        "    lang = query.get('lang') or os.environ.get('SIFAS_LANG')\n",
+        "    automatic = (i18n.tr('Auto · {file}', lang).format(file=files[0].name) if files\n",
+        "                 else i18n.tr('Auto · Download charts with songs', lang))\n",
+        "    return [dict(value='auto', label=automatic),\n",
+        "            dict(value='off', label=i18n.tr('Songs and stages only this time', lang))]\n"
+      ]
+    ],
+    [
+      234,
+      235,
+      [
+        "        job.log(f\"설치 완료 · {len(groups(info))}곡 / 무대 {len(stage_numbers(info))}개\")\n"
+      ]
+    ],
+    [
+      255,
+      256,
+      [
+        "    stages=[dict(value=str(x),label=STAGE_NAMES.get('st%03d'%x,'st%03d'%x)) for x in stage_numbers(data)]\n"
+      ]
+    ],
+    [
+      262,
+      263,
+      [
+        "        dict(id='sifac_common_install',label='SIFAC · 65 songs and 30 stages',description='GL Android · Archive.org · 2.70 GB for the first download. Later updates download only changed songs and stages.',\n"
+      ]
+    ],
+    [
+      264,
+      266,
+      [
+        "             run_label='Install or update', options=chart_options, fields=[\n",
+        "                 dict(name='addon', label='Charts · Beginner, Intermediate and Advanced', type='dynamic_select',\n"
+      ]
+    ],
+    [
+      268,
+      271,
+      [
+        "                      help='Install or update all three chart difficulties with the songs. A local sifac-charts.zip takes priority. If charts are unavailable, songs and stages still install. Use the converted chart tools to add or remove charts separately.')]),\n",
+        "        dict(id='sifac_common_stage',label='SIFAC · Stages for MVs and MP4 export',description='μ’s · 001–019 (−010) / Aqours · 101–112',\n"
+      ]
+    ],
+    [
+      274,
+      275,
+      [
+        "                   for key, label in zip(('hall', 'outdoor', 'special'), ('Hall', 'Outdoor', 'Special stage'))]])]\n"
+      ]
+    ]
+  ],
+  "adminui/tools/sifac_units.py": [
+    [
+      7,
+      8,
+      [
+        "from adminui.tools.sifac_android_data import package_data as _bundled\n",
+        "\n",
+        "def package_data():\n",
+        "    from adminui.jobs import sifac_updates\n",
+        "    active=sifac_updates.current()\n",
+        "    return active[0] if active else _bundled()\n",
+        "\n",
+        "def codes(info,kind):\n",
+        "    return {u['code'] for u in info['units'] if u['kind']==kind}\n",
+        "\n"
+      ]
+    ],
+    [
+      40,
+      41,
+      [
+        "    need(old['schema']==info['schema'] and existing<=set(groups(old))<=ids and codes(old,\"stages\")<=codes(info,\"stages\"),'Incompatible release')\n"
+      ]
+    ],
+    [
+      420,
+      421,
+      [
+        "    need(ids=={93000+int(c) for c in codes(info,\"songs\")},'Incomplete SIFAC song set')\n"
+      ]
+    ],
+    [
+      453,
+      454,
+      [
+        "    need(len(live_rows)==3*len(codes(info,\"songs\")) and len({r[1] for r in live_rows if r[1]})==len(codes(info,\"songs\")),'Missing SIFAC stage effects')\n"
+      ]
+    ],
+    [
+      494,
+      495,
+      [
+        "    need(set(patches)==codes(info,\"songs\"),'Incomplete timeline patch')\n"
+      ]
+    ],
+    [
+      569,
+      570,
+      [
+        "    need(set(patches)==codes(info,\"stages\"),'Incomplete shared stage patch')\n"
+      ]
+    ]
+  ],
+  "sifac_catalog.py": [
+    [
+      0,
+      1,
+      [
+        "\"\"\"The pinned SIFAC catalogs of Elichika 17.39 and 17.45 and the corrections its songs and stages need.\n"
+      ]
+    ],
+    [
+      17,
+      22,
+      [
+        "KIT_CATALOGS = {KIT[1:]: CATALOG, KIT_1745[1:]: CATALOG_1745}\n"
+      ]
+    ],
+    [
+      59,
+      60,
+      [
+        "    need((len(data), hashlib.sha256(data).hexdigest()) in (CATALOG[1:], CATALOG_1745[1:]), NOT_THE_CATALOG)\n"
+      ]
+    ],
+    [
+      189,
+      190,
+      [
+        "    def __init__(self, path):\n"
+      ]
+    ],
+    [
+      194,
+      200,
+      []
+    ],
+    [
+      235,
+      237,
+      [
+        "    \"\"\"The first kit in the given folders: an unpacked sifac-kit folder or a sifac-kit.zip, also \"sifac-kit (1).zip\".\"\"\"\n",
+        "    wrong = None\n"
+      ]
+    ],
+    [
+      241,
+      246,
+      [
+        "                    return Kit(path)\n"
+      ]
+    ],
+    [
+      248,
+      250,
+      []
+    ]
+  ],
+  "webtools/web/static/mv-studio-native.js": [
+    [
+      13,
+      17,
+      []
+    ],
+    [
+      18,
+      31,
+      []
+    ],
+    [
+      225,
+      227,
+      []
+    ],
+    [
+      351,
+      354,
+      []
+    ],
+    [
+      363,
+      366,
+      [
+        "      open.hidden = !active || !list.length;\n",
+        "      open.textContent = tr(sameStage()\n"
+      ]
+    ],
+    [
+      371,
+      372,
+      []
+    ],
+    [
+      385,
+      388,
+      [
+        "        : notice || transportNotice || (active && (pending || status?.phase === \"opening\") ? \"Loading original engine…\"\n"
+      ]
+    ],
+    [
+      394,
+      395,
+      [
+        "      if (autoOpen && autoOpen.project === project && visible && !closing && !open.hidden && !open.disabled) openStage();\n"
+      ]
+    ],
+    [
+      416,
+      417,
+      [
+        "          if (!closing) notice = \"The original MV session ended. Your timeline edits are still here.\";\n"
+      ]
+    ],
+    [
+      469,
+      470,
+      [
+        "        else if (desktopPreview) pollTimer = global.setTimeout(poll, 1500);\n"
+      ]
+    ],
+    [
+      506,
+      513,
+      []
+    ],
+    [
+      526,
+      527,
+      []
+    ],
+    [
+      565,
+      579,
+      [
+        "      if (open.disabled || !selected || !connect()) return;\n"
+      ]
+    ],
+    [
+      604,
+      605,
+      [
+        "          throw new Error(\"The original MV engine is unavailable.\");\n"
+      ]
+    ]
+  ]
+}

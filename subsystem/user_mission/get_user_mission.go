@@ -36,13 +36,12 @@ func getUserMission(session *userdata.Session, missionId int32) client.UserMissi
 			IsReceivedReward: false,
 			NewExpiredAt:     0,
 		}
-		// carry over old progress or initialize it
+		// carry over old progress, then initialize it: an initializer can keep the higher one of the two
+		*ptr = defaultInitializer(session, *ptr)
 		mission := session.Gamedata.Mission[missionId]
 		initializer, exist := missionInitializers[mission.MissionClearConditionType]
 		if exist {
 			*ptr = initializer(session, *ptr)
-		} else {
-			*ptr = defaultInitializer(session, *ptr)
 		}
 	}
 	return *ptr

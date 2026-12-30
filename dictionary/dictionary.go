@@ -11,6 +11,7 @@ import (
 	"elichika/utils"
 
 	"strings"
+	"sync"
 
 	"xorm.io/xorm"
 )
@@ -21,6 +22,10 @@ type Dictionary struct {
 	Dictionaries     map[string]*xorm.Engine
 	ClientDictionary map[string]string // there is no need to load the whole client dictionary, but we might use some keys a lot
 	ServerDictionary map[string]string
+
+	// ClientDictionary is filled while requests are handled, and not all of that
+	// happens while the request holds the user database
+	clientDictionaryMutex sync.RWMutex
 }
 
 func (dictionary *Dictionary) Init(path string, language string) {
@@ -63,7 +68,9 @@ func (dictionary *Dictionary) Init(path string, language string) {
 }
 
 func (dictionary *Dictionary) Resolve(id string) string {
+	dictionary.clientDictionaryMutex.RLock()
 	result, exist := dictionary.ClientDictionary[id]
+	dictionary.clientDictionaryMutex.RUnlock()
 	if exist {
 		return result
 	}
@@ -77,7 +84,9 @@ func (dictionary *Dictionary) Resolve(id string) string {
 	if !exist {
 		log.Printf("Warning: client dictionary key doesn't exist: %s\n", id)
 	}
+	dictionary.clientDictionaryMutex.Lock()
 	dictionary.ClientDictionary[id] = result
+	dictionary.clientDictionaryMutex.Unlock()
 	return result
 }
 

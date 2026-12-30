@@ -5,7 +5,10 @@ import (
 	"elichika/generic"
 	"elichika/userdata/database"
 
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -123,5 +126,132 @@ func TestDeleteAccountRefusesAnUnknownAccountWithoutABackup(t *testing.T) {
 	}
 	if users, _ := ListAccounts(engine); len(users) != 2 {
 		t.Fatal("an unknown delete changed the accounts")
+	}
+}
+
+func fileNames(t *testing.T, directory string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestDeleteAccountKeepsTheNewestFiveBackups(t *testing.T) {
+	engine := userManagerFixture(t)
+	backupDir := t.TempDir()
+	// the ids are in the other order than the times, and 3 is the newest one
+	for day := 1; day <= 7; day++ {
+		name := fmt.Sprintf("userdata_before_deleting_%d_202610%02d_010203.db", 10-day, day)
+		if err := os.WriteFile(filepath.Join(backupDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := []string{"userdata.db", "userdata_before_deleting_1_20250101_010203.db.bak", "userdata_before_deleting_mine.db", "userdata_backup_20250101.db"}
+	for _, name := range others {
+		if err := os.WriteFile(filepath.Join(backupDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const folder = "userdata_before_deleting_1_20250101_010203.db"
+	if err := os.Mkdir(filepath.Join(backupDir, folder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	others = append(others, folder)
+
+	expect := func(backups ...string) {
+		t.Helper()
+		want := append(slices.Clone(others), backups...)
+		slices.Sort(want)
+		if got := fileNames(t, backupDir); !slices.Equal(got, want) {
+			t.Fatalf("the files are\n%q, want\n%q", got, want)
+		}
+	}
+	// an unknown account changes nothing
+	if _, err := DeleteAccount(engine, 999, backupDir, time.Now()); err != ErrAccountNotFound {
+		t.Fatalf("got %v", err)
+	}
+	if got := len(fileNames(t, backupDir)); got != 7+len(others) {
+		t.Fatalf("%d files are left", got)
+	}
+
+	if _, err := DeleteAccount(engine, 101, backupDir, time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	expect("userdata_before_deleting_101_20261126_010203.db", "userdata_before_deleting_3_20261007_010203.db",
+		"userdata_before_deleting_4_20261006_010203.db", "userdata_before_deleting_5_20261005_010203.db",
+		"userdata_before_deleting_6_20261004_010203.db")
+
+	// the clock of the device was wrong: the copy that was just made is kept anyway
+	if _, err := DeleteAccount(engine, 202, backupDir, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	expect("userdata_before_deleting_202_20200101_000000.db", "userdata_before_deleting_101_20261126_010203.db",
+		"userdata_before_deleting_3_20261007_010203.db", "userdata_before_deleting_4_20261006_010203.db",
+		"userdata_before_deleting_5_20261005_010203.db")
+}
+
+// Copies from a time when the clock was ahead must not push out the ones that are made after them.
+func TestBackupsFromTheFutureAreRemovedFirst(t *testing.T) {
+	engine := userManagerFixture(t)
+	backupDir := t.TempDir()
+	for day := 1; day <= 4; day++ {
+		if err := os.WriteFile(filepath.Join(backupDir, fmt.Sprintf("userdata_before_deleting_%d_2030010%d_010203.db", day, day)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for minute, userId := range []int32{101, 202} {
+		if _, err := DeleteAccount(engine, userId, backupDir, time.Date(2026, 12, 22, 10, minute, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"userdata_before_deleting_101_20261222_100000.db", "userdata_before_deleting_202_20261222_100100.db",
+		"userdata_before_deleting_2_20300102_010203.db", "userdata_before_deleting_3_20300103_010203.db",
+		"userdata_before_deleting_4_20300104_010203.db"}
+	slices.Sort(want)
+	if got := fileNames(t, backupDir); !slices.Equal(got, want) {
+		t.Fatalf("the files are\n%q, want\n%q", got, want)
+	}
+}
+
+func TestFailedDeleteLeavesNoBackup(t *testing.T) {
+	engine := userManagerFixture(t)
+	if _, err := engine.Exec("CREATE TRIGGER t_test BEFORE DELETE ON u_status BEGIN SELECT RAISE(ABORT, 'test failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := t.TempDir()
+	if _, err := DeleteAccount(engine, 101, backupDir, time.Now()); err == nil {
+		t.Fatal("the delete must fail")
+	}
+	if got := fileNames(t, backupDir); len(got) != 0 {
+		t.Fatalf("the account is still there, but there are copies: %q", got)
+	}
+	if n := countRows(t, engine, "SELECT 1 FROM u_card WHERE user_id = ?", 101); n != 1 {
+		t.Fatal("the failed delete removed a part of the account")
+	}
+}
+
+func TestDeletingAnAccountTwiceAtOnceKeepsItsBackup(t *testing.T) {
+	engine := userManagerFixture(t)
+	backupDir := t.TempDir()
+	now := time.Now()
+	results := make(chan error, 2)
+	for i := 0; i < cap(results); i++ {
+		go func() {
+			_, err := DeleteAccount(engine, 101, backupDir, now)
+			results <- err
+		}()
+	}
+	first, second := <-results, <-results
+	if (first == nil) == (second == nil) {
+		t.Fatalf("one of the two must succeed: %v, %v", first, second)
+	}
+	if got := fileNames(t, backupDir); len(got) != 1 {
+		t.Fatalf("the copies are %q", got)
 	}
 }

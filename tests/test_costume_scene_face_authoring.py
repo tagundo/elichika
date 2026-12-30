@@ -15,10 +15,13 @@ from UnityPy.streams import EndianBinaryReader
 
 import costume_clone as clone
 import costume_clone_assets as identity
+import costume_installed
 import costume_management as management
 import costume_scene_clones as canonical
 import costume_scene_installer as installer
+from test_costume_face_management import with_trees
 import test_costume_scene_clone_interop as native_fixture
+import unity_platforms
 
 
 class SceneFaceAuthoringLifecycleTests(unittest.TestCase):
@@ -179,6 +182,67 @@ class SceneFaceAuthoringLifecycleTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT * FROM member_model WHERE asset_path='Z$'").fetchall(), rows)
                 self.assertEqual(db.execute("SELECT * FROM member_model_dependency WHERE asset_path='Z$' ORDER BY dependency").fetchall(), dependencies)
         self.assertEqual(json.loads(management.startup_check_json(self.root)), {"status": "CLEAN"})
+
+    def one_game(self, archive, platform):
+        """The archive as somebody makes it who has one game."""
+        document = installer.read_package(archive)
+        manifest, files = document["manifest"], document["files"]
+        absent = unity_platforms.other(platform)
+        for key in ("platforms", "canonical_goldens", "authoring", "dependencies", "navi_sync", "face_authoring"):
+            manifest.get(key, {}).pop(absent, None)
+        for region in manifest["source_provenance"].values():
+            del region[absent]
+        # The models a game loads get type trees, as those of real costumes have them.
+        new = {reference["member"]: with_trees(files[reference["member"]]) for reference in installer._execution(manifest, platform).values()}
+        files.update(new)
+        for family in (manifest["platforms"], manifest["dependencies"]):
+            for role, reference in family[platform].items():
+                if reference and reference["member"] in new:
+                    family[platform][role] = self.codec.reference(reference["member"], new[reference["member"]], platform)
+        members = set(installer._resource_members(manifest))
+        path = self.root / f"{Path(archive).stem}-{platform}.zip"
+        path.write_bytes(self.codec.encode_package(manifest, {name: raw for name, raw in files.items() if name in members}))
+        return path
+
+    def test_a_scene_for_one_game_installs_and_clones_for_both_and_is_removed_without_a_trace(self):
+        before = {path: sqlite3.connect(path).execute("SELECT count(*) FROM m_asset_pack").fetchone() for path in map(str, self.original_face_catalogs)}
+        for archive, private in ((self.fixture.source["archive_path"], False), (self.archive, True)):
+            for platform in ("android", "ios"):
+                with self.subTest(private=private, platform=platform):
+                    path = self.one_game(archive, platform)
+                    result = installer.install_package(path, root=self.root, do_backup=False, log=lambda _: None)
+                    self.assertEqual([note["kind"] for note in result["notes"]], ["finished", "made"])
+                    cloned = clone.clone_costume(209, result["suit_id"], 109, do_backup=False, log=lambda _: None)
+                    document = installer.read_package(canonical.resolve_canonical_clone_source(cloned)["archive_path"])
+                    self.assertEqual(set(document["manifest"]["platforms"]), {platform})
+                    receipts = [self.receipt_for(self.root, number) for number in (cloned, result["suit_id"])]
+                    for receipt in receipts:
+                        models = self.models(receipt)
+                        self.assertEqual({(len(found), game) for (_, game), found in models.items()},
+                                         {(4 if receipt["kind"] == "clone" else 3 if private else 2, game) for game in ("android", "ios")})
+                        for (catalog, game), found in models.items():
+                            twin = models[catalog.replace("asset_i_", "asset_a_"), "android"]
+                            self.assertEqual({path: links for path, (_, links) in found.items()}, {path: links for path, (_, links) in twin.items()})
+                            self.assertEqual({native for native, _ in found.values()}, {game})
+                    self.assertEqual(costume_installed.gaps(again=True), [])
+                    for receipt in receipts:
+                        with patch.object(management, "assert_server_stopped"):
+                            management.delete_install(receipt["install_id"], root=self.root, log=lambda _: None,
+                                expected_token=management.plan_delete(receipt["install_id"], self.root)["review_token"])
+        self.assertEqual({path: sqlite3.connect(path).execute("SELECT count(*) FROM m_asset_pack").fetchone() for path in before}, before)
+        self.assertEqual({path for path in self.fixture.fixture.packs.iterdir() if path.is_file()}, set(self.original_packs))
+
+    def models(self, receipt):
+        """{(catalog, game): {model: (game its file is made for, what it uses)}} of an installation."""
+        files, found = {Path(row["path"]).name: row["path"] for row in receipt["owned_files"]}, {}
+        for item in receipt["owned_rows"]:
+            if item["table"] == "member_model":
+                path = item["row"]["asset_path"]
+                with sqlite3.connect(item["db"]) as db:
+                    links = {linked for linked, in db.execute("SELECT dependency FROM member_model_dependency WHERE asset_path=?", (path,))}
+                found.setdefault((item["db"], "ios" if "/asset_i_" in item["db"] else "android"), {})[path] = (
+                    unity_platforms.platform_of(files[item["row"]["pack_name"]]), links)
+        return found
 
     def invalid_envelope(self, manifest, name):
         path = self.root / name

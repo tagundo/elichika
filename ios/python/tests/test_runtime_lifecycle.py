@@ -58,6 +58,71 @@ class RetryTests(unittest.TestCase):
                                    *[{"region": "gl"}] * 5])
         self.assertEqual(options["client_db_memory_bytes"], 1)
 
+    def test_the_japanese_game_starts_with_its_data_in_every_app_language(self):
+        """The server refuses other game data for JP, and saving a Korean app language changes the next start."""
+        started = []
+        native = types.SimpleNamespace(go_start=lambda raw: started.append(json.loads(raw)))
+        for region, language in (("jp", "ko"), ("jp", "en"), ("jp", "ja"), ("gl", "ko")):
+            options = {"region": region, "language": language}
+            runtime.start_go(native, options)
+            self.assertEqual(options["language"], language)
+        self.assertEqual([row["language"] for row in started], ["ja", "ja", "ja", "ko"])
+
+    def test_a_second_app_says_that_the_first_one_has_the_ports(self):
+        """Before anything is prepared, and again when the port is taken during the preparation."""
+        from elichika_ios import listeners
+        import socket
+        for language, words in (("en", "Another app"), ("ko", "다른 앱"), ("ja", "別のアプリ"), ("zh", "Another app")):
+            for held in (True, False):
+                with self.subTest(language=language, held=held), tempfile.TemporaryDirectory() as directory, \
+                     socket.create_server(("0.0.0.0", 0)) as other:
+                    root, prepared = Path(directory), []
+                    (root / "source").mkdir()
+                    port = other.getsockname()[1]
+                    if not held:
+                        other.close()
+                    refused = json.dumps({"error": {"code": "LISTEN_FAILED", "message": f"listen tcp 127.0.0.1:{port}: bind: address already in use"}})
+                    native = types.SimpleNamespace(go_status=lambda: json.dumps({"state": "stopped", "phase": "stopped", "ready": False}),
+                                                   go_start=lambda config: refused, go_stop=lambda: None, report_event=lambda event: None)
+                    paths_before = list(sys.path)
+                    with patch.object(runtime, "_native", native), patch.object(runtime, "_scope", None), \
+                         patch.object(runtime, "_bootstrap_thread", None), patch.object(listeners, "PANEL_PORTS", ()), \
+                         patch.object(runtime, "_state", {"phase": "stopped", "ready": False}), \
+                         patch.object(runtime, "_prepare_data", side_effect=lambda config: prepared.append(1) or root), \
+                         patch.dict(sys.modules, {"_elichika_ios": native}):
+                        try:
+                            runtime.start(json.dumps({"payload_root": str(root / "source"), "data_root": str(root), "core_only": True,
+                                                      "region": "jp", "language": language, "listen_address": f"127.0.0.1:{port}",
+                                                      "token": "a" * 64, "ready_token": "b" * 64, "startup_timeout": 5}))
+                            runtime._bootstrap_thread.join(timeout=5)
+                            result = json.loads(runtime.status())
+                        finally:
+                            if runtime._scope:
+                                runtime._scope.uninstall()
+                            sys.path[:] = paths_before
+                    self.assertEqual(result["phase"], "failed")
+                    self.assertIn(words, result["error"])
+                    self.assertNotIn("PortInUse", result["error"])
+                    self.assertEqual(len(prepared), 0 if held else 1)
+
+    def test_every_go_start_refreshes_the_sifac_data_once_the_server_is_ready(self):
+        import threading
+        for phases, expected in (((("starting", False), ("starting", False), ("running", True)), ["/data"]),
+                                 ((("starting", False), ("error", False)), [])):
+            remaining, refreshed = iter(phases), []
+            def status():
+                phase, ready = next(remaining)
+                return json.dumps({"phase": phase, "ready": ready})
+            native = types.SimpleNamespace(go_start=lambda raw: "{}", go_status=status)
+            with self.subTest(phases=phases), patch("time.sleep"), \
+                 patch.dict(sys.modules, {"sifac_runtime_data": types.SimpleNamespace(refresh=refreshed.append)}):
+                runtime.start_go(native, {"data_root": "/data"})
+                for thread in threading.enumerate():
+                    if thread.name == "sifac-runtime":
+                        thread.join(5)
+                self.assertEqual(refreshed, expected)
+                self.assertIsNone(next(remaining, None))
+
     def test_stage_callback_is_absent_for_device_and_core_runtime(self):
         stages = []
         native = types.SimpleNamespace(probe_stage=stages.append)

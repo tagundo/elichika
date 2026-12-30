@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>elichika · DB Admin</title>
+  <title>Elichika · Server content</title>
   <link rel="stylesheet" href="/ui/style.css"/>
   <link rel="stylesheet" href="/ui/game-quality.css"/>
 </head>
 <body>
   <header>
-    <h1 data-i18n="elichika · Database Admin">elichika · Database Admin</h1>
+    <h1 data-i18n="Elichika · Server content">Elichika · Server content</h1>
     <select id="lang-select" aria-label="Language"></select>
   </header>
   <main>
@@ -18,19 +18,20 @@
       <div id="tool-list" class="tool-list"></div>
     </aside>
     <div id="tool-panel" class="tool-panel">
-      <p class="hint" data-i18n="Pick a tool on the left.">Pick a tool on the left.</p>
+      <p class="hint" data-i18n="Pick what you want to do from the list. On a narrow screen, swipe the list sideways to see more.">Pick what you want to do from the list. On a narrow screen, swipe the list sideways to see more.</p>
     </div>
   </main>
 
   <div id="console" class="console hidden">
     <div class="console-head">
-      <span id="console-title" data-i18n="Running…">Running…</span>
+      <span id="console-title" role="status" data-i18n="Running…">Running…</span>
       <progress id="progress" max="1" value="0"></progress>
       <span id="progress-text"></span>
       <button id="cancel-btn" data-i18n="Cancel">Cancel</button>
-      <button id="console-close" class="ghost">✕</button>
+      <button id="console-close" class="ghost" data-i18n-label="Close" aria-label="Close">✕</button>
     </div>
     <pre id="log"></pre>
+    <div id="job-offers" class="job-offers" hidden></div>
   </div>
 
   <script src="/static/vendor/three-r128/three.min.js"></script>

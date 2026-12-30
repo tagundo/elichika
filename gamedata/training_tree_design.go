@@ -47,9 +47,22 @@ func (tree *TrainingTree) Design() *TrainingTreeDesign {
 //   - A tree unlocked once each time a limit break is gained only consume 6 cells
 // - the above would requires some extra storage that is not compatible with the naive storage method, so some changes will be needed
 
+// return only the cells that this design has
+// some accounts store the cells of the biggest design for every card
+func (design *TrainingTreeDesign) existingCells(cells []client.UserCardTrainingTreeCell) []client.UserCardTrainingTreeCell {
+	existing := []client.UserCardTrainingTreeCell{}
+	for _, cell := range cells {
+		if cell.CellId >= 0 && cell.CellId < design.CellCount {
+			existing = append(existing, cell)
+		}
+	}
+	return existing
+}
+
 // Compress a slice of cells using whatever method we have
 // assume the slice contain correct cells in the naive form
 func (design *TrainingTreeDesign) Compress(cells []client.UserCardTrainingTreeCell) []client.UserCardTrainingTreeCell {
+	cells = design.existingCells(cells)
 	activateTimes := make([]int64, int(design.CellCount))
 	for _, cell := range cells {
 		activateTimes[int(cell.CellId)] = cell.ActivatedAt
@@ -79,6 +92,7 @@ func (design *TrainingTreeDesign) Compress(cells []client.UserCardTrainingTreeCe
 // Uncompress a slice of cells using whatever method we have
 // the slice can contain extra cells
 func (design *TrainingTreeDesign) Uncompress(cells []client.UserCardTrainingTreeCell) []client.UserCardTrainingTreeCell {
+	cells = design.existingCells(cells)
 	activateTimes := make([]int64, int(design.CellCount))
 	for i := 0; i < int(design.CellCount); i++ {
 		activateTimes[i] = (1 << 63) - 1

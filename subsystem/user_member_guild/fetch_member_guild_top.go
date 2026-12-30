@@ -3,14 +3,10 @@ package user_member_guild
 import (
 	"elichika/client"
 	"elichika/client/response"
-	"elichika/enum"
 	"elichika/generic"
 	"elichika/subsystem/user_info_trigger"
-	"elichika/subsystem/user_present"
 	"elichika/userdata"
 	"elichika/utils"
-
-	"fmt"
 )
 
 // this response has 3 different states it can return:
@@ -33,18 +29,12 @@ func FetchMemberGuildTop(session *userdata.Session) response.FetchMemberGuildTop
 			FetchMemberGuildRankingAnimationInfos(session, previousMemberGuildId)
 	}
 
-	resultTriggers := []client.UserInfoTriggerBasic{}
-	err := session.Db.Table("u_info_trigger_basic").Where("user_id = ? AND info_trigger_type = ?",
-		session.UserId, enum.InfoTriggerTypeMemberGuildRankingShowResult).Find(&resultTriggers)
-	utils.CheckErr(err)
 	hasResultTrigger := false
-	for i, trigger := range resultTriggers {
-		if trigger.LimitAt.Value >= session.Time.Unix() {
+	for _, trigger := range getRankingResultTriggers(session) {
+		// a trigger that is older than that was missed, CheckPreviousMemberGuildReward handles it
+		if getRankingResultMemberGuildId(session, trigger) == previousMemberGuildId {
 			hasResultTrigger = true
-		}
-		if i == 0 {
-			// always remove the triggers of this type, if any
-			user_info_trigger.DeleteTriggerBasicByType(session, enum.InfoTriggerTypeMemberGuildRankingShowResult)
+			user_info_trigger.DeleteTriggerBasic(session, trigger.TriggerId)
 		}
 	}
 	if hasResultTrigger ||
@@ -59,59 +49,14 @@ func FetchMemberGuildTop(session *userdata.Session) response.FetchMemberGuildTop
 		resp.MemberGuildTopStatus.MemberGuildRankingAnimationInfo =
 			resp.MemberGuildTopStatus.MemberGuildRankingResultAnimationInfo
 
-		var userRank int64
-		var err error
-		if userMemberGuild.TotalPoint > 0 {
-			userRank, err = session.Db.Table("u_member_guild").Where("member_master_id = ? AND member_guild_id = ? AND total_point > ?",
-				memberMasterId, previousMemberGuildId, userMemberGuild.TotalPoint).OrderBy("total_point DESC").
-				Limit(int(session.Gamedata.MemberGuildRankingRewardInside[memberMasterId].RankNumberLimit)).Count()
-			utils.CheckErr(err)
-			userRank++
-			if int32(userRank) > session.Gamedata.MemberGuildRankingRewardInside[memberMasterId].RankNumberLimit {
-				// having rally power and rank 0 mean unranked
-				userRank = 0
-			}
-		}
-
 		resp.MemberGuildTopStatus.MemberGuildInfo = client.MemberGuildTopInfo{
-			MemberGuildUserRankingOrder: int32(userRank),
+			// having rally power and rank 0 mean unranked
+			MemberGuildUserRankingOrder: getUserRankWithinChannel(session, userMemberGuild),
 			MemberGuildUserRankingPoint: userMemberGuild.TotalPoint,
 			// the other fields are unnecessary here
 		}
 		if hasResultTrigger {
-			insideContent := session.Gamedata.MemberGuildRankingRewardInside[userMemberGuild.MemberMasterId].
-				GetRewardContent(int32(userRank))
-			if userRank > 0 {
-				user_present.AddPresentWithDuration(session, client.PresentItem{
-					Content:          *insideContent,
-					PresentRouteType: enum.PresentRouteTypeMemberGuildInsideRankingReward,
-					PresentRouteId:   generic.NewNullable(memberMasterId),
-					ParamClient:      generic.NewNullable(fmt.Sprint(userRank)),
-				}, user_present.Duration30Days)
-			} else {
-				user_present.AddPresentWithDuration(session, client.PresentItem{
-					Content:          *insideContent,
-					PresentRouteType: enum.PresentRouteTypeMemberGuildInsideRankingReward,
-					PresentRouteId:   generic.NewNullable(memberMasterId),
-				}, user_present.Duration30Days)
-			}
-
-			guildRank := int32(1)
-			for _, info := range resp.MemberGuildTopStatus.MemberGuildRankingResultAnimationInfo.Slice {
-				if info.MemberMasterId == memberMasterId {
-					guildRank = info.MemberGuildRankingOrder
-					break
-				}
-			}
-			outsideContent := session.Gamedata.MemberGuildRankingRewardOutside[userMemberGuild.MemberMasterId].
-				GetRewardContent(guildRank)
-
-			user_present.AddPresentWithDuration(session, client.PresentItem{
-				Content:          *outsideContent,
-				PresentRouteType: enum.PresentRouteTypeMemberGuildOutsideRankingReward,
-				PresentRouteId:   generic.NewNullable(memberMasterId),
-				ParamClient:      generic.NewNullable(fmt.Sprint(guildRank)),
-			}, user_present.Duration30Days)
+			payRankingReward(session, previousMemberGuildId)
 		}
 	} else {
 		resp.MemberGuildTopStatus.MemberGuildRankingAnimationInfo =

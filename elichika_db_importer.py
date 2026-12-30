@@ -3,7 +3,12 @@ import os
 import shutil
 import sys
 import platform
+from addon_store import remember_packs
+from addon_zip import SQL_FAILED, SQL_PARTLY, AddonError
+import costume_installed
+import costume_prepare
 from sukusta_paths import installer_scan_path
+from unity_platforms import NUMBERS, other, sentence
 
 check_json_config = "config.json"
 
@@ -26,8 +31,30 @@ def clear_terminal():
     elif system == 'Linux' or system == 'Darwin':
         os.system('clear') 
     
+def watch_packs(connection):
+    """Collect the name of every pack whose row the SQL adds or changes, in the temporary table touched_packs."""
+    connection.execute("CREATE TEMP TABLE touched_packs(name TEXT)")
+    for (table,) in connection.execute("SELECT name FROM main.sqlite_master WHERE type='table'").fetchall():
+        for column in [row[1] for row in connection.execute(f'PRAGMA main.table_info("{table}")')]:
+            if column in ("pack_name", "metapack_name", "acb_pack_name", "awb_pack_name"):
+                for change in ("INSERT", "UPDATE"):
+                    connection.execute(f'CREATE TEMP TRIGGER "watch_{table}_{column}_{change}" AFTER {change} ON main."{table}" '
+                                       f'BEGIN INSERT INTO touched_packs VALUES(new."{column}"); END')
+
+
+def one_game_notes(names):
+    """Every catalog gets the same rows, but a 3D file is for one game. Only files on this device can be looked at."""
+    found = {}
+    for name in sorted(names):
+        file = costume_installed.find(name)
+        if file:
+            found.setdefault(costume_installed.made_for(file), []).append(name)
+    return [{"kind": "imported", "A": game, "B": other(game), "name": found[game]} for game in NUMBERS if game in found]
+
+
 def import_to_multiple_dbs(source_sql_file, target_db_list):
     # Split SQL statements into individual queries
+    failed, touched = [], set()
     with open(source_sql_file, 'r') as sql_file:
         sql_statements = sql_file.read()
     queries = sql_statements.split(';')
@@ -37,6 +64,7 @@ def import_to_multiple_dbs(source_sql_file, target_db_list):
         target_cursor = target_conn.cursor()
 
         try:
+            watch_packs(target_conn)
             # Execute each query in the target database
             for query in queries:
                 if query.strip():  # Skip empty queries
@@ -47,15 +75,28 @@ def import_to_multiple_dbs(source_sql_file, target_db_list):
                             raise
                         #print(f"Skipping query in {target_db}: {e}")
 
+            packs = {name for name, in target_conn.execute("SELECT DISTINCT name FROM touched_packs") if name}
+            if packs:
+                remember_packs(packs)
             target_conn.commit()
+            touched |= packs
             print(f"Patched to {target_db}.")
 
-        except sqlite3.Error as e:
+        except (sqlite3.Error, sqlite3.Warning) as e:  # closing without a commit takes this database back
             print(f"SQLite error in {target_db}: {e}")
+            failed.append((os.path.basename(target_db), e))
 
         finally:
             # Close the target database connection
             target_conn.close()
+    if failed:  # "installed" was reported even when not a single database had taken the SQL
+        reason = str(failed[0][1])
+        if len(failed) == len(target_db_list):
+            sys.exit(AddonError(SQL_FAILED, reason=reason))
+        sys.exit(AddonError(SQL_PARTLY, files=", ".join(name for name, _ in failed), reason=reason))
+    notes = one_game_notes(touched)
+    print(sentence(notes, costume_prepare.language()))
+    costume_prepare.tell(os.path.basename(source_sql_file), notes)
 
 # List all files in the directory and its subdirectories with a ".zip" extension
 zip_files = []

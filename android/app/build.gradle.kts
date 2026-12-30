@@ -172,6 +172,16 @@ android {
         viewBinding = true
     }
     // Test APK only: keep the synthetic DBs out of the production payload/APK.
+    // Optional private GL bank produced by android/ci/prepare_android_sifac.py.
+    providers.gradleProperty("sifacAndroidAssets").orNull?.let { location ->
+        val bank = file(location)
+        require(bank.resolve("sifac-android.json").isFile &&
+                bank.resolve("sifac-runtime/index").isFile &&
+                bank.resolve("sifac-patches").listFiles { f -> f.extension == "diff" }?.size == 30) {
+            "Incomplete Android SIFAC bank"
+        }
+        sourceSets.getByName("main").assets.srcDir(bank)
+    }
     sourceSets.getByName("androidTest").assets.srcDir(
         layout.buildDirectory.dir("generated/serverConfigTestAssets")
     )

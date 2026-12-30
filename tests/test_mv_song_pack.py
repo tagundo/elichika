@@ -203,6 +203,22 @@ class SongPackTest(unittest.TestCase):
             with patch.object(packs, "_editor_version", return_value=5):
                 self.assertEqual(packs._selected_target(self.root, archive, pack, None), "editor")
 
+    def test_v6_stored_take_motion_requires_the_v6_editor_bridge(self):
+        # MVSTG06 (stored SIFAC stage takes): a v5 bridge keeps the standalone route or refuses the editor target.
+        create_pack(self.path, editor_motion=b"MVSTG06\0" + ASSET.to_bytes(4, "little"))
+        with packs._archive(self.path) as archive:
+            pack = packs._read_package(archive)
+            with patch.object(packs, "_editor_version", return_value=5):
+                self.assertEqual(packs._selected_target(self.root, archive, pack, None), "standalone")
+                with self.assertRaisesRegex(packs.PackError, "native stage motion version 6"):
+                    packs._selected_target(self.root, archive, pack, "editor")
+            with patch.object(packs, "_editor_version", return_value=6):
+                self.assertEqual(packs._selected_target(self.root, archive, pack, None), "editor")
+        create_pack(self.path, targets=("editor",), editor_motion=b"MVSTG06\0" + ASSET.to_bytes(4, "little"))
+        with patch.object(packs, "_editor_version", return_value=5), \
+                self.assertRaisesRegex(packs.PackError, "native stage motion version 6"):
+            packs.install_package(self.root, self.path)
+
     @patch("mv_song_pack._editor_version", return_value=4)
     @patch("mv_song_pack._catalog")
     def test_newer_motion_never_switches_an_installed_editor_to_standalone(self, read_catalog, _):

@@ -14,7 +14,10 @@ func GetFriendViewList(session *userdata.Session) client.FriendViewList {
 	friends := []database.UserFriendStatus{}
 	err := session.Db.Table("u_friend_status").Where("user_id = ?", session.UserId).Find(&friends)
 	utils.CheckErr(err)
+	// a player with an open request is already on this screen
+	listedUserIds := []int32{session.UserId}
 	for _, friendStatus := range friends {
+		listedUserIds = append(listedUserIds, friendStatus.OtherUserId)
 		if friendStatus.RequestStatus == enum.FriendRequestStatusFriend {
 			view.FriendList.Append(GetOtherUser(session, friendStatus.OtherUserId))
 		} else if friendStatus.IsRequestPending {
@@ -27,7 +30,7 @@ func GetFriendViewList(session *userdata.Session) client.FriendViewList {
 			UpdateUserFriendStatus(session, friendStatus)
 		}
 	}
-	recommend := GetRecommendedUserIds(session)
+	recommend := GetRecommendedUserIds(session, listedUserIds)
 	for _, otherUserId := range recommend {
 		view.RecomendPlayerList.Append(GetOtherUser(session, otherUserId))
 	}

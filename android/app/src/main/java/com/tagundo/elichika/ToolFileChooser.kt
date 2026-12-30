@@ -6,8 +6,9 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 
-/** Native document grants for file inputs in the two trusted local tool UIs. */
-internal class ToolFileChooser {
+/** Native document grants for file inputs in local tools and the authenticated account transfer form. */
+internal class ToolFileChooser(private val accountPage: (WebView) -> Boolean) {
+    private var account = false
     private var callback: ValueCallback<Array<Uri>>? = null
     private var owner: WebView? = null
     private var inFlight = false
@@ -22,7 +23,10 @@ internal class ToolFileChooser {
     fun client(launch: (Array<String>, Boolean) -> Unit): WebChromeClient = object : WebChromeClient() {
         override fun onShowFileChooser(view: WebView, result: ValueCallback<Array<Uri>>,
                                        params: FileChooserParams): Boolean {
-            if (!trusted(view.url) || params.mode !in setOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) return false
+            val importing = accountPage(view)
+            if (importing) {
+                if (params.mode != FileChooserParams.MODE_OPEN) return false
+            } else if (!trusted(view.url) || params.mode !in setOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) return false
             if (inFlight) {
                 // Never bind a late result from an older OS picker to a newer
                 // WebView callback. Finish that picker before another request.
@@ -30,10 +34,11 @@ internal class ToolFileChooser {
                 runCatching { result.onReceiveValue(null) }
                 return true
             }
+            account = importing
             callback = result; owner = view; inFlight = true
             multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
             val accepted = params.acceptTypes.orEmpty().flatMap { it.split(",") }.map { it.trim().lowercase() }
-            val types = if (".sifasmv" in accepted) {
+            val types = if (importing || ".sifasmv" in accepted) {
                 // Document providers can assign different MIME types to a custom extension.
                 // The installer validates the selected filename and archive.
                 arrayOf("*/*")
@@ -59,7 +64,8 @@ internal class ToolFileChooser {
         // URI grants come only from the OS document picker. JavaScript receives
         // File objects, whose bytes are uploaded; fake/local path strings never
         // become installer arguments. The shared form enforces its 128-file cap.
-        val accepted = trusted(view?.url) && unique.size <= 1024 &&
+        val allowed = if (account) view != null && accountPage(view) else trusted(view?.url)
+        val accepted = allowed && unique.size <= 1024 &&
             (multiple || unique.size <= 1) && unique.all { it.scheme == "content" }
         runCatching { result.onReceiveValue(if (accepted && unique.isNotEmpty()) unique.toTypedArray() else null) }
     }
@@ -73,6 +79,8 @@ internal class ToolFileChooser {
     fun cancelFor(view: WebView) {
         if (owner === view) cancel()
     }
+
+    fun awaitingAccount(): Boolean = inFlight && account && owner != null
 
     fun awaitingResult(): Boolean = inFlight
 

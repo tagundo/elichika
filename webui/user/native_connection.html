@@ -41,9 +41,28 @@ async function native_request(path, values) {
     const form = new FormData()
     form.append('user_id', sessionStorage.getItem('user_id') || '')
     Object.keys(values || {}).forEach(key => form.append(key, values[key]))
-    const result = await fetch('/webui/user/' + path, {method: 'POST', body: form, cache: 'no-store'})
-    const data = await result.json()
-    if (!result.ok || data.error) throw new Error(data.error || native_text('Request failed.'))
+    let result, data
+    try {
+        result = await fetch('/webui/user/' + path, {method: 'POST', body: form, cache: 'no-store'})
+    } catch (_) {
+        throw new Error(native_text('Cannot reach the server. Check the connection and try again.'))
+    }
+    try { data = await result.json() } catch (_) {}
+    if (!result.ok || !data || data.error) {
+        // Never show arbitrary server or browser text on the password panel.
+        let message = 'Request failed.'
+        switch (data && data.code) {
+        case 'choose_account': message = 'Choose a local account first.'; break
+        case 'confirm_change': message = 'Confirm the password change first.'; break
+        case 'save_failed': message = 'Could not save the password. Use 8–16 ASCII letters or digits and check write access to the private credential key.'; break
+        case 'no_password': message = 'No current managed password is available. Explicitly set or generate a new password below.'; break
+        }
+        if (data && data.code === 'no_password') {
+            native_hide_password()
+            native_password_available(false)
+        }
+        throw new Error(native_text(message))
+    }
     return data
 }
 function native_status(text) { document.getElementById('native-action-status').textContent = text }
@@ -65,7 +84,7 @@ async function native_reveal_password() {
         const data = await native_request('native_password/reveal')
         input.value = data.password
         input.type = 'text'
-    } catch (error) { native_hide_password(); native_password_available(false); native_status(error.message) }
+    } catch (error) { native_hide_password(); native_status(error.message) }
 }
 async function native_copy_password() {
     try {
@@ -92,7 +111,7 @@ async function native_set_password() {
     const passwordInput = document.getElementById('native-new-password')
     if (passwordInput.value && !passwordInput.checkValidity()) {
         native_status(native_text('Use 8–16 ASCII letters or digits.'))
-        passwordInput.reportValidity()
+        passwordInput.focus()
         return
     }
     try {

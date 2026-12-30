@@ -103,7 +103,10 @@ python3 live_dance_installer.py --db assets --live-id 1002 \
     --timeline daring_timeline.bytes --motion daring_motion.bundle --stage 12
 ```
 
-설치 후, `camera_live_timeline_replacer.py`와 마찬가지로 `config.json`의 `cdn_server`가
+파일은 Android용이나 iOS용 중 하나만 있으면 됩니다. 두 게임의 파일은 플랫폼 번호만 다르므로 나머지 게임용은
+설치할 때 만들어집니다.
+
+설치 후, `config.json`의 `cdn_server`가
 `http://127.0.0.1:8080/static`을 가리켜야 클라이언트가 새 에셋을 받습니다.
 
 ---
@@ -120,7 +123,7 @@ python3 live_dance_installer.py --db assets --live-id 1002 \
 | 도구 | 하는 일 | 난이도 처리 |
 |------|---------|-------------|
 | `live_addon_installer.py` | **새 곡 자체**를 추가(m_live + 비트맵 + 오디오) | 이지/노말/어려움 난이도를 **새로 생성**(댄스는 NULL) |
-| `camera_live_timeline_replacer.py` | 기존 3D 곡의 타임라인 **하나 교체** | 기존 난이도 그대로(공유 3D 에셋 수정) |
+| `camera_live_timeline_replacer.py` (예전 zip과 `.sifasmv`, 관리 페이지에서는 **MV 타임라인 팩 설치**) | 기존 3D 곡의 타임라인 **하나 교체**. 원본과 비교해 확인하며 되돌릴 수 있음 | 기존 난이도 그대로(공유 3D 에셋 수정) |
 | **`live_dance_installer.py` (이 도구)** | 기존 곡에 **댄스를 붙이거나 교체** | 아래 모드로 난이도별 선택 |
 
 **두 가지 모드**
@@ -226,9 +229,13 @@ dependency_files = ["daring_motion.bundle", "daring_facial.bundle"]
 dependency_tables = {"daring_facial.bundle": "member_facial"}
 ```
 
-추가 변수는 **옛 설치기가 무해하게 무시**하도록 했습니다(코스튬 패커의 듀얼 플랫폼
-`costume_file_ios`와 같은 방식). 즉 같은 팩으로 옛 설치기는 타임라인만 설치하고, 새
-`live_dance_installer.py`는 모션·표정까지 모두 설치합니다.
+추가 변수는 **타임라인만 읽는 설치기가 무해하게 무시**하도록 했습니다(코스튬 패커의 듀얼 플랫폼
+`costume_file_ios`와 같은 방식). 즉 같은 팩으로 **MV 타임라인 팩 설치**(관리 페이지,
+`camera_live_timeline_replacer.py`)는 타임라인만 설치하고, `live_dance_installer.py`는
+모션·표정까지 모두 설치합니다.
+
+`timeline`이 비어 있거나 대상 슬롯의 키라도 괜찮습니다. 타임라인이 어느 MV에서 왔는지는
+파일 내용으로 찾고, 그 MV의 원본과 비교한 뒤 설치합니다.
 
 **손으로 쓸 필요는 없습니다.** 이 도구가 팩을 만들고/읽습니다:
 

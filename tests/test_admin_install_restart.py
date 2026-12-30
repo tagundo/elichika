@@ -9,10 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 
 from adminui import serverctl
 from adminui.tools import installers
+from unity_bundle_fixture import costume_zip
 
 
 class Controller:
@@ -256,14 +257,15 @@ class InstallRestartTests(unittest.TestCase):
             scan = root / "private-scan"
             for parent in (source.parent, shadow.parent, scan):
                 parent.mkdir(parents=True, exist_ok=True)
-            source.write_bytes(b"verified selected package")
+            verified = costume_zip()
+            source.write_bytes(verified)
             shadow.write_bytes(b"wrong same-name package")
             expected = hashlib.sha256(source.read_bytes()).hexdigest()
             result = SimpleNamespace(mod_installed=True, installed_count=1, batch_proccess_list=["same.zip"])
 
             def load_selected(module):
                 self.assertFalse(self.controller.running)
-                self.assertEqual((scan / "same.zip").read_bytes(), b"verified selected package")
+                self.assertEqual((scan / "same.zip").read_bytes(), verified)
                 self.assertEqual(builtins.input("backup?"), "y")
                 return result
 
@@ -285,8 +287,8 @@ class InstallRestartTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed before installation"):
                     installers.run_costume_file(self.job, str(source), expected, restart_server=True)
             execute.assert_not_called()
-            self.assertFalse(self.controller.running)
-            self.assertEqual(self.controller.events, ["stop", "finish"])
+            self.assertTrue(self.controller.running)  # it was not even stopped
+            self.assertEqual(self.controller.events, [])
 
 
 if __name__ == "__main__":

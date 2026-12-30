@@ -8,8 +8,10 @@ guard cannot surround an in-process Go command using the same lock file.
 from collections import deque
 import copy
 import hmac
+import http.client
 import importlib
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -53,15 +55,41 @@ class _Cancelled(Exception):
     pass
 
 
+class _LogFile:
+    """The console in <data>/logs, so it can be shared after a restart."""
+    MAX_BYTES = 2_000_000
+
+    def __init__(self, path):
+        self.path = path
+        self._opened = False
+
+    def write(self, lines):
+        if not self._opened:
+            self.path.parent.mkdir(mode=0o700, exist_ok=True)
+            try:
+                large = self.path.lstat().st_size > self.MAX_BYTES
+            except FileNotFoundError:
+                large = False
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | (os.O_TRUNC if large else 0)
+            os.close(os.open(self.path, flags, 0o600))
+            lines = ["==== session %d ====" % (time.time() * 1000), *lines]
+            self._opened = True
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
+            stream.writelines(line + "\n" for line in lines)
+
+
 class Management:
     MAX_BODY = 256 * 1024
     MAX_RESPONSE = 1024 * 1024
     MAX_LOG_BYTES = 512 * 1024
     MAX_PROXY_REQUEST = 256 * 1024 * 1024
     MAX_PROXY_RESPONSE = 512 * 1024 * 1024
+    MAX_AUTO_STOP_MINUTES = 7 * 24 * 60
+    WATCH_SECONDS = 2
     SPOOL_NAME = ".elichika-management-spool"
     ACTIONS = frozenset(("download_archive", "download_packs", "cdn_cache_toggle",
-                         "rebuild_assets", "fix_training_trees", "reset_accounts", "save_settings"))
+                         "rebuild_assets", "fix_training_trees", "reset_progress", "reset_accounts", "save_settings"))
 
     def __init__(self, native, controller, config, manager):
         self.native, self.controller, self.manager = native, controller, manager
@@ -70,11 +98,17 @@ class Management:
         self.library = Path(config.get("library_root") or Path(config["packs_root"]).parent).resolve()
         self.catalog = Path(config["payload_root"]) / "archive-hosted-catalog.json"
         self.preferences_path = self.data / "ios-app-settings.json"
+        self.auto_stop_path = self.data / "ios-server-timer.json"
         self._lock = threading.RLock()
         self._logs_lock = threading.Lock()
         self._logs, self._log_bytes, self._cursor, self._go_cursor = deque(), 0, 0, 0
         self._job, self._thread = None, None
         self._cache_enabled = None
+        self._unsaved = deque(maxlen=4096)
+        self._log_file = _LogFile(self.data / "logs" / "elichika.log")
+        self._watcher, self._watch_stop = None, threading.Event()
+        self._auto_stop_minutes = None
+        self._auto_stop_generation, self._auto_stop_at = None, None
         self._proxy_responses = {}
         self._proxy_waiter = None
         self._owned_requests, self._owned_responses = {}, {}
@@ -94,9 +128,100 @@ class Management:
         with self._lock:
             self._cursor += 1
             self._logs.append({"cursor": self._cursor, "line": line})
+            self._unsaved.append(line)
             self._log_bytes += len(line.encode("utf-8"))
             while len(self._logs) > 400 or self._log_bytes > self.MAX_LOG_BYTES:
                 self._log_bytes -= len(self._logs.popleft()["line"].encode("utf-8"))
+
+    def start_watch(self):
+        """Save the log and stop on time even while no page is open."""
+        self._watcher = threading.Thread(target=self._watch, daemon=True, name="ios-management-watch")
+        self._watcher.start()
+
+    def _watch(self):
+        while not self._watch_stop.wait(self.WATCH_SECONDS):
+            self._tick()
+        self._save_log()
+
+    def _tick(self):
+        for _ in range(10):  # the native ring holds 1024 lines
+            before = self._go_cursor
+            self._sync_logs()
+            if self._go_cursor - before < 120:
+                break
+        self._save_log()
+        try:
+            self._check_auto_stop()
+        except Exception as error:
+            self._log("[management] " + str(error))
+
+    def _save_log(self):
+        with self._lock:
+            lines = list(self._unsaved)
+            self._unsaved.clear()
+            log_file = self._log_file
+        if not lines or log_file is None:
+            return
+        try:
+            log_file.write(lines)
+        except OSError:
+            self._log_file = None
+            self._log("[log] Log file paused: check storage and restart the app. Recent logs are still available.")
+
+    def _auto_stop(self):
+        """Minutes until the server stops by itself; 0 keeps it running."""
+        if self._auto_stop_minutes is None:
+            minutes = 0
+            try:
+                metadata = self.auto_stop_path.lstat()
+                value = json.loads(self.auto_stop_path.read_text(encoding="utf-8")) if metadata.st_size <= 1024 else None
+                minutes = self._validate_auto_stop(value.get("auto_stop_minutes") if isinstance(value, dict) else None)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, ManagementError):
+                self._log("[management] ios-server-timer.json is not valid; automatic stop is off.")
+            self._auto_stop_minutes = minutes
+        return self._auto_stop_minutes
+
+    @classmethod
+    def _validate_auto_stop(cls, minutes):
+        if type(minutes) is not int or not 0 <= minutes <= cls.MAX_AUTO_STOP_MINUTES:
+            raise ManagementError("AUTO_STOP_INVALID", "Enter a whole number from 0 to 10080.")
+        return minutes
+
+    def _set_auto_stop(self, minutes):
+        minutes = self._validate_auto_stop(minutes)
+        with self._lock:
+            descriptor, name = tempfile.mkstemp(prefix=".ios-server-timer-", dir=self.data)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                    json.dump({"schema": 1, "auto_stop_minutes": minutes}, stream)
+                os.replace(name, self.auto_stop_path)
+            except BaseException:
+                os.unlink(name)
+                raise
+            self._auto_stop_minutes = minutes
+            self._auto_stop_generation = None
+            self._check_auto_stop()
+            return {"auto_stop": self._auto_stop_state()}
+
+    def _check_auto_stop(self):
+        with self._lock:
+            minutes, status = self._auto_stop(), self._decode(self.native.go_status())
+            if not minutes or status.get("ready") is not True or self._closed:
+                self._auto_stop_generation = self._auto_stop_at = None
+                return
+            now = time.monotonic()
+            # Every start has its own generation and so its own countdown.
+            if self._auto_stop_generation != status.get("generation"):
+                self._auto_stop_generation, self._auto_stop_at = status.get("generation"), now + minutes * 60
+            if now >= self._auto_stop_at:
+                self._log("[server] automatic stop timer expired.")
+                self._manual("stop")
+
+    def _auto_stop_state(self):
+        left = None if self._auto_stop_at is None else max(0, math.ceil((self._auto_stop_at - time.monotonic()) / 60))
+        return {"minutes": self._auto_stop(), "minutes_left": left}
 
     @staticmethod
     def _decode(value):
@@ -116,8 +241,12 @@ class Management:
 
     def _server(self):
         status = self._decode(self.native.go_status())
+        from adminui.connection_help import connection_help, lan_urls
         result = {key: status.get(key) for key in ("ready", "state", "phase", "generation", "endpoint")}
         error = status.get("error")
+        result["lan_urls"] = lan_urls(self.controller.options.get("listen_address") or "") if result["ready"] else []
+        result["connection_help"] = connection_help(self.data, result["ready"],
+                                                     (result["state"] or result["phase"]) == "starting", error)
         result["error"] = ({"code": error.get("code", "GO_FAILED"), "message": self._safe(error.get("message", ""))}
                            if isinstance(error, dict) else self._safe(error) if error else None)
         return result
@@ -199,7 +328,11 @@ class Management:
                     "logs_truncated": bool(self._logs and after < self._logs[0]["cursor"] - 1),
                     "logs_error": getattr(self, "_logs_error", ""), "archive": archive,
                     "cache_enabled": self._cache_enabled,
+                    "show_setup": not (self.data / ".ios-setup-seen").exists(),
+                    "auto_stop": self._auto_stop_state(),
+                    "log_file": str(self._log_file.path) if self._log_file and self._log_file.path.is_file() else None,
                     "version": str(self.config.get("app_version", ""))[:128],
+                    **({"region": "jp"} if self.config.get("region") == "jp" else {}),
                     "library": {"path": str(self.library), "external": bool(self.config.get("external_asset_directory")),
                                 "requires_restart": True},
                     "preferences": preferences, "confirmations": dict(self._confirmations)}
@@ -231,6 +364,8 @@ class Management:
         token = value.get("confirmation_token")
         if value.get("confirmation") != "STOP_SERVER" or not isinstance(token, str) or not hmac.compare_digest(token, self._confirmations[action]):
             raise ManagementError("CONFIRMATION_REQUIRED", "Review that this action stops the local game server, then confirm again.", 409)
+        if action == "reset_progress" and value.get("reset_confirmation") != "RESET_PROGRESS_ONLY":
+            raise ManagementError("RESET_CONFIRMATION_REQUIRED", "Confirm reset of progress for every account.", 409)
         if action == "reset_accounts" and value.get("reset_confirmation") != "RESET_SERVER_AND_ACCOUNTS":
             raise ManagementError("RESET_CONFIRMATION_REQUIRED", "Confirm vanilla game-data restoration, removal of installed mods and reset of account progress; logins are retained.", 409)
 
@@ -238,10 +373,27 @@ class Management:
         if not isinstance(value, dict) or not isinstance(value.get("action"), str):
             raise ManagementError("INVALID_ACTION", "Send a JSON object naming a management action.")
         action = value["action"]
+        if action == "setup_seen" and set(value) == {"action"}:
+            try:
+                (self.data / ".ios-setup-seen").touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                pass
+            return {"show_setup": False}, 200
+        if action == "restart":
+            if set(value) != {"action"}:
+                raise ManagementError("UNEXPECTED_FIELDS", "Restart accepts only its action name.")
+            with self._lock:
+                if not self._server()["ready"]:
+                    raise ManagementError("BUSY", "Wait for the local server to start.", 409)
+                return self._submit(action, value), 202
         if action in ("start", "stop"):
             if set(value) != {"action"}:
                 raise ManagementError("UNEXPECTED_FIELDS", "Start/stop accepts only its action name.")
             return self._manual(action), 200
+        if action == "auto_stop":
+            if set(value) != {"action", "minutes"}:
+                raise ManagementError("AUTO_STOP_INVALID", "The automatic stop timer requires only its minutes.")
+            return self._set_auto_stop(value["minutes"]), 200
         if action == "cancel":
             if set(value) != {"action", "job_id"}:
                 raise ManagementError("INVALID_JOB", "Cancellation requires the current job_id.")
@@ -256,7 +408,7 @@ class Management:
             allowed.add("missing_only")
             if "missing_only" in value and value["missing_only"] is not True:
                 raise ManagementError("INVALID_DOWNLOAD_SCOPE", "The missing-only flag must be true when supplied.")
-        if action == "reset_accounts":
+        if action in ("reset_accounts", "reset_progress"):
             allowed.add("reset_confirmation")
         if set(value) - allowed:
             raise ManagementError("UNEXPECTED_FIELDS", "The action has unexpected fields.")
@@ -270,8 +422,7 @@ class Management:
 
     def settings(self, value=None):
         if value is None:
-            with self._lock:
-                return self._submit("read_settings", {}), 202
+            return self._read_live_settings() or self._submit_read_settings(), 202
         if not isinstance(value, dict) or set(value) != {"config", "preferences", "confirmation", "confirmation_token"}:
             raise ManagementError("INVALID_SETTINGS", "Send config, preferences and the current stop-server confirmation.")
         preferences = self._validate_preferences(value["preferences"])
@@ -294,6 +445,38 @@ class Management:
         with self._lock:
             self._confirmation("save_settings", value)
             return self._submit("save_settings", {"config": copy.deepcopy(config), "preferences": preferences}), 202
+
+    def _submit_read_settings(self):
+        with self._lock:
+            return self._submit("read_settings", {})
+
+    def _read_live_settings(self):
+        """A running server answers from memory; nothing has to stop for it."""
+        with self._lock:
+            if self._closed or (self._job and self._job["running"]) or not self._live_server():
+                return None
+            reply = self._decode(self.native.go_command(json.dumps({"schema": 1, "command": "config_read"})))
+            native_job = reply.get("job") if not reply.get("error") else None
+            config = native_job.get("result") if isinstance(native_job, dict) and native_job.get("state") == "succeeded" else None
+            if not isinstance(config, dict):
+                return None
+            self._cache_enabled = config.get("cdn_cache") if type(config.get("cdn_cache")) is bool else None
+            result, now = {"config": config, "preferences": self._preferences()}, time.time()
+            job = self.manager.create("ios_management_read_settings")
+            job.status = "done"
+            job.emit({"type": "done", "status": "done", "summary": "Settings loaded."})
+            self._job = {"id": job.id, "action": "read_settings", "status": "done", "running": False, "cancellable": False,
+                         "progress": None, "message": "Settings loaded.", "error": None, "result": result,
+                         "started_at": now, "finished_at": now, "object": job}
+            return {"job": self._public_job()}
+
+    def _live_server(self):
+        status = self._decode(self.native.go_status())
+        token, endpoint = status.get("local_webui_token"), urlsplit(str(status.get("endpoint") or ""))
+        if (status.get("ready") is True and isinstance(token, str) and token
+                and endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1" and endpoint.port):
+            return endpoint.netloc, token
+        return None
 
     def _validate_cache(self, value):
         if value in (None, ""):
@@ -392,11 +575,12 @@ class Management:
             job.status = "running"
             self._update(status="running", message="Running " + action + "…")
             self._log("[management] " + action + " started.")
-            result = self._perform(job, action, value)
+            # Restart uses only begin_job's drain and finish_job's guarded resume.
+            result = None if action == "restart" else self._perform(job, action, value)
             if job.should_stop() and self._job["cancellable"]:
                 raise _Cancelled()
             successful = True
-            self._update(result=result, message={"read_settings": "Settings loaded.", "proxy_get": "Account/admin page loaded."}.get(
+            self._update(result=result, message={"restart": "Restarting server.", "read_settings": "Settings loaded.", "proxy_get": "Account/admin page loaded."}.get(
                 action, "Completed; the local server remains stopped."))
         except _Cancelled:
             job.status = "cancelled"
@@ -412,9 +596,11 @@ class Management:
                 try:
                     # Commands increment generation themselves. Adopt only the
                     # last owned command's generation, never a later manual stop.
-                    resume = successful and action in ("read_settings", "proxy_get") and self._stop_epoch == stop_epoch
+                    resume = successful and action in ("read_settings", "proxy_get", "restart") and self._stop_epoch == stop_epoch
                     resumed = self.controller.finish_job(resume)
-                    if resume and not resumed:
+                    if action == "restart" and successful:
+                        self._update(message="Server restarted." if resumed else "Restart cancelled.")
+                    elif resume and not resumed:
                         self._update(message="Read completed; server restart was suppressed by a later lifecycle action.")
                 except Exception as error:
                     successful = False
@@ -515,6 +701,11 @@ class Management:
             self._command({"command": "cdn_cache", "enabled": enabled}, job)
             self._cache_enabled = enabled
             return {"cdn_cache": enabled, "enabled": enabled}
+        if action == "reset_progress":
+            from costume_management import assert_safe_to_start
+            assert_safe_to_start(self.data)
+            self._command({"command": "reset_accounts"}, job)
+            return {"vanilla_restored": False, "account_progress_reset": True, "logins_retained": True}
         if action == "reset_accounts":
             with self._lock:
                 if job.should_stop():
@@ -618,6 +809,7 @@ class Management:
             raise _Cancelled() from None
 
     def close(self):
+        self._watch_stop.set()
         with self._lock:
             self._closed = True
             for path in tuple(self._owned_responses):
@@ -802,6 +994,10 @@ class Management:
                 raise ManagementError("INVALID_BODY", "Content-Length must be a valid integer.") from None
             if not 0 <= length <= self.MAX_PROXY_REQUEST or len(content_type) > 256 or "\r" in content_type or "\n" in content_type:
                 raise ManagementError("BODY_TOO_LARGE", "Account/admin forms and imports are limited to 256 MiB.", 413)
+        live = self._live_server()
+        if live is not None:
+            self._proxy_live(handler, live, path, length, content_type)
+            return
         with self._lock:
             if self._proxy_waiter is not None:
                 raise ManagementError("BUSY", "Another account/admin request is still completing. Wait before retrying.", 409)
@@ -840,11 +1036,44 @@ class Management:
             if not submitted:
                 self._discard_spool(request, requests=True)
 
+    def _proxy_live(self, handler, live, path, length, content_type):
+        """The running server serves its own pages, as on the other platforms."""
+        host, token = live
+        connection = http.client.HTTPConnection(host, timeout=180)
+        with tempfile.SpooledTemporaryFile(max_size=self.MAX_RESPONSE, dir=self.data) as body:
+            try:
+                connection.putrequest(handler.command, path)
+                connection.putheader("X-Elichika-Local-Access", token)
+                if handler.command == "POST":
+                    connection.putheader("Origin", "http://" + host)
+                    connection.putheader("Content-Type", content_type)
+                    connection.putheader("Content-Length", str(length))
+                connection.endheaders()
+                while length:
+                    block = handler.rfile.read(min(64 * 1024, length))
+                    if not block:
+                        raise ManagementError("INVALID_BODY", "The account/admin form was truncated before reaching the server.")
+                    connection.send(block)
+                    length -= len(block)
+                response, size = connection.getresponse(), 0
+                while block := response.read(64 * 1024):
+                    size += len(block)
+                    if size > self.MAX_PROXY_RESPONSE:
+                        raise ManagementError("WEBUI_RESPONSE_TOO_LARGE", "The account/admin page returned too much data.", 413)
+                    body.write(block)
+            except (http.client.HTTPException, OSError) as error:
+                raise ManagementError("WEBUI_FAILED", "The running server did not answer this page: " + str(error), 502) from error
+            finally:
+                connection.close()
+            body.seek(0)
+            self._send_proxy_response(handler, {"status": response.status, "headers": dict(response.getheaders()),
+                                                "body_bytes": size}, body)
+
     def _spool_directory_create(self):
         _, descriptor = self._spool_directory(create=True)
         os.close(descriptor)
 
-    def _send_proxy_response(self, handler, response):
+    def _send_proxy_response(self, handler, response, source=None):
         content_type = self._header(response["headers"], "Content-Type", "application/octet-stream")
         disposition = self._header(response["headers"], "Content-Disposition")
         location = self._header(response["headers"], "Location")
@@ -860,7 +1089,8 @@ class Management:
             if target.path in ("/webui/admin", "/webui/user"):
                 location = "/ios/server" + target.path + "/" + ("?" + target.query if target.query else "")
         additional = {name: self._header(response["headers"], name) for name in ("Content-Description", "Content-Transfer-Encoding")}
-        _, source = self._open_response_spool(response)
+        if source is None:
+            _, source = self._open_response_spool(response)
         with source:
             media_type = content_type.split(";", 1)[0].strip().lower()
             attachment = bool(disposition)

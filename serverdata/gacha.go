@@ -6,6 +6,7 @@ import (
 	"elichika/utils"
 
 	"encoding/json"
+	"errors"
 
 	"xorm.io/xorm"
 )
@@ -109,18 +110,23 @@ func InitGacha(session *xorm.Session) {
 	})
 }
 
-func InsertGacha(session *xorm.Session, file string) {
-	// insert gacha from json format, with some exceptions.
+// readGachas reads gachas from json format, with some exceptions.
+func readGachas(file string) ([]ServerGacha, error) {
 	gachaJsons := utils.ReadAllText(file)
 
 	gachas := []client.Gacha{}
 	err := json.Unmarshal([]byte(gachaJsons), &gachas)
-	utils.CheckErr(err)
+	if err != nil {
+		return nil, err
+	}
 
 	gachaSetups := []GachaSetupInfo{}
 	err = json.Unmarshal([]byte(gachaJsons), &gachaSetups)
-	utils.CheckErr(err)
+	if err != nil {
+		return nil, err
+	}
 
+	serverGachas := []ServerGacha{}
 	for pos, gacha := range gachas {
 		serverGacha := ServerGacha{
 			GachaMasterId:  gacha.GachaMasterId,
@@ -134,9 +140,49 @@ func InsertGacha(session *xorm.Session, file string) {
 			serverGacha.DrawGuarantees = append(serverGacha.DrawGuarantees, gachaSetups[pos].GachaDraws[i].Guarantees)
 		}
 		serverGacha.ClientGacha = gacha
-		_, err = session.Table("s_gacha").Insert(serverGacha)
+		serverGachas = append(serverGachas, serverGacha)
+	}
+	return serverGachas, nil
+}
+
+func InsertGacha(session *xorm.Session, file string) {
+	gachas, err := readGachas(file)
+	utils.CheckErr(err)
+	for _, gacha := range gachas {
+		_, err = session.Table("s_gacha").Insert(gacha)
 		utils.CheckErr(err)
 	}
+}
+
+// the gacha of the normal scouting ticket, m_gacha_ticket has this id too
+const normalTicketGachaMasterId = 20009
+
+// Updates keep the existing serverdata.db, so the ticket gacha is added to the ones that are older than it.
+// Only that row is ever added, because the table can have been edited, and the server works without it.
+func addMissingTicketGacha(file string) error {
+	exist, err := engine.Table("s_gacha").Where("gacha_master_id = ?", normalTicketGachaMasterId).Exist()
+	if err != nil || exist {
+		return err
+	}
+	gachas, err := readGachas(file)
+	if err != nil {
+		return err
+	}
+	for _, gacha := range gachas {
+		if gacha.GachaMasterId != normalTicketGachaMasterId {
+			continue
+		}
+		groupCount, err := engine.Table("s_gacha_group").In("group_master_id", gacha.GachaGroups).Count()
+		if err != nil {
+			return err
+		}
+		if groupCount != int64(len(gacha.GachaGroups)) {
+			return errors.New("a card group is missing")
+		}
+		_, err = engine.Table("s_gacha").Insert(gacha)
+		return err
+	}
+	return nil
 }
 
 func gachaInitializer(session *xorm.Session) {

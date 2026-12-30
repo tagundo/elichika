@@ -8,7 +8,7 @@ import (
 )
 
 func GetVoltageRankingResponse(session *userdata.Session, liveDifficultyId int32) response.GetVoltageRankingResponse {
-	records := GetRankingByLiveDifficultyId(session, liveDifficultyId).GetRange(1, VoltageRankingLimit)
+	records := GetRankingByLiveDifficultyId(session, liveDifficultyId).GetRange(1, VoltageRankingLimit+1) // the last rank is not included
 	resp := response.GetVoltageRankingResponse{}
 	for i, record := range records {
 		resp.VoltageRankingCells.Append(client.VoltageRankingCell{

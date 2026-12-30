@@ -19,11 +19,12 @@ from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "modtools")]
+sys.path[:0] = [str(ROOT), str(ROOT / "modtools"), str(ROOT / "tests")]
 from PIL import Image
 from adminui import i18n
 from adminui.tools import costume_thumbnail, installers, registry
 from webtools.core import viewer_thumbnails
+from test_sifac_ios_pack import unityfs
 
 
 class Job:
@@ -46,7 +47,7 @@ class InstallerThumbnailTests(unittest.TestCase):
         jail = patch("webtools.filebrowser.is_within_allowed", lambda value: Path(value).resolve().is_relative_to(self.root))
         jail.start(); self.addCleanup(jail.stop)
         self.addCleanup(viewer_thumbnails._PLANS.clear)
-        self.body = (ROOT / "modtools/tests/fixtures/viewer_persistence.unity").read_bytes()
+        self.body = unityfs({"CAB-" + "1" * 32: (ROOT / "modtools/tests/fixtures/viewer_persistence.unity").read_bytes()})
         self.png = self.image("red")
         self.job = Job()
         self.source = self.package("first.zip")
@@ -116,6 +117,46 @@ class InstallerThumbnailTests(unittest.TestCase):
         full = costume_thumbnail.plan(dict(self.params, thumbnail_fit_full=True))
         self.assertEqual(full["quality"]["subject"], "full-character-v1")
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_zips_as_the_sdk_template_writes_them_get_a_thumbnail_too(self):
+        """The renderer wants one modinstall.txt of plain values; the installer has always taken more."""
+        source = self.library / "suit/umi.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("umi.txt", "costume_name_en = 'Umi'\ncostume_name_ko = costume_name_en\ncostume_file = 'body.4'\n"
+                                        "thumbnail_file = 'old.png'\nrina_unmask_costume_file = 'your_file'\n")
+            archive.writestr("body.4", self.body)
+            archive.writestr("old.png", self.image("blue"))
+            archive.writestr("readme.txt", "Thank you!")
+        original = source.read_bytes()
+        params, plan = self.render(dict(self.params, addon=["first.zip", "umi.zip"]))
+        self.assertEqual([item["characterId"] for item in plan["items"]], [6, 4])
+        seen = []
+
+        def install(job, key, spec, chosen, do_backup, **bound):
+            from addon_zip import read_settings
+            from costume_installer_defaults import COSTUME_DEFAULTS, costume_settings
+            with zipfile.ZipFile(bound["source_path"]) as archive:
+                values = costume_settings(read_settings(archive, COSTUME_DEFAULTS, ("costume_file",)))
+                seen.append((values["chara_id"], values["costume_name_ko"], archive.read(values["thumbnail_file"]) == self.png,
+                             archive.read(values["costume_file"]) == self.body))
+            return True
+
+        summary, _ = self.run_install(params, install)
+        self.assertIn("installed 2/2", summary)
+        self.assertEqual(seen, [(6, "", True, True), (4, "Umi", True, True)])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(list((self.library / ".installer-thumbnails").iterdir()), [])
+
+    def test_a_zip_that_cannot_be_read_says_why(self):
+        for text, reason in (("costume_file = 'body.4'\nchara_id = eval('4')", "a.txt, line 2"),
+                             ("costume_file = 'body.unity'", "sets chara_id"), ("costume_file = 'body.77'", "chara_id must be one of")):
+            source = self.library / "suit/bad.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("a.txt", text)
+                archive.writestr("body.4", self.body)
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "^bad.zip: .*" + reason):
+                costume_thumbnail.plan(dict(self.params, addon=["bad.zip"]))
+        self.assertEqual(list((self.library / ".installer-thumbnails").glob("plain-*")), [])
 
     def test_install_consumes_exact_new_png_zip_and_preserves_original_assets(self):
         params, plan = self.render()
@@ -221,7 +262,7 @@ class InstallerThumbnailTests(unittest.TestCase):
 
     def test_dynamic_zip_reports_filename_without_executing_manifest(self):
         source = self.package("dynamic.zip", dynamic=True)
-        with self.assertRaisesRegex(ValueError, "dynamic.zip.*not executed"):
+        with self.assertRaisesRegex(ValueError, "^dynamic.zip: modinstall.txt, line 4: .* cannot be read"):
             costume_thumbnail.plan(dict(self.params, addon=[source.name]))
         self.assertFalse((self.root / "SHOULD_NOT_EXIST").exists())
 

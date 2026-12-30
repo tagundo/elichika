@@ -142,17 +142,7 @@ func JapaneseContent(assetRoot string) (JapaneseContentReport, error) {
 }
 
 func openJPGlobalReadOnly(path string) (*sql.DB, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	uri := databaseFileURL(filepath.ToSlash(abs))
-	uri.RawQuery = url.Values{"mode": {"ro"}}.Encode()
-	db, err := sql.Open("sqlite", uri.String())
-	if err == nil {
-		db.SetMaxOpenConns(1)
-	}
-	return db, err
+	return openUpgradeDatabase(path, url.Values{"mode": {"ro"}})
 }
 
 func preflightJPGlobalPair(pair jpGlobalPair, master bool) (bool, error) {
@@ -209,8 +199,10 @@ func jpGlobalTables(query jpGlobalQueryer, schema string) (map[string]string, er
 			return nil, err
 		}
 		key := strings.ToLower(name)
-		// MV Studio's stock MV bookkeeping is region-local (jp_global_mv_studio.go).
-		if strings.HasPrefix(key, "sqlite_") || key == "assetversion" || key == jpGlobalMarker || key == jpGlobalStockTimelines {
+		// MV Studio's stock MV bookkeeping (jp_global_mv_studio.go) and the records of a SIFAC
+		// installation (jp_global_sifac.go) are region-local.
+		if strings.HasPrefix(key, "sqlite_") || key == "assetversion" || key == jpGlobalMarker || key == jpGlobalStockTimelines ||
+			strings.HasPrefix(key, jpGlobalSIFACTables) {
 			continue
 		}
 		tables[key] = name
@@ -329,14 +321,12 @@ func jpGlobalFingerprint(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func jpGlobalAlreadyMerged(query jpGlobalQueryer, fingerprint string) (bool, error) {
-	var exists bool
-	if err := query.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", jpGlobalMarker).Scan(&exists); err != nil || !exists {
+func jpGlobalAlreadyMerged(query jpGlobalQueryer, target, fingerprint string) (bool, error) {
+	marker, err := jpGlobalMarkerOf(query)
+	if err != nil || marker == "" {
 		return false, err
 	}
-	var matched bool
-	err := query.QueryRow("SELECT EXISTS(SELECT 1 FROM "+quoteJPGlobalIdentifier(jpGlobalMarker)+" WHERE id = 1 AND source_sha = ? AND algorithm_version = ?)", fingerprint, jpGlobalAlgorithm).Scan(&matched)
-	return matched, err
+	return marker == fingerprint || readJPGlobalChecked(target)[filepath.Base(target)] == [2]string{marker, fingerprint}, nil
 }
 
 func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, error) {
@@ -345,7 +335,7 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 		return 0, 0, err
 	}
 	defer db.Close()
-	if done, err := jpGlobalAlreadyMerged(db, fingerprint); done || err != nil {
+	if done, err := jpGlobalAlreadyMerged(db, pair.target, fingerprint); done || err != nil {
 		return 0, 0, err
 	}
 	abs, err := filepath.Abs(pair.source)
@@ -362,7 +352,7 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 		return 0, 0, err
 	}
 	defer tx.Rollback()
-	if done, err := jpGlobalAlreadyMerged(tx, fingerprint); done || err != nil {
+	if done, err := jpGlobalAlreadyMerged(tx, pair.target, fingerprint); done || err != nil {
 		return 0, 0, err
 	}
 	plan, err := jpGlobalPlan(tx, "main", tx, "jp_content", pair.asset)
@@ -372,6 +362,14 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 	// JP's MV Studio stock overrides stay in JP (jp_global_mv_studio.go).
 	overrides, err := readJPGlobalPairOverrides(pair)
 	if err != nil {
+		return 0, 0, err
+	}
+	sifac, err := readJPGlobalSIFAC(jpGlobalMasterPath(pair))
+	if err != nil {
+		return 0, 0, err
+	}
+	var writes int64 // of this connection, before the first statement that can change GL
+	if err = tx.QueryRow("SELECT total_changes()").Scan(&writes); err != nil {
 		return 0, 0, err
 	}
 	before := map[string]int64{}
@@ -408,6 +406,8 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 		}
 		list := strings.Join(columns, ", ")
 		exclusion, args := overrides.exclusion(table)
+		local, more := sifac.exclusion(filepath.Base(pair.source), table)
+		exclusion, args = exclusion+local, append(args, more...)
 		result, err := tx.Exec("INSERT INTO main."+quoteJPGlobalIdentifier(table.name)+" ("+list+") SELECT "+list+" FROM jp_content."+quoteJPGlobalIdentifier(table.sourceName)+" WHERE true"+exclusion+" ON CONFLICT DO NOTHING", args...)
 		if err != nil {
 			return 0, 0, fmt.Errorf("%s: %w", table.name, err)
@@ -426,6 +426,16 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 		}
 	} else if err = overrides.restoreStockTimelines(tx, plan, glAssets); err != nil {
 		return 0, 0, err
+	}
+	var after int64
+	if err = tx.QueryRow("SELECT total_changes()").Scan(&after); err != nil {
+		return 0, 0, err
+	}
+	if marker, err := jpGlobalMarkerOf(tx); err != nil {
+		return 0, 0, err
+	} else if marker != "" && after == writes {
+		writeJPGlobalChecked(pair.target, marker, fingerprint)
+		return 0, 0, nil
 	}
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS " + quoteJPGlobalIdentifier(jpGlobalMarker) + " (id INTEGER PRIMARY KEY CHECK(id = 1), source_sha TEXT NOT NULL, algorithm_version TEXT NOT NULL)"); err != nil {
 		return 0, 0, err

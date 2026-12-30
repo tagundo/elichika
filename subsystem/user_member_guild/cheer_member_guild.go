@@ -35,11 +35,11 @@ func CheerMemberGuild(session *userdata.Session, count generic.Nullable[int32]) 
 
 	for i := int32(0); i < count.Value; i++ {
 		content := session.Gamedata.MemberGuildCheerReward[session.UserStatus.MemberGuildMemberMasterId.Value].GetRandomItem()
-		user_present.AddPresent(session, client.PresentItem{
+		user_present.AddPresentWithDuration(session, client.PresentItem{
 			Content:          content,
 			PresentRouteType: enum.PresentRouteTypeMemberGuildSupportReward,
 			PresentRouteId:   session.UserStatus.MemberGuildMemberMasterId, // this doesn't seems to be doing anything but the official server kept it
-		})
+		}, user_present.Duration30Days)
 		resp.Rewards.Append(content)
 	}
 	UpdateUserMemberGuild(session, userMemberGuild)

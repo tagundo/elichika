@@ -1,7 +1,7 @@
 // Adjustable upper-right corner hold for the unchanged SIFASFeatures.dylib.
 //
 // SIFASFeatures.dylib has no source in this repository. Its "Client settings"
-// shortcut, read from the pinned binary (LC_UUID 4C4C4462-5555-3144-A110-
+// shortcut, read from the pinned binary of the GL game (LC_UUID 4C4C4462-5555-3144-A110-
 // CB94F1BA04B0, __TEXT,__text at 0x4000, 0xb360 bytes):
 //  - -[SIFASFeatures poll:] (0x4024, an NSTimer every 0.5 s) creates one
 //    UILongPressGestureRecognizer (target self, action showSettingsShortcut:,
@@ -20,15 +20,21 @@
 // replaced through the Objective-C runtime, and only when the loaded image's
 // __text is byte-identical to the pinned file and both methods still point at
 // its code. -[SIFASFeatures poll:] stays untouched; the FOV adapter pins it.
+// The library of the JP game (LC_UUID 4C4C4479-5555-3144-A1A4-3D05C619F78C) is
+// another build of the same code: its menu lacks the build number, and nothing
+// else in it differs (ios/build/region_pins.py compares every function).
 #import "SIFASMVCornerHold.h"
 #if defined(SIFAS_STANDALONE)
 #import "SIFASMVStandaloneAdapter.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 #include "SIFASMVCornerHold.hpp"
+#include "SIFASMVRegion.h"
+#include "SIFASMVExportLanguage.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
@@ -36,12 +42,7 @@
 namespace {
 namespace rules = elichika::corner;
 
-constexpr uint8_t featureUUID[] = {0x4c, 0x4c, 0x44, 0x62, 0x55, 0x55, 0x31, 0x44,
-                                   0xa1, 0x10, 0xcb, 0x94, 0xf1, 0xba, 0x04, 0xb0};
-constexpr uintptr_t featureTextAddress = 0x4000, featureTextSize = 0xb360;
-// FNV-1a 64 of that __text (its SHA-256 is 3ffff929…7ae04b).
-constexpr uint64_t featureTextFNV1a = 0x4a17cfa051377179ULL;
-constexpr uintptr_t shouldReceiveTouchCode = 0x51ec, shouldBeginCode = 0x5590;
+constexpr uint8_t featureUUID[] = {SIFAS_FEATURE_UUID};
 
 // A missing, non-numeric or unlisted value keeps the original behaviour.
 NSString *const pointsKey = @"SIFASCornerHoldPoints";
@@ -186,11 +187,11 @@ const char *checkFeatures(Method receive, Method begin) {
         if (!hasFeatureUUID(header)) continue;
         const auto *text = getsectbynamefromheader_64(header, "__TEXT", "__text");
         const uintptr_t slide = _dyld_get_image_vmaddr_slide(index);
-        if (!text || text->addr != featureTextAddress || text->size != featureTextSize ||
-            fnv1a(reinterpret_cast<const uint8_t *>(slide + text->addr), text->size) != featureTextFNV1a)
+        if (!text || text->addr != kFeatureTextAddress || text->size != kFeatureTextSize ||
+            fnv1a(reinterpret_cast<const uint8_t *>(slide + text->addr), text->size) != kFeatureTextFNV1a)
             return "corner.feature-code";
-        if (reinterpret_cast<uintptr_t>(method_getImplementation(receive)) != slide + shouldReceiveTouchCode ||
-            reinterpret_cast<uintptr_t>(method_getImplementation(begin)) != slide + shouldBeginCode)
+        if (reinterpret_cast<uintptr_t>(method_getImplementation(receive)) != slide + kFeatureShouldReceiveTouch ||
+            reinterpret_cast<uintptr_t>(method_getImplementation(begin)) != slide + kFeatureShouldBegin)
             return "corner.feature-hooked";
         return nullptr;
     }
@@ -232,122 +233,165 @@ void applySavedDurationNow() {
 }
 
 NSString *text(NSString *english, NSString *korean, NSString *japanese) {
-    NSString *language = SIFASMVStandaloneConfiguration()[@"language"];
-    return [language hasPrefix:@"ko"] ? korean : ([language hasPrefix:@"ja"] ? japanese : english);
+    return ELMVText(english, korean, japanese);
 }
-NSString *durationLabel(long milliseconds) {
-    return [@(rules::seconds(milliseconds).c_str()) stringByAppendingString:text(@" s", @"초", @"秒")];
-}
-NSString *areaLabel(long points) {
-    return points ? [NSString stringWithFormat:@"%ld × %ld pt", points, points]
-                  : [NSString stringWithFormat:@"%ld × %ld pt", long(rules::originalWidth), long(rules::originalHeight)];
-}
-NSString *choiceTitle(NSString *label, bool selected, bool fallback) {
-    NSString *title = selected ? [@"✓ " stringByAppendingString:label] : label;
-    return fallback ? [title stringByAppendingString:text(@" (default)", @" (기본값)", @"（標準）")] : title;
 }
 
-using Presenter = UIViewController * _Nullable (^)(void);
-void present(UIAlertController *alert, Presenter presenter, NSUInteger attempt) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *base = presenter ? presenter() : nil;
-        if (!base) base = SIFASMVStandalonePresenter();
-        UIViewController *top = base;
-        while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
-            top = top.presentedViewController;
-        if (top.viewIfLoaded.window && !top.presentedViewController) {
-            [top presentViewController:alert animated:YES completion:nil];
-        } else if (attempt < 10) {
-            // The menu that opened this one may still be dismissing.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-                present(alert, presenter, attempt + 1);
-            });
-        }
-    });
+// One view inside the game window, like the MP4 export panel. This used to be a
+// chain of alerts. macOS shows a short UIAlertController as its own alert sheet,
+// and choosing anything there left the PlayCover game window blocked.
+@interface SIFASMVCornerHoldPanel : UIView
+@end
+static __weak SIFASMVCornerHoldPanel *cornerHoldPanel;
+@implementation SIFASMVCornerHoldPanel {
+    UISegmentedControl *_area, *_time;
+    UIView *_marked;
 }
-
-UIAlertController *alert(NSString *title, NSString *message) {
-    return [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+- (UILabel *)label:(NSString *)value style:(UIFontTextStyle)style stack:(UIStackView *)stack {
+    UILabel *label = [UILabel new];
+    label.text = value;
+    label.font = [UIFont preferredFontForTextStyle:style];
+    label.textColor = UIColor.whiteColor;
+    label.numberOfLines = 0;
+    [stack addArrangedSubview:label];
+    return label;
 }
-void addCancel(UIAlertController *menu, NSString *title, void (^handler)(void)) {
-    [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        if (handler) handler();
-    }]];
+- (UISegmentedControl *)choices:(NSArray<NSString *> *)titles action:(SEL)action stack:(UIStackView *)stack {
+    UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:titles];
+    control.backgroundColor = UIColor.whiteColor;
+    control.apportionsSegmentWidthsByContent = YES;
+    [control addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:control];
+    return control;
 }
-
-void showCornerHold(Presenter presenter);
-
-void showAreaChoices(Presenter presenter) {
-    UIAlertController *menu = alert(text(@"Corner size", @"오른쪽 위 길게 누르기 영역 크기", @"右上の長押し範囲の大きさ"),
-        text(@"The default is the original area where the settings button appears. Square sizes are measured from the upper-right corner.",
-             @"기본값은 설정 버튼이 표시되는 원래 영역입니다. 정사각형 크기는 오른쪽 위 모서리부터 잽니다.",
-             @"標準は設定ボタンが表示される元の範囲です。正方形の大きさは右上の角から測ります。"));
-    const long current = savedPoints();
-    NSMutableArray<NSNumber *> *values = [NSMutableArray arrayWithObject:@0];
-    for (long choice : rules::pointChoices) [values addObject:@(choice)];
-    for (NSNumber *value in values) {
-        const long points = value.longValue;
-        [menu addAction:[UIAlertAction actionWithTitle:choiceTitle(areaLabel(points), points == current, points == 0)
-                                                 style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            storeChoice(pointsKey, points, 0);
-            showCornerHold(presenter);
-        }]];
-    }
-    addCancel(menu, text(@"Cancel", @"취소", @"キャンセル"), ^{ showCornerHold(presenter); });
-    present(menu, presenter, 0);
+- (void)button:(NSString *)title action:(SEL)action stack:(UIStackView *)stack {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:title forState:UIControlStateNormal];
+    button.backgroundColor = UIColor.whiteColor;
+    button.layer.cornerRadius = 5;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [stack addArrangedSubview:button];
 }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.88];
+    self.accessibilityViewIsModal = YES;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight; // The colours below are fixed.
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:scroll];
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+    NSLayoutConstraint *width = [scroll.widthAnchor constraintEqualToAnchor:self.widthAnchor constant:-32];
+    width.priority = UILayoutPriorityDefaultHigh;
+    // Below the marked corner while the window is tall enough.
+    NSLayoutConstraint *top = [scroll.topAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.topAnchor constant:176];
+    top.priority = UILayoutPriorityDefaultLow;
+    NSLayoutConstraint *height = [scroll.heightAnchor constraintEqualToAnchor:stack.heightAnchor];
+    height.priority = UILayoutPriorityDefaultHigh - 1; // Scroll rather than squeeze the texts.
+    [NSLayoutConstraint activateConstraints:@[
+        top, height, width,
+        [scroll.topAnchor constraintGreaterThanOrEqualToAnchor:self.safeAreaLayoutGuide.topAnchor constant:16],
+        [scroll.bottomAnchor constraintLessThanOrEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-16],
+        [scroll.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [scroll.widthAnchor constraintLessThanOrEqualToConstant:480],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]]];
 
-void showDurationChoices(Presenter presenter) {
-    UIAlertController *menu = alert(text(@"Hold time", @"길게 누르는 시간", @"長押し時間"), nil);
-    const long current = savedMilliseconds();
-    for (long choice : rules::millisecondChoices) {
-        const long milliseconds = choice;
-        [menu addAction:[UIAlertAction actionWithTitle:choiceTitle(durationLabel(milliseconds), milliseconds == current,
-                                                                   milliseconds == rules::originalMilliseconds)
-                                                 style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            storeChoice(millisecondsKey, milliseconds, rules::originalMilliseconds);
-            applySavedDurationNow();
-            showCornerHold(presenter);
-        }]];
-    }
-    addCancel(menu, text(@"Cancel", @"취소", @"キャンセル"), ^{ showCornerHold(presenter); });
-    present(menu, presenter, 0);
-}
-
-void showCornerHold(Presenter presenter) {
-    NSString *title = text(@"Corner hold", @"오른쪽 위 길게 누르기", @"右上の長押し");
-    if (!originalShouldReceive) {
-        NSString *check = @(installFailure ?: "corner.not-installed");
-        UIAlertController *menu = alert(title, [NSString stringWithFormat:text(
+    [self label:text(@"Corner hold", @"오른쪽 위 길게 누르기", @"右上の長押し") style:UIFontTextStyleHeadline stack:stack];
+    if (originalShouldReceive) {
+        [self label:text(@"While the settings button is hidden, hold the marked area for the chosen time to open Client settings.",
+                         @"설정 버튼을 숨긴 동안 표시된 영역을 선택한 시간만큼 누르고 있으면 클라이언트 설정이 열립니다.",
+                         @"設定ボタンを非表示にしている間、表示された範囲を選んだ時間だけ長押しすると、クライアント設定が開きます。")
+              style:UIFontTextStyleBody stack:stack];
+        NSMutableArray<NSString *> *areas = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%ld × %ld",
+            long(rules::originalWidth), long(rules::originalHeight)]];
+        for (long points : rules::pointChoices) [areas addObject:[NSString stringWithFormat:@"%ld", points]];
+        [self label:text(@"Area size (pt)", @"영역 크기 (pt)", @"範囲の大きさ (pt)") style:UIFontTextStyleBody stack:stack];
+        _area = [self choices:areas action:@selector(chooseArea) stack:stack];
+        NSMutableArray<NSString *> *times = [NSMutableArray array];
+        for (long milliseconds : rules::millisecondChoices) [times addObject:@(rules::seconds(milliseconds).c_str())];
+        [self label:text(@"Hold time (seconds)", @"누르는 시간 (초)", @"長押し時間 (秒)") style:UIFontTextStyleBody stack:stack];
+        _time = [self choices:times action:@selector(chooseTime) stack:stack];
+        [self label:text(@"Default: 90 × 44 pt, 2 seconds", @"기본값: 90 × 44 pt, 2초", @"標準: 90 × 44 pt、2秒")
+              style:UIFontTextStyleFootnote stack:stack];
+        [self button:text(@"Restore defaults", @"기본값으로 되돌리기", @"初期設定に戻す") action:@selector(restore) stack:stack];
+        _marked = [UIView new];
+        _marked.userInteractionEnabled = NO;
+        _marked.backgroundColor = [UIColor.systemPinkColor colorWithAlphaComponent:.45];
+        _marked.layer.borderColor = UIColor.whiteColor.CGColor;
+        _marked.layer.borderWidth = 1;
+        [self addSubview:_marked];
+        [self refresh];
+    } else {
+        [self label:[NSString stringWithFormat:text(
             @"This build cannot change the corner hold because the loaded SIFASFeatures.dylib is not the verified version (%@). The hold stays 2 seconds on the original area.",
             @"불러온 SIFASFeatures.dylib가 확인된 버전이 아니어서 이 빌드에서는 길게 누르기를 바꿀 수 없습니다(%@). 원래 영역에서 2초 그대로 동작합니다.",
-            @"読み込まれたSIFASFeatures.dylibが確認済みの版ではないため、このビルドでは長押しを変更できません（%@）。元の範囲で2秒のまま動作します。"), check]);
-        addCancel(menu, text(@"OK", @"확인", @"OK"), nil);
-        present(menu, presenter, 0);
-        return;
+            @"読み込まれたSIFASFeatures.dylibが確認済みの版ではないため、このビルドでは長押しを変更できません（%@）。元の範囲で2秒のまま動作します。"),
+            @(installFailure ?: "corner.not-installed")] style:UIFontTextStyleBody stack:stack];
     }
-    UIAlertController *menu = alert(title, [NSString stringWithFormat:text(
-        @"While the settings button is hidden, hold the upper-right corner of the game screen to open Client settings.\n\nArea: %@\nHold time: %@",
-        @"설정 버튼을 숨긴 동안 게임 화면 오른쪽 위를 길게 누르면 Client settings가 열립니다.\n\n영역: %@\n누르는 시간: %@",
-        @"設定ボタンを非表示にしている間、ゲーム画面の右上を長押しするとClient settingsが開きます。\n\n範囲: %@\n長押し時間: %@"),
-        areaLabel(savedPoints()), durationLabel(savedMilliseconds())]);
-    [menu addAction:[UIAlertAction actionWithTitle:text(@"Area size…", @"영역 크기…", @"範囲の大きさ…")
-                                             style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        showAreaChoices(presenter);
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:text(@"Hold time…", @"누르는 시간…", @"長押し時間…")
-                                             style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        showDurationChoices(presenter);
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:text(@"Restore defaults", @"기본값으로 되돌리기", @"初期設定に戻す")
-                                             style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        storeChoice(pointsKey, 0, 0);
-        storeChoice(millisecondsKey, rules::originalMilliseconds, rules::originalMilliseconds);
-        applySavedDurationNow();
-        showCornerHold(presenter);
-    }]];
-    addCancel(menu, text(@"Done", @"완료", @"完了"), nil);
-    present(menu, presenter, 0);
+    [self button:text(@"Done", @"완료", @"完了") action:@selector(removeFromSuperview) stack:stack];
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const rules::Rect area = rules::holdArea(bounds(self), safeArea(self), savedPoints());
+    _marked.frame = CGRectMake(area.x, area.y, area.width, area.height);
+}
+- (void)refresh {
+    const long points = savedPoints(), milliseconds = savedMilliseconds();
+    _area.selectedSegmentIndex = 0;
+    NSInteger index = 1;
+    for (long choice : rules::pointChoices) {
+        if (choice == points) _area.selectedSegmentIndex = index;
+        ++index;
+    }
+    index = 0;
+    for (long choice : rules::millisecondChoices) {
+        if (choice == milliseconds) _time.selectedSegmentIndex = index;
+        ++index;
+    }
+    [self setNeedsLayout];
+}
+- (void)chooseArea {
+    const NSInteger index = _area.selectedSegmentIndex;
+    if (index < 0 || index > NSInteger(std::size(rules::pointChoices))) return;
+    storeChoice(pointsKey, index ? rules::pointChoices[index - 1] : 0, 0);
+    [self refresh];
+}
+- (void)chooseTime {
+    const NSInteger index = _time.selectedSegmentIndex;
+    if (index < 0 || index >= NSInteger(std::size(rules::millisecondChoices))) return;
+    storeChoice(millisecondsKey, rules::millisecondChoices[index], rules::originalMilliseconds);
+    applySavedDurationNow();
+    [self refresh];
+}
+- (void)restore {
+    storeChoice(pointsKey, 0, 0);
+    storeChoice(millisecondsKey, rules::originalMilliseconds, rules::originalMilliseconds);
+    applySavedDurationNow();
+    [self refresh];
+}
+@end
+
+namespace {
+using Presenter = UIViewController * _Nullable (^)(void);
+void showCornerHold(Presenter presenter) {
+    UIViewController *game = presenter ? presenter() : nil;
+    UIWindow *window = game.viewIfLoaded.window ?: SIFASMVStandalonePresenter().viewIfLoaded.window;
+    if (!window) return;
+    [cornerHoldPanel removeFromSuperview];
+    SIFASMVCornerHoldPanel *panel = [[SIFASMVCornerHoldPanel alloc] initWithFrame:window.bounds];
+    [window addSubview:panel];
+    cornerHoldPanel = panel;
 }
 }
 
@@ -357,7 +401,7 @@ void showCornerHold(Presenter presenter) {
 + (BOOL)isCornerHoldSettingsMenu:(NSString *)message {
     return rules::isSettingsMenu(message.UTF8String);
 }
-// SIFASFeatures' hint is English only, so the replacement stays English.
+// SIFASFeatures' hint is English; the menu translates the whole message after this.
 + (NSString *)cornerHoldSettingsMessage:(NSString *)message {
     NSString *fixed = @(rules::hintPhrase(0, rules::originalMilliseconds).c_str());
     const NSRange range = message && originalShouldReceive ? [message rangeOfString:fixed] : NSMakeRange(NSNotFound, 0);

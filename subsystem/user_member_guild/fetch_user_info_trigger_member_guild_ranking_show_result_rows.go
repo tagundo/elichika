@@ -15,11 +15,10 @@ func FetchUserInfoTriggerMemberGuildRankingShowResultRows(session *userdata.Sess
 
 	previousMemberGuildId := GetCurrentMemberGuildId(session) - 1
 	_, resultAt := GetMemberGuildStartAndEnd(session, previousMemberGuildId)
-	limitAt := resultAt + session.Gamedata.MemberGuildPeriod.OneCycleSecs
 	resultList.Append(client.UserInfoTriggerMemberGuildRankingShowResultRow{
 		TriggerId:     triggerId,
 		MemberGuildId: previousMemberGuildId,
 		ResultAt:      resultAt,
-		EndAt:         limitAt,
+		EndAt:         getRankingResultLimitAt(session, previousMemberGuildId),
 	})
 }

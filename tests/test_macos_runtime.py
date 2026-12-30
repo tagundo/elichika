@@ -30,6 +30,18 @@ from adminui import serverctl
 from database_maintenance import BusyError, guard
 
 
+def setUpModule():
+    # Only a controller owning a fixture child can stop it. In particular the
+    # lightweight StubRuntime has no management controller. Never fall back
+    # to matching names on the developer's machine, even in a worker thread.
+    for name in ("_pkill", "_proc_kill"):
+        guard_patch = patch.object(serverctl, name, side_effect=AssertionError(
+            "Mac runtime tests must use the owned test server controller"))
+        blocked = guard_patch.start()
+        unittest.addModuleCleanup(guard_patch.stop)
+        unittest.addModuleCleanup(blocked.assert_not_called)
+
+
 def unused_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -37,6 +49,9 @@ def unused_port():
 
 
 class Echo(BaseHTTPRequestHandler):
+    def _lang(self):
+        return "en"
+
     def log_message(self, *_args):
         pass
 
@@ -233,8 +248,63 @@ if management: print('ELICHIKA_MANAGEMENT_READY '+json.dumps({'url':'http://127.
         self.assertEqual(runtime.state()["phase"], "error")
         self.assertTrue(runtime.state()["prepared"])
         self.assertFalse(runtime.controller.is_running())
-        for name in ("admin_url", "tools_url"):
-            self.assertEqual(self.request(ready[name], headers={"X-Elichika-Session": ready["ui_token"]})[0], 200)
+        self.assertTrue(runtime.state()["costume_recovery"])
+        headers = {"X-Elichika-Session": ready["ui_token"]}
+        self.assertEqual(self.request(ready["admin_url"], headers=headers)[0], 200)
+        status, _, body = self.request(ready["admin_url"], "/api/tools", headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual({tool["id"] for tool in json.loads(body)["tools"]}, {"backup", "restore"})
+        for origin, route in (("admin_url", "/api/options/install"), ("tools_url", "/"),
+                              ("tools_url", "/mv-studio")):
+            status, _, body = self.request(ready[origin], route, headers=headers)
+            self.assertEqual(status, 409)
+            self.assertEqual(json.loads(body)["error"], "COSTUME_RECOVERY_REQUIRED")
+        self.assertEqual(self.console_request(ready, path="/v1/playcover/pair")[0], 409)
+        self.assertIsNone(runtime._playcover_pair)
+        with patch("adminui.costume_recovery.recover", return_value={"token": "review"}) as review:
+            path = "/v1/costume/recovery"
+            self.assertEqual(self.console_request(ready, path=path), (200, {"token": "review"}))
+            self.assertEqual(self.console_request(ready, {"token": "review"}, path)[0], 409)
+            review.assert_called_once_with(runtime.data, None)
+        self.assertFalse(runtime.state()["busy"])
+        self.assertFalse(runtime.controller.is_running())
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires a process boundary")
+    def test_native_undo_restores_interrupted_database_publication(self):
+        from test_costume_scene_installer import SceneInstallerTests
+        import costume_management as cm
+
+        fixture = SceneInstallerTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        before = fixture.snapshots()
+        fixture.interrupt_database_publication()
+        data = fixture.root.resolve()
+        runtime = StubRuntime(self.resources, data, self.sukusta)
+        self.addCleanup(runtime.close)
+        self.addCleanup(serverctl.register_controller, serverctl._controller)
+        serverctl.register_controller(runtime.controller)
+        with patch.object(runtime, "_prepare_data", side_effect=lambda: cm.assert_safe_to_start(data)):
+            ready = runtime.start()
+            deadline = time.monotonic() + 3
+            while runtime.state()["phase"] != "error" and time.monotonic() < deadline:
+                time.sleep(.01)
+        self.assertTrue(runtime.state()["costume_recovery"], runtime.state()["error"])
+        path = "/v1/costume/recovery"
+        status, review = self.console_request(ready, path=path)
+        self.assertEqual(status, 200, review.get("error"))
+        self.assertEqual(review["databases"], 3)
+        self.assertGreater(review["files"], 0)
+        self.assertTrue(review["suits"])
+        confirm = {"token": review["token"], "confirmation": "UNDO_INTERRUPTED_INSTALL"}
+        self.assertEqual(self.console_request(ready, dict(confirm, token="old"), path)[0], 400)
+        self.assertEqual(self.console_request(ready, confirm, path), (200, {"rolled_back": True}))
+        self.assertEqual(self.console_request(ready, confirm, path)[0], 400)
+        cm.assert_safe_to_start(data)
+        self.assertEqual(before, {name: (data / name).read_bytes() for name in before})
+        self.assertFalse(any((data / "custom-packs").iterdir()))
+        self.assertFalse(runtime.state()["busy"])
+        self.assertFalse(runtime.controller.is_running())
 
     def test_control_secrets_are_separate_and_no_foreign_host_or_origin_can_write(self):
         runtime, ready = self.start()
@@ -619,6 +689,26 @@ if management: print('ELICHIKA_MANAGEMENT_READY '+json.dumps({'url':'http://127.
         self.assertEqual((job["status"], job["exit_code"]), ("done", 0))
         self.assertFalse(runtime.controller.busy())
 
+    def test_progress_reset_failure_and_retry_leave_installed_mods_intact(self):
+        runtime, ready = self.start()
+        mod = runtime.data / "mods" / "fixture.zip"
+        mod.parent.mkdir(exist_ok=True)
+        mod.write_bytes(b"installed mod")
+        value = {"action": "reset_progress", "confirmation": "STOP_SERVER",
+                 "reset_confirmation": "RESET_PROGRESS_ONLY"}
+        with patch("elichika_macos.install_payload") as restore:
+            for code, expected in ((7, "error"), (0, "done")):
+                self.console_binary(runtime, exit_code=code)
+                argv = runtime.data / "console-argv.json"
+                argv.unlink(missing_ok=True)
+                self.assertEqual(self.console_request(ready, value)[0], 202)
+                job = self.wait_console(runtime)
+                self.assertEqual((job["status"], job["exit_code"]), (expected, code))
+                self.assertFalse(runtime.controller.busy())
+                self.assertEqual(json.loads(argv.read_text()), ["reset_accounts"])
+                restore.assert_not_called()
+                self.assertEqual(mod.read_bytes(), b"installed mod")
+
     def test_failed_vanilla_reset_never_runs_account_reset(self):
         runtime, ready = self.start()
         self.console_binary(runtime)
@@ -954,6 +1044,19 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(job.restarted)
         self.assertTrue(self.controller.is_running())
         self.assertNotEqual(original, self.controller.state()["pid"])
+
+    def test_every_ready_server_refreshes_the_sifac_data(self):
+        ready = threading.Semaphore(0)
+        self.controller.started = ready.release
+        self.controller.manual_start()
+        self.assertTrue(ready.acquire(timeout=10))
+        with serverctl.whole_job_server() as job:
+            with guard(self.data):
+                with serverctl.installation_server(stop=True, restart=True):
+                    pass
+            job.successful = True
+        self.assertTrue(ready.acquire(timeout=10))
+        self.assertFalse(ready.acquire(blocking=False))
 
     def test_failed_tool_keeps_server_stopped_and_releases_ownership(self):
         self.controller.manual_start()

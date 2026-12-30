@@ -1,6 +1,7 @@
 """Management behavior against the real guarded job/lifecycle implementations."""
 import copy
 import fcntl
+import http.server
 import io
 import importlib
 import json
@@ -220,6 +221,13 @@ class ManagementTests(unittest.TestCase):
         self.assertIn("pending verification", value["archive"]["error"])
         self.assertEqual(self.management.snapshot(value["next_cursor"])["logs"], [])
 
+    def test_first_steps_are_acknowledged_once(self):
+        self.assertTrue(self.management.snapshot()["show_setup"])
+        for _ in range(2):
+            self.assertEqual(self.management.action({"action": "setup_seen"})[1], 200)
+            self.assertFalse(self.management.snapshot()["show_setup"])
+        self.assertIn("ko", self.management.snapshot()["server"]["connection_help"])
+
     def test_confirmation_is_action_specific_single_use_and_pending_archive_never_runs(self):
         stale = self.confirmed("rebuild_assets")
         with self.assertRaisesRegex(ManagementError, "confirm again"):
@@ -244,6 +252,35 @@ class ManagementTests(unittest.TestCase):
         self.management.action({"action": "start"})
         self.assertTrue(self.native.ready)
         self.assertEqual(self.native.starts, 1)
+
+    def test_restart_drains_then_starts_and_rejects_stale_requests(self):
+        _, status = self.management.action({"action": "restart"})
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait()["message"], "Server restarted.")
+        self.assertTrue(self.native.ready)
+        self.assertEqual([name for name, _ in self.native.calls if name in ("start", "stop")][-2:], ["stop", "start"])
+        self.management.action({"action": "stop"})
+        with self.assertRaises(ManagementError):
+            self.management.action({"action": "restart"})
+        self.assertEqual(self.native.starts, 1)
+
+    def test_restart_is_suppressed_by_a_later_manual_stop(self):
+        entered, release = threading.Event(), threading.Event()
+        finish = self.management.controller.finish_job
+        def delayed(success):
+            entered.set()
+            release.wait(5)
+            return finish(success)
+        self.management.controller.finish_job = delayed
+        try:
+            self.management.action({"action": "restart"})
+            self.assertTrue(entered.wait(3))
+            self.management.action({"action": "stop"})
+        finally:
+            release.set()
+        self.assertEqual(self.wait()["message"], "Restart cancelled.")
+        self.assertFalse(self.native.ready)
+        self.assertEqual(self.native.starts, 0)
 
     def test_read_settings_restarts_previous_server_after_owned_generation_only(self):
         self.management.settings()
@@ -501,6 +538,36 @@ class ManagementTests(unittest.TestCase):
                          RequiredFiles(frozenset({"original-pack"}), (CompactPack(**preview),)))
         self.assertFalse(manifest.exists())
 
+    def test_progress_only_never_calls_payload_restore(self):
+        value = self.confirmed("reset_progress")
+        for confirmation in (None, "RESET_SERVER_AND_ACCOUNTS"):
+            with self.assertRaises(ManagementError):
+                self.management.action({**value, "reset_confirmation": confirmation})
+        value["reset_confirmation"] = "RESET_PROGRESS_ONLY"
+        with patch("elichika_ios.payload.install_payload") as restore, patch("costume_management.assert_safe_to_start"):
+            self.management.action(value)
+            result = self.wait()
+            restore.assert_not_called()
+        self.assertEqual(result["status"], "done")
+        self.assertFalse(result["result"]["vanilla_restored"])
+        self.assertEqual([name for name, _ in self.native.calls].count("reset_accounts"), 1)
+
+    def test_progress_reset_failure_and_retry_leave_installed_mods_intact(self):
+        mod = self.data / "mods" / "fixture.zip"
+        mod.parent.mkdir(exist_ok=True)
+        mod.write_bytes(b"installed mod")
+        self.native.failed["reset_accounts"] = {"code": "COMMAND_FAILED", "message": "Reset interrupted."}
+        with patch("elichika_ios.payload.install_payload") as restore, patch("costume_management.assert_safe_to_start"):
+            for expected in ("error", "done"):
+                value = self.confirmed("reset_progress", reset_confirmation="RESET_PROGRESS_ONLY")
+                self.management.action(value)
+                result = self.wait()
+                self.assertEqual(result["status"], expected)
+                self.native.failed.clear()
+                restore.assert_not_called()
+                self.assertEqual(mod.read_bytes(), b"installed mod")
+        self.assertEqual([name for name, _ in self.native.calls].count("reset_accounts"), 2)
+
     def test_reset_requires_double_confirmation_and_restores_before_account_reset(self):
         value = self.confirmed("reset_accounts")
         with self.assertRaises(ManagementError) as failure:
@@ -717,7 +784,10 @@ class ManagementTests(unittest.TestCase):
         body = handler.wfile.getvalue().decode()
         self.assertIn('id="native-account-picker"', body)
         self.assertIn("fetch('/ios/server/webui/user/native_accounts'", body)
-        self.assertIn('req.open("POST", "/ios/server/webui/user/login")', body)
+        # The page adds its language query before the POST. The panel bridge
+        # test invokes this login function for each supported locale.
+        self.assertIn('"/ios/server/webui/user/login"', body)
+        self.assertNotIn('"/webui/user/login"', body)
         self.assertIn('src="/ios/server/webui/native_local.js"', body)
         self.assertIn('href="/ios/"', body)
         self.assertFalse(self.native.ready)
@@ -931,6 +1001,162 @@ class ManagementTests(unittest.TestCase):
         self.management._discard_spool(response)
         self.assertEqual(response.read_bytes(), b"replacement directory file remains")
         self.assertEqual((preserved / response.name).read_bytes(), b"original")
+
+    def live_server(self):
+        """The running Go server: answers its own pages while it is ready."""
+        requests = []
+        pages = {"/webui/admin/config_editor?l=ko": ("text/html; charset=utf-8", b'<html><body><a href="/webui/admin/">Back</a></body></html>', {}),
+                 "/webui/user/export_account": ("application/json", b'{"name":"/webui/user/"}\x00' * 90000,
+                                                {"Content-Disposition": "attachment; filename=login_1.json"})}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *arguments):
+                pass
+
+            def do_GET(self):
+                requests.append((self.command, self.path, dict(self.headers), b""))
+                content_type, body, headers = pages[self.path]
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Transfer-Encoding", "chunked")
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                for offset in range(0, len(body), 65536):
+                    block = body[offset:offset + 65536]
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(block), block))
+                self.wfile.write(b"0\r\n\r\n")
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                requests.append((self.command, self.path, dict(self.headers), body))
+                self.send_response(302)
+                self.send_header("Location", "/webui/admin/event_selector?l=ja")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        host, reply, command = "127.0.0.1:%d" % server.server_port, self.native.reply, self.native.go_command
+
+        def live_reply(error=None):
+            value = json.loads(reply(error))
+            if value["ready"]:
+                value.update(endpoint="http://" + host, local_webui_token="a" * 32)
+            return json.dumps(value)
+
+        def live_command(raw):
+            if json.loads(raw)["command"] == "config_read" and self.native.ready:
+                value = json.loads(live_reply())
+                value["job"] = {"id": value["generation"], "command": "config_read", "state": "succeeded", "result": self.native.config}
+                return json.dumps(value)
+            return command(raw)
+
+        self.native.reply, self.native.go_command = live_reply, live_command
+        return host, requests, pages
+
+    def test_running_server_serves_its_pages_and_settings_without_a_restart(self):
+        host, requests, pages = self.live_server()
+        handler = self.proxy_handler("/ios/server/webui/admin/config_editor?l=ko")
+        self.assertTrue(self.management.handle(handler))
+        self.assertEqual(handler.status, 200)
+        self.assertIn(b'href="/ios/server/webui/admin/"', handler.wfile.getvalue())
+        raw = b"event_id=123&l=ja" * 9000
+        handler = self.proxy_handler("/ios/server/webui/admin/event_selector", "POST", raw)
+        self.assertTrue(self.management.handle(handler))
+        self.assertEqual((handler.status, handler.response_headers["Location"]),
+                         (302, "/ios/server/webui/admin/event_selector?l=ja"))
+        handler = self.proxy_handler("/ios/server/webui/user/export_account")
+        self.assertTrue(self.management.handle(handler))
+        self.assertEqual(handler.wfile.getvalue(), pages["/webui/user/export_account"][1])
+        self.assertEqual(handler.response_headers["Content-Disposition"], "attachment; filename=login_1.json")
+        self.assertEqual([request[:2] for request in requests],
+                         [("GET", "/webui/admin/config_editor?l=ko"), ("POST", "/webui/admin/event_selector"),
+                          ("GET", "/webui/user/export_account")])
+        self.assertEqual(requests[1][3], raw)
+        self.assertEqual(requests[1][2]["Origin"], "http://" + host)
+        for _, _, headers, _ in requests:
+            self.assertEqual((headers["Host"], headers["X-Elichika-Local-Access"]), (host, "a" * 32))
+        value, status = self.management.settings()
+        self.assertEqual((status, value["job"]["status"], value["job"]["result"]["config"]), (202, "done", self.native.config))
+        self.assertIs(self.management.snapshot()["cache_enabled"], True)
+        self.assertNotIn("a" * 32, json.dumps(self.management.snapshot()))
+        self.assertEqual((self.native.ready, self.native.starts), (True, 0))
+        self.assertNotIn("stop", [name for name, _ in self.native.calls])
+
+    def test_running_server_that_drops_a_page_reports_it(self):
+        self.live_server()
+        self.native.reply = lambda error=None, reply=self.native.reply: json.dumps(
+            {**json.loads(reply(error)), "endpoint": "http://127.0.0.1:9"})
+        handler = self.proxy_handler()
+        self.assertTrue(self.management.handle(handler))
+        self.assertEqual((handler.status, handler.value["code"]), (502, "WEBUI_FAILED"))
+
+    def test_automatic_stop_counts_from_every_start_and_survives_a_new_launch(self):
+        now = [1000.0]
+        with patch("elichika_ios.management.time.monotonic", lambda: now[0]):
+            for minutes in (-1, 10081, True, 1.5, "5", None):
+                with self.assertRaises(ManagementError) as failure:
+                    self.management.action({"action": "auto_stop", "minutes": minutes})
+                self.assertEqual(failure.exception.code, "AUTO_STOP_INVALID")
+            self.assertEqual(self.management.snapshot()["auto_stop"], {"minutes": 0, "minutes_left": None})
+            value, status = self.management.action({"action": "auto_stop", "minutes": 30})
+            self.assertEqual((status, value), (200, {"auto_stop": {"minutes": 30, "minutes_left": 30}}))
+            now[0] += 29 * 60
+            self.management._tick()
+            self.assertEqual(self.management.snapshot()["auto_stop"]["minutes_left"], 1)
+            self.native.generation += 1  # another start
+            self.management._tick()
+            self.assertEqual(self.management.snapshot()["auto_stop"]["minutes_left"], 30)
+            now[0] += 30 * 60
+            self.management._tick()
+            self.assertFalse(self.native.ready)
+            self.management._tick()
+            self.assertEqual([name for name, _ in self.native.calls].count("stop"), 1)
+            value = self.management.snapshot()
+            self.assertEqual(value["auto_stop"], {"minutes": 30, "minutes_left": None})
+            self.assertIn("[server] automatic stop timer expired.", [row["line"] for row in value["logs"]])
+        self.assertEqual(Management(self.native, self.controller, self.config, self.manager)._auto_stop(), 30)
+        self.management.auto_stop_path.write_text("[]")
+        self.assertEqual(Management(self.native, self.controller, self.config, self.manager)._auto_stop(), 0)
+
+    def test_console_is_saved_without_secrets_and_a_storage_error_never_stops_it(self):
+        self.assertIsNone(self.management.snapshot()["log_file"])
+        path = self.data / "logs/elichika.log"
+        path.parent.mkdir()
+        path.write_bytes(b"x" * 2_000_001)
+        self.management._tick()
+        self.management._log("[management] second")
+        self.management._tick()
+        lines = path.read_text().splitlines()
+        self.assertRegex(lines[0], r"^==== session \d+ ====$")
+        self.assertEqual(lines[1:], ["[server] real init [redacted] [redacted]", "[management] second"])
+        self.assertEqual(self.management.snapshot()["log_file"], str(path))
+        path.unlink()
+        path.symlink_to(self.data / "elsewhere")
+        self.management._log("lost")
+        self.management._tick()
+        self.management._tick()
+        self.assertFalse((self.data / "elsewhere").exists())
+        value = self.management.snapshot()
+        self.assertIsNone(value["log_file"])
+        self.assertIn("Log file paused", value["logs"][-1]["line"])
+
+    def test_watch_runs_without_a_page_and_ends_with_management(self):
+        with patch.object(Management, "WATCH_SECONDS", .01):
+            self.management.start_watch()
+            deadline = time.monotonic() + 2
+            while not (self.data / "logs/elichika.log").exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.management._log("last line")
+            self.management.close()
+            self.management._watcher.join(2)
+        self.assertFalse(self.management._watcher.is_alive())
+        self.assertIn("last line", (self.data / "logs/elichika.log").read_text())
 
 
 if __name__ == "__main__":

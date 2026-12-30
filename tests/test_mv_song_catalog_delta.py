@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import database_maintenance
@@ -484,10 +485,12 @@ class MVRegistrationDeltaTests(unittest.TestCase):
                 with original.open(member) as source, installed.open("wb") as output:
                     shutil.copyfileobj(source, output)
                 replacement.write(installed, member)
-        result = install_package(root, package)
+        # The preview knows no iOS files (test_mv_song_ios covers them).
+        with patch("mv_song_pack._ios_files", return_value=({}, [], "not converted")):
+            result = install_package(root, package)
+            retry = install_package(root, package)["catalog"]
         self.assertEqual(result["filesAdded"], 0)
         self.assertEqual(preview, {**result["catalog"], "dryRun": True})
-        retry = install_package(root, package)["catalog"]
         self.assertEqual((retry["inserted"], retry["updated"], retry["deleted"]), (0, 0, 0))
         with sqlite3.connect(gl / "masterdata.db") as db:
             self.assertEqual(db.execute("SELECT timeline FROM m_live_3d_asset WHERE id=9300001").fetchone(), (new_alias,))

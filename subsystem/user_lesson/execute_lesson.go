@@ -200,7 +200,9 @@ func ExecuteLesson(session *userdata.Session, req request.ExecuteLessonRequest) 
 		usedItems := []int32{}
 		for _, itemId := range req.ConsumedContentIds.Slice {
 			if enhancingItems[itemId].ContentAmount > 0 {
-				enhancingItems[itemId].ContentAmount--
+				if config.Conf.ResourceConfig().ConsumePracticeItems {
+					enhancingItems[itemId].ContentAmount--
+				}
 				usedItems = append(usedItems, itemId)
 			}
 		}
@@ -367,8 +369,9 @@ func ExecuteLesson(session *userdata.Session, req request.ExecuteLessonRequest) 
 		skill := firstLessonCompatibilitySkill(session, deck, pool)
 		result.DropSkillList.Append(skill)
 		markInsightSkill(lessonGamedata.SkillSourceMenu[key][skill.PassiveSkillId], skill.Position, skill.PassiveSkillId, false)
-		log.Printf("INFO: first lesson skill guide compatibility: fresh result user=%d recipe=%d skill=%d position=%d",
-			session.UserId, key, skill.PassiveSkillId, skill.Position)
+		// The log is made to be shared: it has no account number.
+		log.Printf("INFO: first lesson skill guide compatibility: fresh result recipe=%d skill=%d position=%d",
+			key, skill.PassiveSkillId, skill.Position)
 	}
 
 	for _, item := range enhancingItems {

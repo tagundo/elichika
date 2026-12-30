@@ -7,7 +7,10 @@ FOUNDATION_EXPORT __attribute__((visibility("default"))) void ElichikaHostShowMa
 FOUNDATION_EXPORT __attribute__((visibility("default"))) void ElichikaHostReportEvent(NSString *json);
 FOUNDATION_EXPORT __attribute__((visibility("default"))) NSString *ElichikaHostDiagnosticsJSON(void);
 FOUNDATION_EXPORT NSDictionary *ElichikaHostConfiguration(void);
+/* The language tag of the app's own screens, "zh" included. */
+FOUNDATION_EXPORT NSString *ElichikaHostUILanguage(void);
 FOUNDATION_EXPORT NSString *ElichikaHostCornerHoldHint(void);
+FOUNDATION_EXPORT UIWindow * _Nullable ElichikaFormationWindow(void);
 FOUNDATION_EXPORT UIViewController * _Nullable ElichikaHostPresenter(void);
 FOUNDATION_EXPORT BOOL ElichikaHostShowGame(void);
 #if defined(ELICHIKA_UNIFIED_MV_EXPORT)

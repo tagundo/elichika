@@ -3,7 +3,11 @@
 ThreadingHTTPServer + a small router. Tool runs execute on background threads
 (JobManager) and stream log/progress to the browser over SSE. A /api/options
 endpoint backs the dynamic dropdowns (backup list, costume list).
+
+The tools here change and restore the server's databases, so every request must
+come from this panel itself: see Handler._refuse_foreign_request.
 """
+import ipaddress
 import json
 import mimetypes
 import os
@@ -57,9 +61,53 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return {}
 
+    def _names_this_server(self):
+        """Whether Host is one IP address of this server, or localhost for a loopback one.
+
+        A web page whose own name is pointed at 127.0.0.1 (DNS rebinding) can read every answer, but its browser still
+        sends that name. The port is not compared: adb and SSH forward this panel under another number.
+        """
+        hosts = self.headers.get_all("Host", [])
+        try:
+            host = urlsplit("//" + hosts[0]) if len(hosts) == 1 else None
+            if (host is None or host.port == 0 or host.path or host.query or host.fragment
+                    or host.username is not None or host.password is not None):
+                return False
+            bound = ipaddress.ip_address(self.server.server_address[0])
+            if (host.hostname or "").lower() == "localhost":
+                return bound.is_loopback or bound.is_unspecified
+            address = ipaddress.ip_address(host.hostname or "")
+        except ValueError:
+            return False
+        return bound.is_unspecified or address == bound or bound.is_loopback and address.is_loopback
+
+    def _is_from_this_panel(self):
+        """Whether a POST comes from this panel's own page, or from a program that is no browser and names no origin."""
+        origins = self.headers.get_all("Origin", [])
+        if len(origins) > 1 or self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return False
+        return not origins or origins[0].lower() in {
+            scheme + "://" + self.headers.get("Host", "").lower() for scheme in ("http", "https")}
+
+    def _refuse_foreign_request(self, *, write=False):
+        """Answer 403 and return True unless the request names this server and a write comes from its own page."""
+        if not self._names_this_server():
+            error = "Open the database admin page by IP address, for example http://127.0.0.1:8772/."
+        elif write and not self._is_from_this_panel():
+            error = "This request came from another page. Open the database admin page itself and try again."
+        else:
+            return False
+        self.close_connection = True  # the body, if any, stays unread
+        # Shown as it is in a browser tab that opened the page under another name, so not as \u escapes.
+        body = json.dumps({"error": i18n.tr(error, self._lang())}, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(body, "application/json; charset=utf-8", status=403)
+        return True
+
     def do_GET(self):  # noqa: N802
         path = urlsplit(self.path).path
         try:
+            if self._refuse_foreign_request():
+                return None
             if path in ("/", "/index.html"):
                 return self._serve_file(WEB_DIR / "index.html")
             if path.startswith("/ui/"):
@@ -68,8 +116,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._serve_thumbnail_static(path[len("/static/"):])
             if path.startswith("/api/viewer/model/"):
                 return self._thumbnail_model(path[len("/api/viewer/model/"):])
+            if path == "/api/sifac-updates":
+                from adminui.jobs import sifac_updates
+                return self._send_json(sifac_updates.status())
             if path == "/api/tools":
-                return self._send_json({"tools": registry.public_tools(self._lang())})
+                region = registry.own_region()
+                return self._send_json({"tools": registry.public_tools(self._lang()), **({"region": region} if region else {})})
             if path == "/api/game-quality":
                 from adminui.tools.game_quality import get_game_quality
                 from database_maintenance import BusyError
@@ -88,6 +140,11 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path.startswith("/api/options/"):
                 return self._api_options(path[len("/api/options/"):])
+            if path.startswith("/api/sifac-stage/"):
+                from adminui.tools import sifac
+                picture = sifac.picture(path[len("/api/sifac-stage/"):])
+                return (self._send_bytes(picture, "image/png") if picture
+                        else self._send_json({"error": "not found"}, status=404))
             if path.startswith("/api/jobs/") and path.endswith("/events"):
                 return self._api_events(path[len("/api/jobs/"):-len("/events")])
             return self._send_json({"error": "not found"}, status=404)
@@ -99,6 +156,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlsplit(self.path).path
         try:
+            if self._refuse_foreign_request(write=True):
+                return None
+            if path == "/api/sifac-updates":
+                from adminui.jobs import sifac_updates
+                if int(self.headers.get("Content-Length") or 0)>128:
+                    return self._send_json({}, status=413)
+                return self._send_json(sifac_updates.status(self._read_json_body().get("action")))
             if path.startswith("/api/addon-files/"):
                 return self._api_addon_file(path[len("/api/addon-files/"):])
             if path == "/api/costume-thumbnail/plan":
@@ -127,15 +191,23 @@ class Handler(BaseHTTPRequestHandler):
             if tool_id.endswith("/batch"):
                 return self._send_json(receive_batch(self, tool_id[:-len("/batch")]))
             return self._send_json(receive_upload(self, tool_id))
-        except UploadError as error:
-            return self._send_json({"error": str(error)}, status=error.status)
+        except UploadError as error:  # shown under the Add files button
+            return self._send_json({"error": i18n.tr(str(error), self._lang())}, status=error.status)
 
     def _serve_static(self, rel):
         import posixpath
         rel = posixpath.normpath(unquote(rel)).lstrip("/")
-        if rel.startswith(".."):
+        return self._serve_inside(WEB_DIR / "ui", rel)
+
+    def _serve_inside(self, folder: Path, rel):
+        """A file of one folder, also on Windows, where "\\" and "C:" in the name form a path.
+
+        Such a name is refused by its text: looking up "\\\\host\\share" can already send the Windows login there.
+        """
+        folder = folder.resolve()
+        if any(mark in rel for mark in "\\:\0") or not (target := (folder / rel).resolve()).is_relative_to(folder):
             return self._send_json({"error": "forbidden"}, status=403)
-        return self._serve_file(WEB_DIR / "ui" / rel)
+        return self._serve_file(target)
 
     def _serve_thumbnail_static(self, rel):
         """Serve allowlisted shared UI scripts and thumbnail resources."""
@@ -151,7 +223,8 @@ class Handler(BaseHTTPRequestHandler):
                     PurePosixPath(parts[1]).suffix in (".png", ".json"))
         if rel not in shared and not template:
             return self._send_json({"error": "not found"}, status=404)
-        return self._serve_file(tools_web / "static" / rel)
+        return self._serve_inside(tools_web / "static" / parts[0] if template else tools_web / "static",
+                                  parts[1] if template else rel)
 
     def _thumbnail_model(self, name):
         import re
@@ -180,8 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             params = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(params, dict):
                 raise ValueError("Send a JSON object for the thumbnail request.")
-            handler = {"plan": costume_thumbnail.plan, "model": viewer_thumbnails.model,
-                       "render": viewer_thumbnails.store}[operation]
+            handler = {"plan": lambda values: costume_thumbnail.plan(values, lang=self._lang(), server_note=True),
+                       "model": viewer_thumbnails.model, "render": viewer_thumbnails.store}[operation]
             return self._send_json(handler(params))
         except model_viewer.ViewerBusyError as error:
             return self._send_json({"error": str(error)}, status=409)
@@ -247,6 +320,26 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return None
 
+
+def _check_on_launch():
+    from adminui.jobs import sifac_updates
+    try:
+        # Only the in-process management runtime can run this timer.
+        # Suspended apps catch up on resume. Nothing is scheduled with the OS.
+        sifac_updates.status()
+        with sifac_updates.lock:
+            due=sifac_updates.data.get("attempt",0)+86400
+            delay=max(60, min(86400, due-__import__("time").time())) if sifac_updates.data.get("auto",True) else 86400
+    except Exception:
+        delay=3600
+    timer=_threading.Timer(delay,_check_on_launch)
+    timer.daemon=True
+    timer.start()
+
+import threading as _threading
+_first_check=_threading.Timer(8,_check_on_launch)
+_first_check.daemon=True
+_first_check.start()
 
 def serve(host: str, port: int):
     mimetypes.add_type("application/javascript", ".js")

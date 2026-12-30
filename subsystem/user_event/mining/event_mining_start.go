@@ -32,6 +32,9 @@ func StartEventMining(userdata_db *xorm.Session, eventId int32) {
 	utils.CheckErr(err)
 	_, err = userdata_db.Exec("DELETE FROM u_event_mining_music_best_score")
 	utils.CheckErr(err)
+	// they could have been loaded again since the last event ended, with the old points
+	ResetPointRanking()
+	ResetVoltageRanking()
 }
 
 func startEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.ScheduledTask) {
@@ -41,8 +44,7 @@ func startEventScheduledHandler(userdata_db *xorm.Session, task scheduled_task.S
 	if (activeEvent == nil) || (activeEvent.EventId != eventId) ||
 		(activeEvent.EventType != enum.EventType1Mining) || (activeEvent.StartAt != task.Time) {
 
-		log.Println("Warning: Failed to start event: ", task)
-		log.Println((activeEvent == nil), (activeEvent.EventId != eventId), (activeEvent.EventType != enum.EventType1Mining), (activeEvent.StartAt != task.Time))
+		log.Println("Warning: Failed to start event: ", task, activeEvent)
 		return
 	}
 	// this will be scheduled by an event scheduler, and called when the event is ready to start

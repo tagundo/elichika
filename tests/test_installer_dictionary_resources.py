@@ -58,8 +58,11 @@ class InstallerDictionaryTests(unittest.TestCase):
         original_hashes = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
                            for name in NAMES}
         with zipfile.ZipFile(archive, "w") as package:
-            for name in ("sukusta_paths.py", "live_addon_installer.py",
-                         "card_addon_installer.py", "adminui/__init__.py"):
+            for name in ("sukusta_paths.py", "addon_zip.py", "addon_store.py", "live_addon_installer.py",
+                         "card_addon_installer.py", "adminui/__init__.py",
+                         # what the card installer needs to make the model for the other game
+                         "costume_installed.py", "costume_prepare.py", "costume_installer_defaults.py",
+                         "character_names.py", "sifac_ios_pack.py", "sifas_asset_crypto.py", "unity_platforms.py"):
                 compiled = self.root / "module.pyc"
                 py_compile.compile(str(ROOT / name), cfile=str(compiled), doraise=True)
                 package.write(compiled, name[:-3] + ".pyc")

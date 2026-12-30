@@ -51,8 +51,11 @@ type Session struct {
 	AuthenticationData database.UserAuthentication
 
 	Finalized  bool
+	committed  bool // whether the changes are really in the database
 	IsSharedDb bool
 	IsBasic    bool // basic sessions are created to make mass changes to multiple users by the server
+
+	rankingChanged bool
 }
 
 func (session *Session) NextUniqueId() int64 {
@@ -84,6 +87,7 @@ func (session *Session) Finalize() {
 	if !session.IsSharedDb {
 		err = session.Db.Commit()
 		utils.CheckErr(err)
+		session.committed = true
 	}
 }
 
@@ -91,6 +95,9 @@ func (session *Session) Close() {
 	// log.Printf("close: %p\n", session)
 	if (session == nil) || session.IsSharedDb {
 		return
+	}
+	if session.rankingChanged && !session.committed {
+		ResetRankings()
 	}
 	err := recover()
 	if err != nil {
