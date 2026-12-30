@@ -1434,7 +1434,7 @@ NSDictionary *SIFASMVBindingsStageChoices(NSDictionary *expected,int number,BOOL
         if(!p.matches(s.live,s.current,before.deck,time)||p.screen!=s.identity||p.original!=original)p={};
         if(number==0){p={};return @{};}
         if(number>0) {
-            if((number==original && !choice::remembered(s.live,elichika::stageSlots::suffix[i])) || !choice::installed(s.live,number))return nil;
+            if((number==original && !choice::remembered(s.live,elichika::stageSlots::suffix[i])) || !choice::installed(s.live,number,false))return nil;
             p={s.live,s.current,before.deck,s.identity,elichika::stageSlots::suffix[i],original,number,time+120};
             return @{};
         }
@@ -1442,7 +1442,7 @@ NSDictionary *SIFASMVBindingsStageChoices(NSDictionary *expected,int number,BOOL
         NSMutableArray *list=[NSMutableArray new];
         const int saved=choice::remembered(s.live,elichika::stageSlots::suffix[i]);
         for(int n=1;n<=112;++n)
-            if((remember || saved || n!=original) && choice::installed(s.live,n))[list addObject:@(n)];
+            if((remember || saved || n!=original) && choice::installed(s.live,n,false))[list addObject:@(n)];
         if(p.chosen&&![list containsObject:@(p.chosen)])p={};
         return @{@"stages":list,@"next":@(p.chosen),@"remembered":@(saved)};
     } catch (...) { return nil; }

@@ -78,9 +78,9 @@
     "render/sifac_ios_bindings.inc": "1545fb63026bc33be563c41e3609cff0c9b038e1a73edd514f560fcbd9b63eeb",
     "render/sifac_ios_bindings_jp.inc": "7fb64ababea873feeb239637cf94f08120492d0b8d54f616b9d7e48d843083a4",
     "render/sifac_panels.h": "3b0aaae3a18da75315d49437e3fccf5d25d33962476274ea424cf75c8af167b0",
-    "render/sifac_render.h": "ed9aa648cedc78d860c5249e869326804bfa1039d08f42d4f691064df7dab38a",
+    "render/sifac_render.h": "090113f722f83289af5bf034755705620f149f9c7ef3d3bb042bd344057e737a",
     "render/sifac_render.inc": "166cc6444dd439399c9963dc40406b1f1b9db719ac91f5a46d0f6deb854eae59",
-    "render/sifac_stage_choice.h": "1c18bab536eeb4f64bbf72a4b508890ab526009bd3e884f466d4883d577301bf",
+    "render/sifac_stage_choice.h": "3a056a83d37942d10799762b8c12cb27d1cef95928a4a3a62d256f4d5d170d2d",
     "render/sifac_up.h": "915af38ff987f93091e79abb0f7a42b1824dd9d2e9df8f2972cc885fdf6b48dc",
     "sifac_cue_player.cpp": "d9bac5acb52f67bd9689df61ad5b37a7340c10c57569aea572632beb945449a0",
     "sifac_cue_player.h": "e32119446915054904ab475cdec71cfe4e81cca738ebfbefa8640747c94669dc",
@@ -89,7 +89,8 @@
     "sifac_runtime_set.h": "493392116d1de47d94164ccdc0097e57cd9b9e642d82867f9e95a6cf51a44457",
     "sifac_runtime_sync.cpp": "a742a15332a70e19e981c5a65d198ffea5d8dad094eab854c5c8e8f2c0711d29",
     "sifac_runtime_sync.h": "cd5c4eca846f8f8d681e2605092c56b49178f6d928ffa220a5d81f6b3c36ce18",
-    "render/sifac_stance.h": "d70627162676a293452be382835d688cc736f0261c0b467b106f5d91a3603ece"
+    "render/sifac_stance.h": "d70627162676a293452be382835d688cc736f0261c0b467b106f5d91a3603ece",
+    "render/mv_pack_fetch.h": "1c7c3af00de9b921fd007d99ea3053a23d8e84ac95bcefe4d21e89455e6a2f2e"
   },
   "render_data": {
     "focus_data.inc": {

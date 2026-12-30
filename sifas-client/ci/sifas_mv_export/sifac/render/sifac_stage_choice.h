@@ -52,12 +52,13 @@ bool compatible(int live,int n) {
         default:return false;
     }
 }
-bool present(void *path,int32_t start,int32_t bytes) {
+bool pathText(void *path,char (&out)[4096]) {
+    if(!path)return false;
     const auto length=e.string_length(path);
     const auto *chars=e.string_chars(path);
     if(!chars || length<2 || length>1023 || chars[0]!='/')return false;
     // A Mac home directory may include non-ASCII characters.
-    char out[4096];size_t at=0;
+    size_t at=0;
     for(int i=0;i<length;i++) {
         unsigned c=chars[i];
         if(!c)return false;
@@ -75,10 +76,15 @@ bool present(void *path,int32_t start,int32_t bytes) {
         out[at++]=char(0x80|(c&63));
     }
     out[at]=0;
+    return true;
+}
+bool present(void *path,int32_t start,int32_t bytes) {
+    char out[4096];
+    if(!pathText(path,out))return false;
     struct stat info{};
     return !::stat(out,&info) && S_ISREG(info.st_mode) && info.st_size>=int64_t(start)+bytes;
 }
-bool installed(int live,int n) {
+bool installed(int live,int n,bool requireFile=true) {
     if(!compatible(live,n) || !api.bind())return false;
     int32_t id=base+n;
     void *args[]={&id};
@@ -96,7 +102,7 @@ bool installed(int live,int n) {
     if(start<0 || bytes<=0)return false;
     void *path=reference(api.path,nullptr,pack);
     if(!path)return false;
-    return present(path,start,bytes);
+    return !requireFile || present(path,start,bytes);
 }
 
 // Device-local, per edition, song and slot. Store only a model number. A synced
@@ -133,7 +139,7 @@ int remembered(int live,int suffix) {
 static int lastArtworkAsset=0;
 bool remember(int live,int suffix,int n) {
     if(suffix<1 || suffix>3)return false;
-    if((!compatible(live,1) && !compatible(live,101)) || (n && !installed(live,n)))return false;
+    if((!compatible(live,1) && !compatible(live,101)) || (n && !installed(live,n,false)))return false;
     writeStage(live,suffix,n);lastArtworkAsset=0;
     return remembered(live,suffix)==n;
 }
@@ -319,7 +325,25 @@ static bool local(void *name,int32_t start,int32_t size){
     if(!place)return false;
     return stageChoice::present(place,start,size);
 }
-static int package(const char *group,int32_t id,int reason){
+static const char *packServer(){
+    #if defined(SIFAS_STANDALONE) && !defined(ELICHIKA_UNIFIED_MV_EXPORT)
+    NSString *base=[[NSUserDefaults.standardUserDefaults stringForKey:@"ServerEndpoint"]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if(base.length)return base.UTF8String;
+    #endif
+    return "http://127.0.0.1:8080";
+}
+static mv_packs::Service downloadService;
+// Only collect requests while inspecting a visible, unlocked formation.
+static void collect(mv_packs::Batch *batch,void *name,int32_t bytes,bool audio){
+    if(!batch||!name)return;
+    char file[257],path[4096];
+    void *args[]={name};
+    void *place=reference(access.path,nullptr,args);
+    if(managed_string(name,file,sizeof file)&&stageChoice::pathText(place,path))
+        batch->add(file,path,bytes,audio);
+}
+static int package(const char *group,int32_t id,int reason,mv_packs::Batch *batch){
     char key[48];snprintf(key,sizeof(key),"%s:%d",group,id);
     void *args[]={e.string_new(key)};
     void *seq=args[0]?reference(access.packs,nullptr,args):nullptr;
@@ -329,17 +353,24 @@ static int package(const char *group,int32_t id,int reason){
         void *it;
         ~Cursor(){invoke_void(access.dispose,it);}
     } cursor{it};
+    int missing=Ready;
     for(int count=0;count<=512;++count){
         uint8_t more=0;
         if(!value(access.advance,it,&more))return Unknown;
-        if(!more)return count?Ready:reason;
+        if(!more)return count?missing:reason;
         void *row=queue::field_ref(it,access.current);
         if(!field_object(row,access.size))return Unknown;
-        if(!local(queue::field_ref(row,access.name),0,load<int32_t>(row,access.size.offset)))return reason;
+        void *name=queue::field_ref(row,access.name);
+        int bytes=load<int32_t>(row,access.size.offset);
+        if(!local(name,0,bytes)){
+            if(!batch)return reason;
+            collect(batch,name,bytes,reason==Music);
+            missing=reason;
+        }
     }
     return Unknown;
 }
-static int check(int32_t live,int32_t slot,int32_t overrideId){
+static int check(int32_t live,int32_t slot,int32_t overrideId,mv_packs::Batch *batch=nullptr){
     void *keys[]={&live,&slot};
     void *menu=reference(access.menu,nullptr,keys);
     if(!field_object(menu,access.assetId))return Motion;
@@ -349,8 +380,8 @@ static int check(int32_t live,int32_t slot,int32_t overrideId){
     if(!field_object(asset,access.stageId))return Motion;
     int32_t model=load<int32_t>(asset,access.stageId.offset);
     if(overrideId && model>1900000000 && model<=1900000112)model=overrideId;
-    int result=package("music",live,Music);
-    result|=package("live",id,Motion);
+    int result=package("music",live,Music,batch);
+    result|=package("live",id,Motion,batch);
     // SIFAC assigns each stage its own live:1900... package. It need not
     // occur in live:<3D asset id>, even when all three song slots are present.
     void *which[]={&model};
@@ -359,7 +390,13 @@ static int check(int32_t live,int32_t slot,int32_t overrideId){
     void *look[]={e.string_new("stage"),key};
     void *record=key && look[0]?reference(access.file,nullptr,look):nullptr;
     if(!field_object(record,access.bytes) || !local(queue::field_ref(record,access.pack),
-       load<int32_t>(record,access.head.offset),load<int32_t>(record,access.bytes.offset)))result|=Stage;
+       load<int32_t>(record,access.head.offset),load<int32_t>(record,access.bytes.offset))){
+        result|=Stage;
+        // Original stages share live:<asset> packs, sometimes with other
+        // files. Never use a stage slice length as a whole-pack size.
+        if(batch&&model>1900000000&&model<=1900000112)
+            package("live",model,Stage,batch);
+    }
     return result;
 }
 
@@ -399,6 +436,7 @@ struct Screen {
     double next=0;
     void clear(){
         if(hidden && alive(owner.get()))invoke_void(access.footer,owner.get());
+        downloadService.reset();
         hidden=false;next=0;live=slot=choice=missing=background=0;owner.reset();
     }
     void update(void *view,int song,int selected,int model){
@@ -407,8 +445,14 @@ struct Screen {
             if(!owner.retain(view))return;
         }
         if(live!=song || slot!=selected || choice!=model || now()>=next){
+            if(live!=song||slot!=selected||choice!=model)downloadService.reset();
             live=song;slot=selected;choice=model;
-            missing=check(song,selected,model);
+            auto &pending=downloadService.pending;
+            pending.reset();
+            missing=check(song,selected,model,&pending);
+            if(missing&&!(missing&Unknown))
+                missing|=downloadService.update(now(),packServer());
+            else if(!missing&&downloadService.attempts)downloadService.reset();
             int n=model?model-stageChoice::base:stage_preview::deckModel(song,stageChoice::slotSuffix(selected));
             background=stageChoice::compatible(song,n)?stageChoice::base+n:0;
             next=now()+1.;

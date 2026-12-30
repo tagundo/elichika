@@ -1185,10 +1185,12 @@ static NSString *syncedStageName(int number) {
         if(missing&1)[parts addObject:slotText(@"Audio",@"음원",@"音源",@"音樂")];
         if(missing&2)[parts addObject:slotText(@"3D MV",@"3D MV",@"3D MV",@"3D MV")];
         if(missing&4)[parts addObject:slotText(@"Stage",@"무대",@"ステージ",@"舞台")];
-        NSString *format=slotText(@"Not downloaded · %@\nUse Data Download in game settings.",
-            @"미다운로드 · %@\n게임 설정의 데이터 다운로드에서 곡과 무대를 받아 주세요.",
-            @"未ダウンロード · %@\nゲーム設定のデータダウンロードから取得してください。",
-            @"尚未下載 · %@\n請從遊戲設定下載歌曲和舞台資料。");
+        NSString *format=(missing&16)?
+            slotText(@"Downloading · %@",@"다운로드 중 · %@",@"ダウンロード中 · %@",@"下載中 · %@"):
+            slotText(@"Download failed · %@\nCheck the server and storage, then reopen formation.",
+            @"다운로드 실패 · %@\n서버 연결과 저장 공간을 확인한 뒤 편성을 다시 열어 주세요.",
+            @"ダウンロード失敗 · %@\n接続と空き容量を確認して編成を開き直してください。",
+            @"下載失敗 · %@\n請檢查伺服器和儲存空間後重新開啟編隊。");
         warning.text=parts.count?[NSString stringWithFormat:format,[parts componentsJoinedByString:@" · "]]:
             slotText(@"Cannot check MV data. Reopen formation.",@"MV 자료 확인 실패 · 편성 화면을 다시 열어 주세요.",
                      @"MVデータを確認できません。編成画面を開き直してください。",@"無法確認 MV 資料，請重新開啟編隊畫面。");
