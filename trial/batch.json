@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "source": "bbb0042578bb01bd2feb599d8fc908a77eab4fc2",
+  "files": [
+    {
+      "song": {
+        "file": "Elichika-2026.12.31.5.apk",
+        "sha256": "167d0202600bcf782245f8bcdc1141876e307321682b5ee6991b035ac4c13475",
+        "size": 583893904
+      }
+    },
+    {
+      "song": {
+        "file": "GL-2026.12.31.5.apk",
+        "sha256": "9e1a40a9b1be2962c92bfd1a5e0053a1ad894225fbf9c05963bba93fa0c75fbd",
+        "size": 249669087
+      }
+    },
+    {
+      "song": {
+        "file": "JP-2026.12.31.5.apk",
+        "sha256": "1f38dec01cbc6265f004e915b32efd61a1e3e67eb053733dd093f7b5b665ce90",
+        "size": 245802478
+      }
+    }
+  ]
+}
