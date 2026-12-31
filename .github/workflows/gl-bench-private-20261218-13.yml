@@ -87,7 +87,7 @@ jobs:
           "$tools/zipalign" -c -p 4 "$RUNNER_TEMP/app.apk"
           sha256sum "$RUNNER_TEMP/app.apk"
           zstd -q -3 --patch-from="$RUNNER_TEMP/verified.apk" "$RUNNER_TEMP/app.apk" -o "$RUNNER_TEMP/return.zst"
-          zstd -q -d --patch-from="$RUNNER_TEMP/verified.apk" "$RUNNER_TEMP/return.zst" -c | cmp - "$RUNNER_TEMP/app.apk"
+          zstd -q -d --long=29 -M512MB --patch-from="$RUNNER_TEMP/verified.apk" "$RUNNER_TEMP/return.zst" -c | cmp - "$RUNNER_TEMP/app.apk"
           openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$RUNNER_TEMP/elichika.cms" -in "$RUNNER_TEMP/return.zst" trial/receiver.crt
           sha256sum "$RUNNER_TEMP/app.apk" | cut -d ' ' -f1 > "$RUNNER_TEMP/signed.sha256"
           unlink "$RUNNER_TEMP/app.apk"
