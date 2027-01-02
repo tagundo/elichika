@@ -130,7 +130,8 @@ func panel(origin string, upstream *url.URL, secret [32]byte, ticket string) htt
 }
 
 func run(dir, host string, ports []string) error {
-	if len(ports) != 2 {
+	check := len(ports) == 1 && ports[0] == "--check"
+	if !check && len(ports) != 2 {
 		return errors.New("expected two internal panel ports")
 	}
 	addr := net.ParseIP(host)
@@ -145,10 +146,6 @@ func run(dir, host string, ports []string) error {
 	if _, err := hex.DecodeString(pass); err != nil || len(pass) != 64 {
 		return errors.New("generate the password file with openssl rand -hex 32")
 	}
-	ticket, err := io.ReadAll(io.LimitReader(os.Stdin, 65))
-	if err != nil || len(ticket) != 64 {
-		return errors.New("missing backend credential")
-	}
 	scheme := "http"
 	var tc *tls.Config
 	if host != "127.0.0.1" {
@@ -158,6 +155,13 @@ func run(dir, host string, ports []string) error {
 		}
 		tc = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		scheme = "https"
+	}
+	if check {
+		return nil
+	}
+	ticket, err := io.ReadAll(io.LimitReader(os.Stdin, 65))
+	if err != nil || len(ticket) != 64 {
+		return errors.New("missing backend credential")
 	}
 	var listeners []net.Listener
 	defer func() {

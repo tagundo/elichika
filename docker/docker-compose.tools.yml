@@ -4,10 +4,12 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.tools
+      target: tools
     image: "${ELICHIKA_TOOLS_IMAGE:-elichika-tools:local}"
     pull_policy: never
     user: "${TOOLS_UID:-1000}:${TOOLS_GID:-1000}"
     environment:
+      ELICHIKA_TOOLS_ENABLED: "true"
       ELICHIKA_TOOLS_IP: "${ELICHIKA_TOOLS_IP:-127.0.0.1}"
     ports:
       - "${ELICHIKA_GAME_IP:-127.0.0.1}:8080:8080"

@@ -40,13 +40,23 @@ The APK is built by GitHub Actions (see `.github/workflows/android.yml`, `androi
 
 ### Docker on a NAS
 
-The published server image listens on port 8080. Visit `/webui/admin` for administration.
-A 404 at `/` is normal. Publishing extra ports on this image alone will not start the tools.
+Choose a tag of `ghcr.io/tagundo/elichika` on Linux AMD64 or ARM64.
 
-For **Dev tools**, **Modding tools**, the **3D model editor** and **MV Studio**, use
-[`ghcr.io/tagundo/elichika:tools`](docs/docker.md#nas-tools-edition) with the tools Compose file. It adds authenticated browser access at the root
-of ports **8772** and **8770**. The default is loopback with SSH forwarding.
-Direct LAN access requires HTTPS. Keep all three ports off the public internet.
+| Tag | Default startup | Use it for |
+| --- | --- | --- |
+| `latest` | Game server and WebUI on 8080 | Existing server setups. Tools are bundled and disabled by default. |
+| `server` | Game server and WebUI on 8080 | Smaller downloads without the Python editors. |
+| `tools` | Server and both authenticated panels | Existing NAS tools setups with their current Compose files. |
+
+Existing `latest` users can keep their Compose file and `/data` mount. The admin page is
+`/webui/admin/`. A 404 at `/` is normal. Back up your data before updating.
+
+To enable **Dev tools** (8772) and **Modding tools** (8770) on `latest`, follow the
+[NAS setup](docs/docker.md#nas-tools-edition). The [tools Compose file](docker/docker-compose.tools.yml)
+sets `ELICHIKA_TOOLS_ENABLED=true`, runs as an unprivileged user and mounts a dedicated
+library and credentials. Publishing ports alone does not enable the tools. Use SSH forwarding
+or HTTPS on a trusted LAN. Keep all three ports off the public internet.
+
 For SIFAC stage cues on standalone iOS clients, follow the
 [NAS SIFAC setup](docs/docker.md#sifac-on-the-nas) and check both regions on the Server page.
 

@@ -38,6 +38,9 @@ cleanup() {
   "${compose[@]}" down --timeout 65
 }
 trap cleanup EXIT
+exercise() {
+export ELICHIKA_TOOLS_IMAGE=$1
+echo "Testing $1 on persistent NAS data"
 "${compose[@]}" up --no-build --pull never -d
 cid=$("${compose[@]}" ps -q elichika)
 docker inspect "$cid" | jq -e '.[0] | .HostConfig.ReadonlyRootfs and
@@ -50,3 +53,16 @@ assert os.geteuid() > 0 and not os.access("/opt/elichika",os.W_OK)
 assert not os.access("/run/tools-secrets",os.W_OK)
 assert os.access("/library",os.W_OK) and os.access("/data",os.W_OK)
 assert os.stat("/data").st_ino != os.stat("/library").st_ino'
+
+"${compose[@]}" down --timeout 65
+}
+
+# Upgrade a real tools installation with the same directories, UID, login and TLS.
+previous=ghcr.io/tagundo/elichika@sha256:22ac5040b21ef19fa923695010d616999dd7cb4a7527caad984c33b1a9d73f16
+docker pull "$previous"
+exercise "$previous"
+test -s docker/data/userdata.db
+echo preserved >docker/library/keep.txt
+exercise elichika-tools:local
+exercise elichika-latest:local
+test "$(cat docker/library/keep.txt)" = preserved

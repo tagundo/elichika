@@ -1,11 +1,24 @@
 # Elichika with Docker
 
-Choose one deployment per data directory. The **published server** provides the game and WebUI
-on port 8080. The [NAS tools edition](#nas-tools-edition) adds authenticated Dev tools and
-Modding tools, including the web model editor and MV Studio. Opening ports 8772 and 8770 on
-the server-only image cannot start those panels. Remove any router forwards for them.
+Use **one container per data directory**. All three tags of `ghcr.io/tagundo/elichika`
+support `linux/amd64` and `linux/arm64`.
 
-A ready image for `linux/amd64` and `linux/arm64` (most Synology and other NAS models, Raspberry Pi) is published at `ghcr.io/tagundo/elichika` each time `main` changes.
+| Tag | Normal startup | Tools | Fixed tag for a published build |
+| --- | --- | --- | --- |
+| `latest` | Existing server and WebUI | Opt in with the tools configuration | `<full commit SHA>` |
+| `server` | Same server and WebUI | Omitted to save space | `server-<full commit SHA>` |
+| `tools` | Existing NAS tools launcher | Enabled by default | `tools-<full commit SHA>` |
+
+**Already using latest?** No new settings, passwords or mounts are needed for the default
+server. The download is larger. To use the smaller image, replace only `:latest` with
+`:server` in your image name, keep the same volume and recreate the container.
+Existing `:tools` users can keep their image name, non-root user, library and credentials.
+An image pinned by digest stays on that build until you update the digest.
+
+On `latest`, an unset or empty `ELICHIKA_TOOLS_ENABLED` or the literal `false` starts the
+classic server. Only `true` starts the [authenticated tools](#nas-tools-edition). Other
+values stop startup. Opening 8772 and 8770 alone does not enable anything. Remove any
+router forwards for the panels. The server's own WebUI uses separate credentials.
 
 ## Run the published image
 
@@ -21,11 +34,14 @@ docker compose pull
 docker compose up -d
 ```
 
-To build the image yourself instead, run `docker compose build` in the `docker` folder. The build context is the repository root.
+For a local build of the published targets, run `git submodule update --init -- assets modtools`
+at the repository root. Use `docker build -f docker/Dockerfile.tools --target latest -t elichika:local .`
+or select the `server` or `tools` target. The original standalone `docker/Dockerfile` still
+provides a server-only source build without the Python modules.
 
 The admin WebUI is at `http://<host>:8080/webui/admin`.
 
-## Published image storage in `/data`
+## Default server storage in `/data`
 
 - `userdata.db`: the accounts.
 - `serverdata.db`: the server data, including installed mods.
@@ -50,7 +66,7 @@ The game clients from the Elichika releases connect to `localhost:8080`, the pho
 
 ## NAS tools edition
 
-The optional `ghcr.io/tagundo/elichika:tools` tag includes Linux AMD64 and ARM64 images. It uses the same Python tool registries
+This mode is available on `latest` and `tools`. It uses the same Python tool registries
 and web assets as the app. The browser handles WebGL. The NAS runs the game server, converters,
 database jobs and storage. Native game playback, phone file pickers and the in-game MP4 recorder
 are separate client features.
@@ -81,7 +97,7 @@ test -f tools-secrets/password || openssl rand -hex 32 > tools-secrets/password
 chmod 600 tools-secrets/password
 ```
 
-The container defaults to UID and GID 1000. If the owner on your NAS differs, put that
+The tools Compose file defaults to UID and GID 1000. If the owner on your NAS differs, put that
 non-root user's numeric IDs in `docker/.env` as `TOOLS_UID=1026` and `TOOLS_GID=100`, for
 example. Both writable directories and the password file must be accessible to that user.
 Check the container's mapped UID on rootless Docker or hosts with user namespaces. Do not
@@ -97,15 +113,30 @@ container. Keep the original installation for rollback. Never run two servers on
 Existing configurations must listen on `0.0.0.0:8080` inside the container. Docker controls
 which host IPs are published.
 
+### Switching from server mode to tools mode
+
+1. Stop the server. Keep an offline copy of the entire volume and the previous image digest.
+   If the previous container is still running, export any custom material outside `/data` before removing it.
+2. Try the tools configuration on a copy. Check ownership of the **files inside** the copy as well
+   as its directories. The default server can create root-owned databases. Give the dedicated,
+   non-root tools user read/write access to the copy and the library. Keep the secrets mount read-only.
+3. Use the tools Compose file below. It sets `ELICHIKA_TOOLS_ENABLED=true` in the container.
+   A variable in `.env` alone is not passed through by the original server Compose file.
+   Tools mode stores its editable assets in `/data/assets` and may require several GB of free space.
+4. Verify your accounts, settings and both tool logins before retiring the old installation.
+   For rollback, stop the tools container and restore the original volume with the previous
+   image and Compose configuration. Switching off the panels does not migrate edited assets
+   back into the server-only image.
+
 ### Start with SSH forwarding
 
-To use the verified multi-architecture image, put `ELICHIKA_TOOLS_IMAGE=ghcr.io/tagundo/elichika:tools`
-in `docker/.env`. For a fixed version use `tools-<full main commit SHA>` instead of `tools` in both
-the file and the pull command. From the `docker` folder on the NAS, run
+Set `ELICHIKA_TOOLS_IMAGE=ghcr.io/tagundo/elichika:latest` in `docker/.env` for the combined image.
+The existing `ELICHIKA_TOOLS_IMAGE=ghcr.io/tagundo/elichika:tools` setting also works.
+From the `docker` folder run
 
 ```sh
 docker compose -f docker-compose.tools.yml config --quiet
-docker pull ghcr.io/tagundo/elichika:tools
+docker compose -f docker-compose.tools.yml pull --policy always
 docker compose -f docker-compose.tools.yml up --no-build -d
 docker compose -f docker-compose.tools.yml logs --tail 50
 ```
