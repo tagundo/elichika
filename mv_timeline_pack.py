@@ -387,6 +387,23 @@ def _manifest(raw):
     return dict(value, stage=stage)
 
 
+def is_timeline_archive(archive):
+    """Lightweight list-time check. read_pack still verifies payload digests and UnityFS before use."""
+    infos = archive.infolist()
+    if len(infos) > MAX_ENTRIES or MANIFEST not in archive.NameToInfo:
+        return False
+    entries = {info.filename: info for info in infos}
+    if (len(entries) != len(infos) or sum(i.file_size for i in infos) > MAX_PACK_BYTES
+            or any(i.flag_bits & 1 or not _safe_name(i.filename) for i in infos)):
+        return False
+    try:
+        manifest = _manifest(_read_entry(archive, entries[MANIFEST], MAX_MANIFEST_BYTES))
+        return all(item["file"] in entries and entries[item["file"]].file_size == item["size"]
+                   for item in manifest["platforms"].values())
+    except ZIP_ERRORS:
+        return False
+
+
 def read_pack(pack):
     """Read a .sifasmv (bytes or a path) into {manifest, timelines {platform: bytes}, legacy: False, editor}
     (``editor``: the exporting MV Studio's record, or None, also for a damaged or unreadable record).

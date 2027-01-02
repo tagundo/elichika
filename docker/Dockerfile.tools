@@ -45,6 +45,8 @@ COPY ["server init jsons/", "server init jsons/"]
 COPY modtools/ modtools/
 COPY android/app/src/main/python/elichika_launch.py android/app/src/main/python/
 COPY docker/tools/runtime.py docker/tools/runtime.py
+# Generate the baseline from the read-only image seed, never from /data.
+RUN python -B -c 'from costume_management import write_stock_index; import subprocess; write_stock_index("/opt/seed", "costume-stock-index.json", subprocess.check_output(["git", "-C", "/opt/seed", "rev-parse", "HEAD"], text=True).strip())'
 RUN test -s modtools/webtools/server.py && chmod -R a+rX /opt/elichika && \
     mkdir -p /data /library && chown 1000:1000 /data /library
 WORKDIR /data

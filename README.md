@@ -47,6 +47,8 @@ For **Dev tools**, **Modding tools**, the **3D model editor** and **MV Studio**,
 [`ghcr.io/tagundo/elichika:tools`](docs/docker.md#nas-tools-edition) with the tools Compose file. It adds authenticated browser access at the root
 of ports **8772** and **8770**. The default is loopback with SSH forwarding.
 Direct LAN access requires HTTPS. Keep all three ports off the public internet.
+For SIFAC stage cues on standalone iOS clients, follow the
+[NAS SIFAC setup](docs/docker.md#sifac-on-the-nas) and check both regions on the Server page.
 
 ### macOS — standalone Apple Silicon app
 The macOS companion bundles the server, Python tools and shared 3D editor in

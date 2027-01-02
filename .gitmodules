@@ -5,4 +5,4 @@
 [submodule "modtools"]
 	path = modtools
 	url = https://github.com/tagundo/SIFAS-MODDING-HELPING-TOOLS.git
-	branch = sync/2026.12.29.3
+	branch = sync/nas-tools-20270102

@@ -11,6 +11,29 @@ from adminui import nas_policy, serverctl
 from docker.tools import runtime
 
 
+class PackagedEditor(unittest.TestCase):
+    def test_installed_editor_supports_current_transplants(self):
+        # Check imports inside the image too. A stale submodule can serve the UI
+        # while rejecting the transplant options or missing a shader at save time.
+        from graft_alpha import MODES
+        from graft_head_fit import suggest_accessory
+        from graft_member_shader import make_shader
+        from graft_shader_templates import template
+        from graft_uv_reuse import UV_PLACEMENTS
+        from webtools.core import viewer_transplants
+
+        self.assertTrue({"fitHead", "clearHair", "opacity", "uvPlacement"}
+                        <= viewer_transplants.OPTIONAL_FIELDS)
+        self.assertIn("move_to_empty_auto", UV_PLACEMENTS)
+        self.assertIn("auto", MODES)
+        self.assertTrue(callable(suggest_accessory))
+        self.assertTrue(callable(make_shader))
+        for metal in (False, True):
+            for mode in ("cutout", "blend"):
+                with self.subTest(metal=metal, mode=mode):
+                    self.assertTrue(template(metal, mode).startswith(b"UnityFS\0"))
+
+
 class Process:
     def __init__(self, *_args, **_kwargs):
         self.code = None
@@ -50,6 +73,32 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(job.restarted)
         self.assertIsNot(first, game.child)
         self.assertTrue(game.is_running())
+
+    def test_restart_holds_lease_until_ready(self):
+        game = self.game
+        self.assertTrue(game.begin_job())
+        game.stop()
+        game.start()
+
+        def during_startup(_delay):
+            self.assertFalse(game.begin_job())
+            self.assertFalse(game.launch())
+
+        with patch.object(game, "ready", side_effect=[False, True]), \
+                patch.object(runtime.time, "sleep", during_startup):
+            self.assertTrue(game.finish_job(True))
+        self.assertFalse(game.busy)
+
+    def test_restart_timeout_releases_lease_without_reporting_success(self):
+        game = self.game
+        self.assertTrue(game.begin_job())
+        game.stop()
+        game.start()
+        with patch.object(game, "ready", return_value=False), \
+                patch.object(runtime.time, "monotonic", side_effect=[0, 241]):
+            with self.assertRaises(TimeoutError):
+                game.finish_job(True)
+        self.assertFalse(game.busy)
 
     def test_cancelled_and_failed_stay_off(self):
         game = self.game
@@ -91,6 +140,64 @@ class Storage(unittest.TestCase):
         self.data = self.root / "data"
         for path in (self.library, self.data):
             path.mkdir()
+
+    def test_upload_waits_for_an_idle_controller(self):
+        cues = runtime.StageCues(self.data, self.library)
+        game = runtime.Game([], "/", {})
+        cues.pending.set()
+        self.assertTrue(game.begin_job())
+        with patch.object(cues, "sync") as sync:
+            cues.sync_upload(game)
+            sync.assert_not_called()
+            self.assertTrue(cues.pending.is_set())
+            game.finish_job(False)
+            cues.sync_upload(game)
+            sync.assert_called_once_with(full=True)
+            self.assertFalse(game.busy)
+
+    def test_cues_reject_bad_or_linked_files_and_allow_collision_names(self):
+        from unittest.mock import Mock
+        cues = runtime.StageCues(self.data, self.library)
+        cues.drop.mkdir()
+        verifier = Mock()
+        source = cues.drop / "sifac-runtime.zip"
+        hidden = self.root / "private"
+        hidden.write_bytes(b"private")
+        source.symlink_to(hidden)
+        self.assertIsNone(cues._source(verifier))
+        source.unlink()
+        os.link(hidden, source)
+        self.assertIsNone(cues._source(verifier))
+        source.unlink()
+        verifier.verify.assert_not_called()
+        source.write_bytes(b"invalid")
+        def verify(path):
+            if path == source:
+                raise ValueError("Invalid runtime")
+
+        verifier.verify.side_effect = verify
+        with self.assertRaises(ValueError):
+            cues._source(verifier)
+        valid = cues.drop / ("sifac-runtime-" + "1" * 32 + ".zip")
+        valid.write_bytes(b"ok")
+        self.assertEqual(cues._source(verifier), valid)
+        verifier.verify.assert_any_call(valid)
+
+    def test_stock_ids_come_only_from_image_on_nas(self):
+        import costume_management as costumes
+        import json
+        image = self.root / "costume_management.py"
+        stock = image.with_name("costume-stock-index.json")
+        data = dict(schema=1, source_commit="a"*40,
+                    regions={r: dict(suit_ids=[12]) for r in ("gl", "jp")})
+        stock.write_text(json.dumps(data))
+        local = self.data / costumes.STOCK_INDEX
+        local.parent.mkdir(exist_ok=True, parents=True)
+        local.write_text("stale")
+        with patch.object(costumes, "__file__", str(image)), patch.dict(os.environ, ELICHIKA_NAS="1"):
+            self.assertEqual(costumes._baseline(self.data), data)
+            stock.unlink()
+            self.assertIsNone(costumes._baseline(self.data))
 
     def test_link_and_special_files(self):
         outside = self.root / "secret"

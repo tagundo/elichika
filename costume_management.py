@@ -486,7 +486,10 @@ def finish_versions(root="."):
 
 
 def _baseline(root):
-    path = root / STOCK_INDEX
+    # A NAS volume can predate the index, or already contain installed mods.
+    # Only the baseline bundled with this image can establish stock ownership.
+    path = (Path(__file__).with_name("costume-stock-index.json")
+            if os.environ.get("ELICHIKA_NAS") == "1" else root / STOCK_INDEX)
     if not path.is_file() or path.is_symlink():
         return None
     value = json.loads(path.read_text(encoding="utf-8"))

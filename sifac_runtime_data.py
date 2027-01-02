@@ -336,6 +336,7 @@ def verify(path):
                 while chunk := stream.read(1 << 20):
                     digest.update(chunk)
                     count += len(chunk)
+                    need(count <= size, f'{inputs.path.name}: {key} exceeds its declared size')
             need(count == size and digest.hexdigest() == sha, f'{inputs.path.name}: {key} is damaged')
         return len(inputs.files), sum(size for _key, size, _sha in inputs.files)
 

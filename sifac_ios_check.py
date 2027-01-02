@@ -15,6 +15,7 @@ input is missing). The exit code is 0 only when everything passed, 1 after a fai
 This reads files. It does not show that a device draws or plays them.
 """
 import argparse
+from contextlib import ExitStack, closing, contextmanager
 from collections import Counter
 import hashlib
 import io
@@ -131,15 +132,18 @@ class Stock:
                 data = bytearray(stream.read(size))
             need(len(data) == size, "Truncated stock pack " + pack)
             crypto.crypt_section(data, packs.KEY, key1, key2)
-            files = {file.name.lower(): file for file in opened(bytes(data)).files()}
+            bundle = packs.Bundle(packs.Source(io.BytesIO(data)))
+            files = {file.name.lower(): file for file in bundle.files()}
             need(all(file.platform == packs.IOS for file in files.values()), "Not an iOS pack: " + pack)
             self.loaded[pack, head] = files
         return self.loaded[pack, head]
 
 
+@contextmanager
 def opened(source):
-    stream = open(source, "rb") if isinstance(source, Path) else io.BytesIO(source)
-    return packs.Bundle(packs.Source(stream))
+    """Serialized objects read their bundle lazily, including during reference checks."""
+    with (open(source, "rb") if isinstance(source, Path) else io.BytesIO(source)) as stream:
+        yield packs.Bundle(packs.Source(stream))
 
 
 def pointers(value):
@@ -159,8 +163,12 @@ def pointers(value):
 
 def check_same(android, ios):
     """Only the target platform and the Shader objects may differ."""
+    with opened(android) as a, opened(ios) as b:
+        return _compare_bundles(a, b)
+
+
+def _compare_bundles(a, b):
     from sifac_metal_shaders import repair
-    a, b = opened(android), opened(ios)
     need([n[2:] for n in a.nodes] == [n[2:] for n in b.nodes], "Files of the bundle differ")
     files, objects, shaders = list(zip(a.files(), b.files(), strict=True)), 0, 0
     names = {file.name for file, _ in files}
@@ -186,8 +194,13 @@ def check_same(android, ios):
 
 
 def check_formats(ios):
+    with opened(ios) as bundle:
+        return _check_formats(bundle)
+
+
+def _check_formats(bundle):
     counts = Counter()
-    for file in opened(ios).files():
+    for file in bundle.files():
         for path in file.of(TEXTURE) + file.of(CUBEMAP):
             tree = file.tree(path)
             need(tree["m_TextureFormat"] in METAL_FORMATS, f"{tree['m_Name']} has format {tree['m_TextureFormat']}, which this client cannot give to Metal")
@@ -197,7 +210,11 @@ def check_formats(ios):
 
 def check_externals(ios, providers, resources):
     """Every external file is one the catalog provides, and holds the objects that are referred to."""
-    bundle = opened(ios)
+    with opened(ios) as bundle:
+        return _check_externals(bundle, providers, resources)
+
+
+def _check_externals(bundle, providers, resources):
     own = {file.name.lower(): file for file in bundle.files()}
     found = Counter()
     for file in own.values():
@@ -241,7 +258,12 @@ def scripted(file):
 
 def check_gaze(android, ios):
     """The gaze mix curves are the corrected Android ones, member by member."""
-    (a,), (b,) = opened(android).files(), opened(ios).files()
+    with opened(android) as before, opened(ios) as after:
+        (a,), (b,) = before.files(), after.files()
+        return _check_gaze(a, b)
+
+
+def _check_gaze(a, b):
     trees, kinds, slot = scripted(a)
     slots, clips, keys = set(), 0, 0
     for path, kind in kinds.items():
@@ -278,7 +300,12 @@ def motion(file):
 
 def dances(timeline):
     """Body motion clips of the members: slot -> CAB, clip, times, as the timeline plays them."""
-    file, = opened(timeline).files()
+    with opened(timeline) as bundle:
+        file, = bundle.files()
+        return _dance_links(file)
+
+
+def _dance_links(file):
     trees, kinds, slot = scripted(file)
     result = {}
     for path, kind in kinds.items():
@@ -300,9 +327,11 @@ def check_dances(android, ios, converted):
     need(links and links == dances(android), "Dance links differ")
     bundles = {}
     for before, after in converted.values():
-        (x,), (y,) = opened(before).files(), opened(after).files()
-        need(y.platform == packs.IOS and motion(x) == motion(y), "Dance differs: " + x.name)
-        bundles[y.name.lower()] = motion(y)
+        with opened(before) as original, opened(after) as converted_bundle:
+            (x,), (y,) = original.files(), converted_bundle.files()
+            ios_motion = motion(y)
+            need(y.platform == packs.IOS and motion(x) == ios_motion, "Dance differs: " + x.name)
+            bundles[y.name.lower()] = ios_motion
     text, used = [], set()
     for slot, clips in sorted(links.items()):
         for link in clips:
@@ -317,13 +346,23 @@ def check_dances(android, ios, converted):
 
 
 def check_links(kit, live, asset, sizes):
-    """All three slots play this asset, and its download package lists every pack."""
+    """Check each downloadable slot, including earlier catalogs that used a shared 3D asset."""
     slots = sorted((r["position"], r["live_3d_asset_master_id"]) for r in kit.rows("m_live_mv", kit.master) if r["live_id"] == live)
-    need(slots == [(position, asset) for position in (1, 2, 3)], f"Unexpected slots {slots}")
-    listed = {r["pack_name"]: r["file_size"] for r in kit.rows("m_asset_package_mapping") if r["package_key"] == f"live:{asset}"}
-    wrong = [name for name, size in sizes.items() if listed.get(name) != size]
-    need(not wrong, "The download package lacks " + ", ".join(wrong))
-    return f"3 slots, {len(sizes)} SIFAC packs and {len(listed) - len(sizes)} stock packs in the download"
+    shared = [(1, asset), (2, asset), (3, asset)]
+    numbered = [(1, asset + 1), (2, asset), (3, asset + 2)]
+    need(slots in (shared, numbered), f"Unexpected slots {slots}")
+    records = {r["id"]: r for r in kit.rows("m_live_3d_asset", kit.master)}
+    need(asset in records, f"Missing 3D asset {asset}")
+    mappings = kit.rows("m_asset_package_mapping")
+    for target in sorted({number for _, number in slots}):
+        need(target in records, f"Missing 3D asset {target}")
+        for field in ("timeline", "stage_effect_asset_path"):
+            need(records[target][field] == records[asset][field], f"Slot {target} has a different {field}")
+        listed = {r["pack_name"]: r["file_size"] for r in mappings if r["package_key"] == f"live:{target}"}
+        wrong = [name for name, size in sizes.items() if listed.get(name) != size]
+        need(not wrong, f"The download package for {target} lacks " + ", ".join(wrong))
+    return f"3 slots, {len(sizes)} SIFAC packs verified for each slot"
+
 
 
 def utf_table(data):
@@ -476,12 +515,14 @@ def check_song(report, kit, code, args, out, scratch, shaders):
 
         def externals():
             stock, providers = Stock(args.catalog, args.packs), {}
-            for key in needs:
-                if key in converted:
-                    providers |= {f.name.lower(): f for f in opened(converted[key][1]).files()}
-                else:
-                    providers |= stock.cabs("live_timeline", key)
-            return check_externals(timeline_i, providers, resource_ids(args.resources) if args.resources else None)
+            with closing(stock.db), ExitStack() as streams:
+                for key in needs:
+                    if key in converted:
+                        bundle = streams.enter_context(opened(converted[key][1]))
+                        providers |= {f.name.lower(): f for f in bundle.files()}
+                    else:
+                        providers |= stock.cabs("live_timeline", key)
+                return check_externals(timeline_i, providers, resource_ids(args.resources) if args.resources else None)
         report.gate(code + " externals", externals)
         result = report.gate(code + " dances", check_dances, timeline_a, timeline_i, converted)
         links = result[1] if result else {}
@@ -510,10 +551,11 @@ def check_stage(report, kit, code, args, out, scratch, shaders):
 
     def externals(pack):
         stock, providers = Stock(args.catalog, args.packs), {}
-        for item in kit.rows("stage_dependency"):
-            if item["asset_path"] == row["asset"]:
-                providers |= stock.cabs("shader", item["dependency"])
-        return check_externals(pack, providers, resource_ids(args.resources) if args.resources else None)
+        with closing(stock.db):
+            for item in kit.rows("stage_dependency"):
+                if item["asset_path"] == row["asset"]:
+                    providers |= stock.cabs("shader", item["dependency"])
+            return check_externals(pack, providers, resource_ids(args.resources) if args.resources else None)
     # A Shader object refers to shaders of its own file only, so this holds before they are converted.
     report.gate(code + " externals", externals, android)
     if report.gate(code + " body", make, row["pack"], android, out, shaders):

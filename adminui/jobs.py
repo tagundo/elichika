@@ -113,6 +113,7 @@ class JobManager:
         self._jobs = {}
         self._lock = threading.Lock()
         self._active = 0
+        self.sync_stage_cues = None
         # Bind once when the panel is imported after launcher chdir. A tool's
         # temporary cwd change must not select a different maintenance lock.
         self._runtime_root = os.path.realpath(os.path.abspath(root if root is not None else os.getcwd()))
@@ -163,13 +164,17 @@ class JobManager:
                     with guard(runtime_root):
                         job.status = "running"
                         summary = str(fn(job) or "")
+                        if self.sync_stage_cues and not job.cancel_event.is_set():
+                            # On NAS, publish against the same DB snapshot before the pending restart.
+                            self.sync_stage_cues(job.log, full=job.tool_id == "repair_sifac")
                         lifecycle.successful = not job.cancel_event.is_set()
                 # Java finish/restart runs after the DB guard is released, so
                 # another preparation thread can take its nonblocking lease.
                 if lifecycle.restart_pending:
                     summary += _phrase("; server restarted" if lifecycle.restarted else "; server restart cancelled",
                                        job.lang)
-                sifac_runtime_data.refresh(runtime_root, job.log)
+                if not self.sync_stage_cues:
+                    sifac_runtime_data.refresh(runtime_root, job.log)
                 took = _phrase("(took {seconds}s)", job.lang).replace("{seconds}", f"{job.elapsed():.1f}")
                 summary = f"{summary} {took}".strip() if summary else took
                 if job.cancel_event.is_set():
@@ -277,8 +282,15 @@ def _validate(info, desc, songs, stages):
     _require({r[cols.index('id')] for r in rows}=={(93000+int(c))*100+i for c in songs for i in (1,2,3)})
     _require(all('st%03d'%(r[cols.index('live_stage_master_id')]-1900000000) in stages for r in rows))
 
+# Catalog capabilities shipped with the tools. Independent of the host's
+# release tag and of the game version required to play a particular pack.
+_SIFAC_CATALOG_APP = 2027010104
+_SIFAC_CATALOG_GAME = 2026122426
+
+
 def _compatible(d):
-    return d['schema']==1 and d['minApp']<=2026122903 and d['minGame']<=2026122426
+    return (d['schema'] == 1 and d['minApp'] <= _SIFAC_CATALOG_APP
+            and d['minGame'] <= _SIFAC_CATALOG_GAME)
 
 def _load_set(path,desc,full=False):
     meta=desc[_PLATFORM]
