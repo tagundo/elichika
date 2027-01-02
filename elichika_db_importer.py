@@ -65,6 +65,9 @@ def import_to_multiple_dbs(source_sql_file, target_db_list):
 
         try:
             watch_packs(target_conn)
+            if os.environ.get("ELICHIKA_NAS") == "1":
+                from adminui.nas_policy import restrict_sql
+                restrict_sql(target_conn)
             # Execute each query in the target database
             for query in queries:
                 if query.strip():  # Skip empty queries

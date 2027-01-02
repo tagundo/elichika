@@ -1,0 +1,54 @@
+# Build from the main checkout with its pinned assets and modtools submodules.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/elichika . && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/tools-gateway ./docker/tools
+
+FROM python:3.12-slim-bookworm AS packages
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+COPY modtools/webtools/core/resources/ /resources/
+RUN cc -O2 -shared -fPIC /resources/cri_hca/clhca.c -lm -o /libelichika_hca.so && \
+    python /resources/texture65_decoder/build.py --target host --output /texture65
+COPY docker/tools/requirements.txt /requirements.txt
+# UnityPy may ship only an sdist for the NAS CPU. Use the target toolchain.
+RUN CC=gcc CXX=g++ pip wheel --no-cache-dir -w /wheels -r /requirements.txt
+
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libstdc++6 libgomp1 astcenc && \
+    rm -rf /var/lib/apt/lists/*
+COPY docker/tools/requirements.txt /requirements.txt
+RUN --mount=type=bind,from=packages,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --find-links=/wheels -r /requirements.txt && \
+    python -c 'import UnityPy, astc_encoder, numpy, PIL, certifi, lz4.block'
+COPY --from=build /out/ /usr/local/bin/
+COPY --from=packages /libelichika_hca.so /usr/local/lib/
+COPY --from=packages /texture65 /usr/local/bin/
+ENV ELICHIKA_HCA_LIBRARY=/usr/local/lib/libelichika_hca.so ELICHIKA_TEXTURE65_BIN=/usr/local/bin/texture65 ASTCENC_BIN=/usr/bin/astcenc
+RUN test -x "$ASTCENC_BIN" && "$ELICHIKA_TEXTURE65_BIN" --raw --version
+# Preserve only a local, immutable baseline for the game's git diff checks.
+# Never copy submodule pointers, credentials or the build machine's git config.
+COPY assets/ /opt/seed/
+WORKDIR /opt/seed
+RUN test -s db/gl/masterdata.db && test -s db/jp/masterdata.db && \
+    git init -q && git add -f . && git -c user.name=local -c user.email=local@localhost commit -qm seed && \
+    chmod -R a+rX /opt/seed
+WORKDIR /opt/elichika
+COPY *.py publickey.pem privatekey.pem dictionary_live_en.txt dictionary_skill_en.txt archive-hosted-catalog.json ./
+COPY assetdata/sifac_stage_library.json assetdata/
+COPY adminui/ adminui/
+COPY webui/ webui/
+COPY ["server init jsons/", "server init jsons/"]
+COPY modtools/ modtools/
+COPY android/app/src/main/python/elichika_launch.py android/app/src/main/python/
+COPY docker/tools/runtime.py docker/tools/runtime.py
+RUN test -s modtools/webtools/server.py && chmod -R a+rX /opt/elichika && \
+    mkdir -p /data /library && chown 1000:1000 /data /library
+WORKDIR /data
+ENV ELICHIKA_TOOLS_IP=127.0.0.1 OPENBLAS_NUM_THREADS=1
+USER 1000:1000
+EXPOSE 8080 8772 8770
+ENTRYPOINT ["python", "-I", "-B", "-u", "/opt/elichika/docker/tools/runtime.py"]
