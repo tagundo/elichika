@@ -1646,6 +1646,33 @@ void test_choice() {
         CHECK(session.apply(saved(),93150,1000801,2,30) && model()==3);
         session.restore();CHECK(model()==1 && !session.row.handle && remembered(93150,1)==3);
     }
+    // Two queue entries can differ only in their actual model. Slot, deck,
+    // and the manual preference must survive A -> B -> A and an aborted load.
+    const int slot=1000801;
+    CHECK(queueModel(93150,slot,"sfbody_st003_abcdef1234567890")==3);
+    CHECK(queueModel(94210,1000702,"sfbody_st101_abcdef1234567890")==101);
+    CHECK(!queueModel(93150,slot,"sfbody_st101_abcdef1234567890"));
+    CHECK(!queueModel(93150,slot,"sfbody_st010_floor"));
+    CHECK(!queueModel(93150,slot,"sfbody_st0034_floor"));
+    CHECK(!queueModel(93150,slot,"sfbody_st003_"));
+    CHECK(!queueModel(93150,slot,nullptr) && !queueModel(93150,42,"sfbody_st003_floor"));
+    CHECK(!queueModel(12002,slot,"sfbody_st003_floor") && !queueSong(12002));
+    for(int n : {3,1,3}) {
+        q.stage=n;q.key=n==1?"sfbody_st001_floor":"sfbody_st003_floor";
+        CHECK(currentSlotModel(93150,slot)==1);
+        CHECK(applyQueued(93150,slot,2,n,30) && model()==n);
+        session.restore();
+        CHECK(model()==1 && !session.row.handle && remembered(93150,1)==3);
+    }
+    CHECK(!applyQueued(93150,slot,2,2,30) && model()==1);
+    CHECK(!applyQueued(93150,slot,2,101,30) && model()==1);
+    CHECK(!applyQueued(93150,slot,3,3,30) && model()==1);
+    CHECK(!applyQueued(93150,1000601,2,3,30) && model()==1);
+    CHECK(!applyQueued(93160,slot,2,3,30) && model()==1);
+    CHECK(!applyQueued(12002,slot,2,3,30) && model()==1);
+    CHECK(ftruncate(fd,9)==0 && !applyQueued(93150,slot,2,3,30));
+    CHECK(model()==1 && remembered(93150,1)==3 && ftruncate(fd,10)==0);
+    printf("PASS queue stage capture, repeated slot, missing pack, restore and preference isolation\n");
     Request once=pick;once.chosen=1;
     CHECK(saved(once).chosen==1 && !session.apply(saved(once),93150,1000801,2,30) && model()==1);
     once.expiry=30;CHECK(saved(once).chosen==3);
@@ -1675,7 +1702,15 @@ void test_choice() {
     CHECK(remember(93150,1,3));
     CHECK(::close(fd)==0 && unlink(path)==0 && !play() && model()==1);
     CHECK(!session.apply(saved(),93150,1000801,2,30) && model()==1);
+    // Light Download can save a known stage before its pack arrives.
+    // Neither artwork nor playback may use the absent file.
+    CHECK(!installed(93150,3) && installed(93150,3,false));
+    CHECK(remember(93150,1,0) && !remembered(93150,1));
+    CHECK(remember(93150,1,3) && remembered(93150,1)==3);
+    CHECK(!session.apply(saved(),93150,1000801,2,30) && model()==1);
+    q.key="sfbody_st002_floor";
     CHECK(!remember(93150,1,3) && remembered(93150,1)==3);
+    q.key="sfbody_st003_floor";
     CHECK(artwork(9315001,base+1)==base+1);
     CHECK(remember(93150,1,0) && !saved().live && !remembered(93150,1));
     printf("PASS per-song stage, manual replay, temporary precedence, pack loss, reassignment and reset\n");

@@ -104,6 +104,7 @@ FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsQueueSelectionChecked(N
  * "selection.legacy-suit" for an entry an earlier build saved with suit id 1
  * (it can never be restored) or "selection.invalid". */
 FOUNDATION_EXPORT NSString *_Nullable SIFASMVBindingsQueueSelectionDefect(NSDictionary *selection);
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsResolveQueueStage(NSDictionary *selection);
 FOUNDATION_EXPORT BOOL SIFASMVBindingsQueueOpen(NSDictionary *selection,
                                               void (^completion)(NSString *_Nullable error));
 FOUNDATION_EXPORT void SIFASMVBindingsQueueCancelNavigation(void);

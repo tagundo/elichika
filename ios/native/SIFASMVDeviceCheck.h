@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)homePreviewTitle;
 - (void)presentHomePreview;
 - (NSString *)stageSlotsTitle;
+- (NSString *)exportStageName:(int)number;
 - (void)presentStageSlots;
 - (void)updateFormation:(NSInteger)stageNumber missing:(NSInteger)missing;
 - (nullable UIAlertAction *)playbackOutlineAction;

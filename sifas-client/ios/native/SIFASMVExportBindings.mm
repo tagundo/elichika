@@ -1237,12 +1237,23 @@ void capture_frame(void *target) {
 #include "SIFASMVEditorPlayback.hpp"
 #include "../../ci/sifas_mv_export/sifac/sifac_ios_cues.inc"
 #include "../../ci/sifas_mv_export/sifac/render/sifac_render.inc"
-static bool queuePacksMissing(int32_t live,int32_t slot){
+static bool queueStageValid(const QueuedSelection &selection) {
+#if SIFAC_RENDER
+    namespace choice=sifacRender::stageChoice;
+    return choice::slotSuffix(selection.stage) && choice::compatible(selection.liveMaster,selection.sifacStage);
+#else
+    (void)selection;return false;
+#endif
+}
+static bool queuePacksMissing(const QueuedSelection &selection){
 #if SIFAC_RENDER
     namespace guard=sifacRender::mv_download;
-    return guard::bound() && guard::check(live,slot,0)!=guard::Ready;
+    namespace choice=sifacRender::stageChoice;
+    const int n=selection.sifacStage;
+    if(n && !choice::installed(selection.liveMaster,n))return true;
+    return guard::bound() && guard::check(selection.liveMaster,selection.stage,n?choice::base+n:0)!=guard::Ready;
 #else
-    (void)live;(void)slot;return false;
+    (void)selection;return false;
 #endif
 }
 }
@@ -1681,7 +1692,21 @@ NSDictionary *SIFASMVBindingsAudioSelection(void) {
 static NSDictionary *queueSelectionResult(bool allowLive,NSString **check,NSString **detail,BOOL *transient) {
     QueueSelectionRead read{};
     bool ok=false;
-    try { ok=queueReadSelection(read,allowLive); }
+    try {
+        ok=queueReadSelection(read,allowLive);
+#if SIFAC_RENDER
+        namespace choice=sifacRender::stageChoice;
+        auto &mv=read.selection;
+        if(ok && choice::queueSong(mv.liveMaster)) {
+            // Also re-read for confirmed loads: queueLoadedSelection is the
+            // requested model, not proof of what reached the director.
+            char model[64]{};
+            const int n=sifacCues::readStageModel(model)?choice::queueModel(mv.liveMaster,mv.stage,model):0;
+            if(!n)ok=queueRejected(read,"selection.stage",true,"the SIFAC stage model is not available");
+            else mv.sifacStage=n;
+        }
+#endif
+    }
     catch (...) {
         ok=queueRejected(read,"game.exception",false,"%s",managed_failure[0]?managed_failure:"a game call threw while reading the MV");
     }
@@ -1707,6 +1732,25 @@ NSString *SIFASMVBindingsQueueSelectionDefect(NSDictionary *input) {
     bool legacySuit=false;
     if(queueDecodeSelection(input,selection,&legacySuit))return nil;
     return legacySuit?@"selection.legacy-suit":@"selection.invalid";
+}
+NSDictionary *SIFASMVBindingsResolveQueueStage(NSDictionary *input) {
+#if SIFAC_RENDER
+    // Old entries only recorded the slot. Resolve it once for this attempt
+    // and keep the saved record unchanged, including on failure.
+    QueuedSelection mv{};
+    if(!queueDecodeSelection(input,mv))return nil;
+    namespace choice=sifacRender::stageChoice;
+    if(!mv.sifacStage && choice::queueSong(mv.liveMaster)) {
+        if(!queueOnUnityThread() || !queueEnsureRuntime() || !queueReadyForBindings())return nil;
+        int n=0;
+        sifacRender::guarded("saved stage",[&]{ n=choice::currentSlotModel(mv.liveMaster,mv.stage); });
+        if(!n)return nil;
+        NSMutableDictionary *resolved=[input mutableCopy];
+        resolved[@"sifac_stage"]=@(n);
+        return [resolved copy];
+    }
+#endif
+    return input;
 }
 static BOOL queueOpenSelection(QueuedSelection selection, bool usePickerDeck, void (^completion)(NSString *)) {
     if(!completion)return NO;
@@ -2111,6 +2155,17 @@ extern "C" void *SIFASMVQueueQuality(const void *mi) {
         if(queueReadQuality(quality,current)) {
             // CreateLiveQualitySettingVO returns a newly allocated object,
             // consumed by this single scene's initializer.
+#if SIFAC_RENDER
+            const auto &mv=queueNavigation.selection;
+            if(mv.sifacStage) {
+                bool applied=false;
+                if(!active && sifacRender::managed_code && !runtime_rejected && queueReadyForBindings())
+                    sifacRender::guarded("queued stage",[&]{
+                        applied=choice::applyQueued(mv.liveMaster,mv.stage,mv.deck,mv.sifacStage,now());
+                    });
+                if(!applied)queueNavigation.assetFailure=true;
+            }
+#endif
             const auto &saved=queueNavigation.selection.graphics;
             put<int32_t>(quality,0x10,saved.quality);
             put<int32_t>(quality,0x18,saved.resolution);

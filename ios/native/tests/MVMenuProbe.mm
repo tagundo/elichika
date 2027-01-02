@@ -106,6 +106,7 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *selection,void (^completion)(NSStrin
 }
 // Every fixture selection decodes; the legacy-suit rule lives in the real
 // bindings, which this probe never links.
+NSDictionary *SIFASMVBindingsResolveQueueStage(NSDictionary *selection) { return selection; }
 NSString *SIFASMVBindingsQueueSelectionDefect(NSDictionary *selection) { (void)selection; return nil; }
 void SIFASMVBindingsQueueCancelNavigation(void) { ++navigationCancels; }
 BOOL SIFASMVStandaloneRunOnMac(void) { return simulateMac; }
@@ -222,7 +223,7 @@ static NSURL *SingleOutput(NSString *identifier) {
 static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector,NSUInteger width,NSUInteger height,
         int32_t fps,NSString *codec,NSUInteger bitrate,NSDictionary *entry) {
     (void)selector;
-    NSNumber *stage=entry[@"selection"][@"stage_id"];
+    NSNumber *stage=entry[@"selection"][@"sifac_stage"] ?: entry[@"selection"][@"stage_id"];
     if (groupedRun) {
         if (!stage || ![entry[@"selection"] isEqual:openedSelection] || ![entry[@"fov"] isEqual:appliedFOV]) {
             Finish(NO,@"A grouped MP4 clip did not use its own saved selection and FOV."); return;
@@ -359,11 +360,15 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
     NSString *second=@"9579A35C-D7C7-4F80-ACC8-B27646DEAE7A";
     NSString *third=@"3A5F1348-27EF-4E0F-8270-B213BCBB49B0";
     NSArray<NSString *> *sourceIDs=@[first,second,third];
-    groupOrder=@[third,first,second]; stageOrder=@[@"43",@"41",@"42"];
+    groupOrder=@[third,first,second]; stageOrder=@[@"43",@"3",@"1"];
     NSMutableArray<NSDictionary *> *entries=[NSMutableArray new];
     for (NSUInteger index=0;index<sourceIDs.count;index++) {
         NSMutableDictionary *entry=[QueueEntry(sourceIDs[index],@(0.75+0.0625*index),@(1.0+0.0625*index)) mutableCopy];
-        entry[@"selection"]=@{@"live_master_id":@15001,@"stage_id":@(41+index)};
+        // After reordering, the last two clips differ only by SIFAC model
+        // and FOV. SavedGroup checks the JSON. CaptureRequestedClip checks
+        // the actual navigation request, including on retry.
+        entry[@"selection"]=index==2 ? @{@"live_master_id":@15001,@"stage_id":@43} :
+            @{@"live_master_id":@93150,@"stage_id":@1000601,@"sifac_stage":index==0 ? @3 : @1};
         if (index==2) { entry[@"width"]=@1280; entry[@"height"]=@720; }
         if (index==0) entry[@"phase"]=@"completed";
         [entries addObject:[entry copy]];
@@ -374,7 +379,7 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
     NSURL *exports=[documents URLByAppendingPathComponent:@"exports" isDirectory:YES];
     NSString *existingName=[@"MV-" stringByAppendingString:first];
     existingOutput=[[exports URLByAppendingPathComponent:existingName isDirectory:YES]
-        URLByAppendingPathComponent:[NSString stringWithFormat:@"MV-15001-%@.mp4",first]];
+        URLByAppendingPathComponent:[NSString stringWithFormat:@"MV-93150-%@.mp4",first]];
     if (!WriteMarker(@"existing standalone export",existingOutput) || ![coordinator writeQueue:ordinaryEntries]) {
         Finish(NO,@"The combined queue fixture could not be saved."); return;
     }
@@ -563,7 +568,7 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
         MVMenuProbeCombination *operation=activeCombination;
         NSMutableArray *markers=[NSMutableArray new];
         for (NSURL *source in operation.inputs) [markers addObject:ReadMarker(source) ?: @"missing"];
-        if (![markers isEqualToArray:@[@"44",@"42"]] || !WriteMarker(@"grouped combined result",operation.destination)) {
+        if (![markers isEqualToArray:@[@"44",@"1"]] || !WriteMarker(@"grouped combined result",operation.destination)) {
             Finish(NO,@"The grouped combined MP4 saw the wrong clips."); return;
         }
         // MP4 #4 still follows: its game window and render lease must outlive
@@ -604,7 +609,7 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
     const BOOL english=[NSLocale.preferredLanguages.firstObject hasPrefix:@"en"];
     // MP4 #4 rendered while the game window was hidden in the background.
     simulateHiddenGame=NO;
-    if (![renderRequests isEqualToArray:@[@"44",@"42",@"43"]] || ![thirdEntry[@"phase"] isEqual:@"completed"] ||
+    if (![renderRequests isEqualToArray:@[@"44",@"1",@"43"]] || ![thirdEntry[@"phase"] isEqual:@"completed"] ||
         ![ReadMarker(SingleOutput(third)) isEqual:@"43"] || ![group[@"phase"] isEqual:@"completed"] ||
         ![ReadMarker(existingOutput) isEqual:@"existing standalone export"] || appliedFOV ||
         (english && ![message containsString:@"2 exported, 1 skipped, 0 failed"]) ||

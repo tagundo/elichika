@@ -9,6 +9,7 @@ struct QueuedGraphics {
 };
 struct QueuedSelection {
     int32_t liveMaster, stage, difficulty, deck;
+    int32_t sifacStage; // 0 for ordinary MVs and queue records saved before model capture.
     uint32_t count;
     QueuedMember members[12];
     QueuedGraphics graphics;
@@ -306,6 +307,7 @@ bool queueSelectionAppearance(id value, uint64_t &output) {
     }
     return true;
 }
+static bool queueStageValid(const QueuedSelection &selection);
 // legacySuit is set when a member carries suit_id 1: earlier builds decoded
 // Nullable<Int32> backwards and saved the HasValue byte (always 1) as every
 // member's suit id. No SIFAS suit has id 1, and the real suits of such an
@@ -317,6 +319,9 @@ bool queueDecodeSelection(NSDictionary *input, QueuedSelection &selection, bool 
        !queueSelectionInt(input[@"stage_id"],0,selection.stage) ||
        !queueSelectionInt(input[@"difficulty_id"],1,selection.difficulty) ||
        !queueSelectionInt(input[@"deck_type"],1,selection.deck) || selection.deck>2)return false;
+    selection.sifacStage=0;
+    if(input[@"sifac_stage"] && (!queueSelectionInt(input[@"sifac_stage"],1,selection.sifacStage) ||
+        !queueStageValid(selection)))return false;
     NSDictionary *graphics=input[@"graphics"];
     auto &settings=selection.graphics;
     if(![graphics isKindOfClass:NSDictionary.class] ||
@@ -359,12 +364,14 @@ NSDictionary *queueEncodeSelection(const QueuedSelection &selection) {
                              @"appearance":[NSString stringWithFormat:@"%016llx",static_cast<unsigned long long>(slot.appearance)]}];
     }
     const auto &graphics=selection.graphics;
-    return @{@"live_master_id":@(selection.liveMaster),@"stage_id":@(selection.stage),
+    NSMutableDictionary *result=[@{@"live_master_id":@(selection.liveMaster),@"stage_id":@(selection.stage),
              @"difficulty_id":@(selection.difficulty),@"deck_type":@(selection.deck),
              @"graphics":@{@"quality":@(graphics.quality),@"resolution":@(graphics.resolution),
                             @"flags":@(graphics.flags),@"setting_quality":@(graphics.settingQuality),
                             @"brightness":@(graphics.brightness),@"screen_ratio":@(graphics.screenRatio)},
-             @"members":[members copy]};
+             @"members":[members copy]} mutableCopy];
+    if(selection.sifacStage)result[@"sifac_stage"]=@(selection.sifacStage);
+    return [result copy];
 }
 bool queueGetDeckMaps(QueueAssetScope &scope) {
     // Exact IL2CPP class/MethodInfo cells and metadata-usage list from
@@ -411,7 +418,7 @@ void *queueDeckTransition(const QueuedSelection &selected) {
     queueNavigation.transition=retained;
     return transition;
 }
-static bool queuePacksMissing(int32_t live,int32_t slot);
+static bool queuePacksMissing(const QueuedSelection &selection);
 bool queueBeginningPicker(void *deckScene) {
     // Scene applies exactly the requested item once its ordinary transition is complete.
     void *picker=load<void *>(deckScene,0x40);
@@ -450,7 +457,7 @@ bool queueBeginningPicker(void *deckScene) {
     if(selectedTab!=element(tabs,tabIndex)||selectedStage!=element(stages,stageIndex))return false;
     // The original picker coroutine prefetches these models, then dispatches
     // the regular Play RPC and normal LiveMvScene coroutine via its callback.
-    if(queuePacksMissing(queueNavigation.selection.liveMaster,queueNavigation.selection.stage)){
+    if(queuePacksMissing(queueNavigation.selection)){
         queueNavigation.assetFailure=true;
         return false;
     }

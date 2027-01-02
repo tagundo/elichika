@@ -1163,6 +1163,7 @@ static NSString *syncedStageName(int number) {
     warning.frame=CGRectMake(CGRectGetMidX(safe)-w/2,CGRectGetMaxY(safe)-h-6,w,h);
 }
 
++ (NSString *)exportStageName:(int)number { return syncedStageName(number); }
 + (NSString *)stageSlotsTitle {
     return slotText(@"SIFAC stage in formation",@"편성 화면의 SIFAC 무대",@"編成画面のSIFACステージ",@"編隊畫面的 SIFAC 舞台");
 }

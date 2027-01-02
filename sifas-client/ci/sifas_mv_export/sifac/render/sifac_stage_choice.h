@@ -1,4 +1,4 @@
-// Local substitutions for manual 3D playback. Server assignments are read-only.
+// Local substitutions for manual 3D playback and saved MP4 selections. Server assignments are read-only.
 namespace stageChoice {
 struct Api {
     Field id,model,pavement,pack,head,size,asset;
@@ -112,6 +112,15 @@ bool installed(int live,int n,bool requireFile=true) {
 constexpr int slotSuffix(int slot) {
     return slot==1000801?1:slot==1000702?2:slot==1000601?3:0;
 }
+// A picker ID only identifies a slot. Use the model the director actually
+// loaded, including one-shot choices, instead of reading current preferences.
+bool queueSong(int live) { return compatible(live,1) || compatible(live,101); }
+int queueModel(int live,int slot,const char *model) {
+    if(!slotSuffix(slot) || !model || strncmp(model,"sfbody_st",9) ||
+       strspn(model+9,"0123456789")!=3 || model[12]!='_' || !model[13])return 0;
+    const int n=(model[9]-'0')*100+(model[10]-'0')*10+(model[11]-'0');
+    return compatible(live,n)?n:0;
+}
 #if defined(SIFAC_RENDER_HOST_TEST)
 int testPreferences[2000][3]{};
 int readStage(int live,int suffix) {return testPreferences[live-93000][suffix-1];}
@@ -224,6 +233,23 @@ struct Override {
         return false;
     }
 } temporary{};
+
+// Never write a preference from an export. Re-resolve the slot for each
+// scene, since even two adjacent entries can use the same slot differently.
+int currentSlotModel(int live,int slot) {
+    const int suffix=slotSuffix(slot);
+    if(!suffix || !queueSong(live) || !stage_preview::api.bind())return 0;
+    const int n=stage_preview::deckModel(live,suffix);
+    return compatible(live,n)?n:0;
+}
+bool applyQueued(int live,int slot,int deck,int chosen,double time) {
+    if(!compatible(live,chosen) || (deck!=1 && deck!=2))return false;
+    const int original=currentSlotModel(live,slot);
+    if(!original)return false;
+    if(chosen==original)return installed(live,chosen);
+    return temporary.apply({live,slot,deck,0,slotSuffix(slot),original,chosen,time+120},
+                           live,slot,deck,time);
+}
 }
 
 #if !defined(SIFAC_RENDER_HOST_TEST)

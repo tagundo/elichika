@@ -284,7 +284,7 @@ def _validate(info, desc, songs, stages):
 
 # Catalog capabilities shipped with the tools. Independent of the host's
 # release tag and of the game version required to play a particular pack.
-_SIFAC_CATALOG_APP = 2027010104
+_SIFAC_CATALOG_APP = 2027010201
 _SIFAC_CATALOG_GAME = 2026122426
 
 

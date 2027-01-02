@@ -16,10 +16,10 @@ def descriptor(**changes):
 
 class UpdateCompatibility(unittest.TestCase):
     def test_supported_versions_keep_their_game_and_format_guards(self):
-        for version in (2026122903, 2026123005, 2027010104):
+        for version in (2026122903, 2026123005, 2027010104, 2027010201):
             with self.subTest(version=version):
                 self.assertTrue(jobs._compatible(descriptor(minApp=version)))
-        for change in (dict(minApp=2027010105), dict(schema=2), dict(minGame=2026122427)):
+        for change in (dict(minApp=2027010202), dict(schema=2), dict(minGame=2026122427)):
             with self.subTest(change=change):
                 self.assertFalse(jobs._compatible(descriptor(**change)))
 
@@ -30,7 +30,7 @@ class UpdateCompatibility(unittest.TestCase):
             service.bind()
             service.data = dict(auto=False, offer={'message': 'test'})
             with patch.object(jobs.threading, 'Thread') as thread:
-                for delta in (dict(minApp=2027010105), dict(minGame=2026122427), dict(schema=2), {}):
+                for delta in (dict(minApp=2027010202), dict(minGame=2026122427), dict(schema=2), {}):
                     with self.subTest(change=delta), patch.object(jobs, '_verified', return_value=descriptor(**delta)):
                         status = service.status()
                         self.assertEqual(status['status'], 'upgrade' if delta else 'new')

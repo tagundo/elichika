@@ -4,6 +4,7 @@
 #import "ElichikaMVEncoder.h"
 #if defined(SIFAS_MV_PLAYCOVER)
 #import "SIFASMVStandaloneAdapter.h"
+#import "SIFASMVDeviceCheck.h"
 #import "SIFASMVExportFOV.hpp"
 #define ELMVAudioCall SIFASMVStandaloneAudioCall
 #else
@@ -509,7 +510,7 @@ static NSString *ELMVQueueCheckMessage(NSString *check, NSString *detail) {
         text=ELMVText(@"No playing 3D MV was found. Open a 3D MV from the MV menu and wait until the stage is visible.",
                       @"재생 중인 3D MV를 찾지 못했습니다. MV 메뉴에서 3D MV를 열고 무대가 보일 때까지 기다리세요.",
                       @"再生中の3D MVが見つかりません。MVメニューから3D MVを開き、ステージが表示されるまでお待ちください。");
-    } else if ([check isEqual:@"cached.ready:final-camera"]) {
+    } else if ([check isEqual:@"cached.ready:final-camera"] || [check isEqual:@"selection.stage"]) {
         text=ELMVText(@"The MV's final camera has not drawn the stage yet. Let the MV play until the stage is visible, then try again.",
                       @"MV의 최종 카메라가 아직 무대를 그리지 않았습니다. 무대가 보일 때까지 MV를 재생한 뒤 다시 시도하세요.",
                       @"MVの最終カメラがまだステージを描画していません。ステージが表示されるまでMVを再生してから、もう一度お試しください。");
@@ -575,6 +576,7 @@ static NSDictionary *ELMVExportFacts(NSDictionary *entry) {
         @"live":selection[@"live_master_id"] ?: @0,@"stage":selection[@"stage_id"] ?: @0,@"deck":selection[@"deck_type"] ?: @0,
         @"min":fov[@"min"] ?: @0,@"max":fov[@"max"] ?: @0} mutableCopy];
     for (NSString *key in @[@"width",@"height",@"fps",@"codec",@"bitrate"]) facts[key]=entry[key];
+    if (selection[@"sifac_stage"]) facts[@"sifac_stage"]=selection[@"sifac_stage"];
     if (entry[@"combined_sources"]) facts[@"clips"]=@([entry[@"combined_sources"] count]);
     return facts;
 }
@@ -1213,7 +1215,7 @@ static NSString *ELMVReadiness(void) {
     }
     NSMutableArray *entries=[_queue mutableCopy];
     for (NSDictionary *source in sources) {
-        // The Apple picker resolves the saved stage ID against installed stages.
+        // Preserve the captured SIFAC model even if the slot has since changed.
         // The original MP4, its copies and any in-flight save stay on the old ID.
         NSDictionary *entry=@{@"id":NSUUID.UUID.UUIDString,@"phase":@"waiting",
             @"selection":source[@"selection"],@"fov":source[@"fov"],@"title":source[@"title"],
@@ -1509,6 +1511,18 @@ static NSString *ELMVReadiness(void) {
                      @"保存されたMVの選択情報が無効です。削除してから、MVを書き出しリストに追加し直してください。")
             output:nil safe:NO];
         return;
+    }
+    selection=SIFASMVBindingsResolveQueueStage(selection);
+    if (!selection) {
+        [self finishQueueEntry:@"failed" message:ELMVText(@"This older entry only saved the stage slot. Play the MV on the desired stage and add it again.",
+            @"이전 항목에 무대 슬롯만 저장되어 있습니다. 원하는 무대로 MV를 재생하고 다시 등록하세요.",
+            @"以前の項目にはステージ枠だけが保存されています。目的のステージでMVを再生して登録し直してください。") output:nil safe:NO];
+        return;
+    }
+    if (selection!=next[@"selection"]) {
+        NSMutableDictionary *attempt=[next mutableCopy];
+        attempt[@"selection"]=selection;
+        next=[attempt copy];
     }
     if (![self installInputBlocker]) {
         [self finishQueueEntry:@"failed" message:ELMVText(@"The game window is unavailable.",@"게임 화면을 사용할 수 없습니다.",@"ゲーム画面を使用できません。") output:nil safe:NO];
@@ -2915,11 +2929,18 @@ static CGFloat ELMVSheetWidth(CGFloat safeWidth) {
     return [NSString stringWithFormat:@"%@×%@ · %@ FPS · %@ · %.2f Mbps",entry[@"width"],entry[@"height"],
             entry[@"fps"],codec,[entry[@"bitrate"] doubleValue]/1000000.0];
 }
+- (NSString *)queueStageLabel:(NSDictionary *)selection {
+    int64_t n=0;
+    if (!ELMVInteger(selection[@"sifac_stage"],1,112,&n))
+        return [selection[@"stage_id"] description] ?: @"";
+    NSString *name=[SIFASMVDeviceCheckMenuProvider() exportStageName:(int)n];
+    return [NSString stringWithFormat:@"%@ (st%03d)",name ?: @"SIFAC",(int)n];
+}
 - (NSString *)combinedSourceLabel:(NSDictionary *)entry {
     NSString *title=entry[@"title"];
     NSDictionary *fov=entry[@"fov"];
     return [NSString stringWithFormat:@"%@ · %@ %@ · FOV %.5g / %.5g",title.length ? title : @"MV",
-            ELMVText(@"Stage",@"무대",@"ステージ"),entry[@"selection"][@"stage_id"] ?: @"",
+            ELMVText(@"Stage",@"무대",@"ステージ"),[self queueStageLabel:entry[@"selection"]],
             [fov[@"min"] doubleValue],[fov[@"max"] doubleValue]];
 }
 - (NSMutableArray<NSString *> *)combinedSelection {
@@ -2977,9 +2998,9 @@ static CGFloat ELMVSheetWidth(CGFloat safeWidth) {
     [self label:ELMVText(@"Choose MVs to export again in queue order. Existing files stay saved. Identical waiting jobs are hidden.",
         @"목록 순서대로 다시 내보낼 MV를 고르세요. 기존 파일은 유지되고 대기 중인 동일한 작업은 숨겨집니다.",
         @"リスト順に再度書き出すMVを選んでください。保存済みのファイルは残り、待機中と同じ項目は表示されません。") stack:stack];
-    [self label:ELMVText(@"Each MV uses the currently installed stage for its saved stage ID.",
-        @"저장한 무대 ID에 해당하는 현재 설치된 무대를 사용합니다.",
-        @"保存したステージIDに対応する現在インストール済みのステージを使います。") stack:stack];
+    [self label:ELMVText(@"New SIFAC entries keep the stage shown when added. Older entries use the current stage in their saved slot.",
+        @"새 SIFAC 항목은 등록할 때 보이던 무대를 사용합니다. 이전 항목은 저장한 슬롯의 현재 무대를 사용합니다.",
+        @"新しいSIFAC項目は登録時のステージを使います。以前の項目は保存した枠の現在のステージを使います。") stack:stack];
     self.repeatAdd=[self button:@"" action:@selector(addRepeats) stack:stack];
     self.repeatAdd.accessibilityIdentifier=@"Elichika.MVExport.Repeat.Add";
     self.repeatAll=[self button:@"" action:@selector(toggleAllRepeats) stack:stack];
@@ -3166,7 +3187,7 @@ static CGFloat ELMVSheetWidth(CGFloat safeWidth) {
             if (!completed) pending++;
         }
         NSString *text=sources ? [NSString stringWithFormat:@"%@ · %@\n%@",[self entryTitle:entry],ELMVPhase(phase),[self combinedVideoSettings:entry]] : [NSString stringWithFormat:@"%@ · %@ %@ · %@\n%@×%@ · %@ FPS · %@ · %.2f Mbps · FOV %.5g / %.5g",
-            [self entryTitle:entry],ELMVText(@"Stage",@"무대",@"ステージ"),selection[@"stage_id"] ?: @"",
+            [self entryTitle:entry],ELMVText(@"Stage",@"무대",@"ステージ"),[self queueStageLabel:selection],
             ELMVPhase(phase),entry[@"width"],entry[@"height"],entry[@"fps"],[entry[@"codec"] uppercaseString],
             [entry[@"bitrate"] doubleValue]/1000000.0,[fov[@"min"] doubleValue],[fov[@"max"] doubleValue]];
         if (!sources && [entry[@"supersample"] boolValue]) {
