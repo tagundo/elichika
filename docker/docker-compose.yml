@@ -1,12 +1,13 @@
 services:
   elichika:
-    # Published for linux/amd64 and linux/arm64 by .github/workflows/docker.yml.
-    # "docker compose build" builds it from this repository instead.
+    # Published for linux/amd64 and linux/arm64 by .github/workflows/docker-tools.yml.
+    # For the smaller download select :server. For tool access use docker-compose.tools.yml.
     image: ghcr.io/tagundo/elichika:latest
     container_name: elichika
     build:
       context: ..
-      dockerfile: docker/Dockerfile
+      dockerfile: docker/Dockerfile.tools
+      target: latest
     ports:
       - 8080:8080
     volumes:

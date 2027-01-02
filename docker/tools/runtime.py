@@ -376,6 +376,9 @@ def serve(data, library, seed, gateway, binary):
     import fcntl
     if os.geteuid() == 0:
         raise RuntimeError("The NAS tools require an unprivileged UID")
+    # Refuse a broken tools setup before creating files in an older volume.
+    # The long-running gateway independently validates again before binding.
+    subprocess.run([gateway, "--check"], check=True)
     with contextlib.ExitStack() as stack:
         fd = os.open(data / ".nas-owner", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         lock = stack.enter_context(os.fdopen(fd, "w"))

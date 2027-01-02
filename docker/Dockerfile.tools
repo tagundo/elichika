@@ -8,6 +8,22 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/elichika . && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/tools-gateway ./docker/tools
 
+# Both server entry points use the historical /data paths. The tools server
+# uses a separate binary because its working tree already lives under /data.
+FROM build AS classic
+RUN sed -i -e 's|RootPath + "userdata.db"|"/data/userdata.db"|' \
+           -e 's|RootPath + "serverdata.db"|"/data/serverdata.db"|' \
+           -e 's|DataPath("config.json")|"/data/config.json"|' config/config.go && \
+    sed -i -e 's|DataPath("config.json")|"/data/config.json"|' config/runtime.go && \
+    grep -q '"/data/userdata.db"' config/config.go && \
+    grep -q '"/data/serverdata.db"' config/config.go && \
+    grep -q '"/data/config.json"' config/config.go && \
+    grep -q '"/data/config.json"' config/runtime.go
+
+RUN mkdir -p /classic && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /classic/elichika . && \
+    cp -a webui "server init jsons" publickey.pem privatekey.pem /classic/ && \
+    find /classic/webui -name '*.go' -delete
+
 FROM python:3.12-slim-bookworm AS packages
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 COPY modtools/webtools/core/resources/ /resources/
@@ -17,7 +33,26 @@ COPY docker/tools/requirements.txt /requirements.txt
 # UnityPy may ship only an sdist for the NAS CPU. Use the target toolchain.
 RUN CC=gcc CXX=g++ pip wheel --no-cache-dir -w /wheels -r /requirements.txt
 
-FROM python:3.12-slim-bookworm
+FROM debian:bookworm-slim AS seed
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# Preserve only a local, immutable baseline for the game's git diff checks.
+# Never copy submodule pointers, credentials or the build machine's git config.
+COPY assets/ /opt/seed/
+WORKDIR /opt/seed
+RUN test -s db/gl/masterdata.db && test -s db/jp/masterdata.db && \
+    git init -q && git add -f . && git -c user.name=local -c user.email=local@localhost commit -qm seed && \
+    chmod -R a+rX /opt/seed
+
+# The slim image has no Python interpreter, tool endpoints or editing libraries.
+FROM debian:bookworm-slim AS server
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
+    rm -rf /var/lib/apt/lists/* && mkdir -p /data
+WORKDIR /root/elichika
+COPY --from=classic /classic/ ./
+COPY --from=seed /opt/seed/ ./assets/
+ENTRYPOINT ["/root/elichika/elichika", "rebuild_assets", "keep_alive"]
+
+FROM python:3.12-slim-bookworm AS panels
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libstdc++6 libgomp1 astcenc && \
     rm -rf /var/lib/apt/lists/*
 COPY docker/tools/requirements.txt /requirements.txt
@@ -29,13 +64,7 @@ COPY --from=packages /libelichika_hca.so /usr/local/lib/
 COPY --from=packages /texture65 /usr/local/bin/
 ENV ELICHIKA_HCA_LIBRARY=/usr/local/lib/libelichika_hca.so ELICHIKA_TEXTURE65_BIN=/usr/local/bin/texture65 ASTCENC_BIN=/usr/bin/astcenc
 RUN test -x "$ASTCENC_BIN" && "$ELICHIKA_TEXTURE65_BIN" --raw --version
-# Preserve only a local, immutable baseline for the game's git diff checks.
-# Never copy submodule pointers, credentials or the build machine's git config.
-COPY assets/ /opt/seed/
-WORKDIR /opt/seed
-RUN test -s db/gl/masterdata.db && test -s db/jp/masterdata.db && \
-    git init -q && git add -f . && git -c user.name=local -c user.email=local@localhost commit -qm seed && \
-    chmod -R a+rX /opt/seed
+COPY --from=seed /opt/seed/ /opt/seed/
 WORKDIR /opt/elichika
 COPY *.py publickey.pem privatekey.pem dictionary_live_en.txt dictionary_skill_en.txt archive-hosted-catalog.json ./
 COPY assetdata/sifac_stage_library.json assetdata/
@@ -51,6 +80,20 @@ RUN test -s modtools/webtools/server.py && chmod -R a+rX /opt/elichika && \
     mkdir -p /data /library && chown 1000:1000 /data /library
 WORKDIR /data
 ENV ELICHIKA_TOOLS_IP=127.0.0.1 OPENBLAS_NUM_THREADS=1
+
+# An unchanged latest installation keeps the same working directory, UID,
+# credentials, two DB paths and arguments. Do not advertise the tools ports
+# to docker run -P. Tools mode executes as the user selected by Compose.
+FROM panels AS latest
+WORKDIR /root/elichika
+COPY --from=classic /classic/ ./
+COPY --chmod=755 docker/tools/start.sh /usr/local/bin/elichika-start
+RUN chmod 0711 /root && ln -s /opt/seed assets
+ENV ELICHIKA_TOOLS_ENABLED=false
+ENTRYPOINT ["/usr/local/bin/elichika-start"]
+
+# Keep the original tools image and direct Dockerfile.tools builds opt-in by tag.
+FROM panels AS tools
 USER 1000:1000
 EXPOSE 8080 8772 8770
 ENTRYPOINT ["python", "-I", "-B", "-u", "/opt/elichika/docker/tools/runtime.py"]
