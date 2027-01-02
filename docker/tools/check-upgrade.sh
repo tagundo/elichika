@@ -17,19 +17,22 @@ start() {
   echo "Checking $image"
   cid=$(docker run -d --mount "type=bind,src=$dir,dst=/data" -p 127.0.0.1:8080:8080 "$@" "$image")
   for i in $(seq 1 300); do
-    code=$(curl -s --max-time 4 --noproxy '*' -o "$RUNNER_TEMP/admin-response" -w '%{http_code}' http://127.0.0.1:8080/webui/admin/ || true)
+    code=$(curl -sL --max-redirs 3 --max-time 4 --noproxy '*' -o "$RUNNER_TEMP/admin-response" -w '%{http_code}' http://127.0.0.1:8080/webui/admin/ || true)
     if [[ "$code" == 200 ]] && test -s "$RUNNER_TEMP/admin-response"; then
       # Check every interface in the network namespace, including unpublished ports.
-      docker exec "$cid" sh -ec 'test -s /data/config.json && test -s /data/userdata.db && test -s /data/serverdata.db
+      docker exec "$cid" sh -exc 'test -s /data/config.json && test -s /data/userdata.db && test -s /data/serverdata.db
         test -x /root/elichika/elichika
         test ! -e /data/.nas-owner && test ! -e /data/assets
         ! grep -Ei ":(2244|2242) .* 0A " /proc/net/tcp /proc/net/tcp6'
       return
     fi
+    if [[ "$code" != 000 && "$code" != 503 ]]; then break; fi
     [[ $(docker inspect -f '{{.State.Running}}' "$cid") == true ]] || break
     sleep 2
   done
   echo "Admin WebUI readiness failed (HTTP $code)" >&2
+  docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid" >&2
+  docker logs "$cid" 2>&1 | grep -Ei 'panic:|permission denied|no such file|fatal:|^goroutine |^[[:space:]]+.*[.]go:[0-9]+' | tail -20 >&2 || true
   return 1
 }
 stop() {
