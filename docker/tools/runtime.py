@@ -1,6 +1,10 @@
 """NAS-only adapter for the existing Dev and Modding panels."""
 import contextlib
 import hmac
+import html
+import re
+import time
+import zipfile
 import importlib
 import os
 import mimetypes
@@ -20,6 +24,79 @@ HERE = Path(__file__).resolve().parent
 CODE = HERE.parents[1]
 
 
+class StageCues:
+    """Install only the pinned client data from the NAS add-on drop. Never extract arbitrary names."""
+
+    NAME = re.compile(r"sifac-runtime(?:-[0-9a-f]{32})?\.zip", re.I)
+    MISSING = "Add sifac-runtime.zip in Install SIFAC songs and stages for standalone iOS stage cues."
+
+    def __init__(self, data, library):
+        self.data = data
+        self.drop = library / "addons"
+        self.pending = threading.Event()
+        self.status = "Checking SIFAC stage cues"
+        self.verified = None
+
+    def _source(self, runtime):
+        from adminui.nas_policy import regular_addon
+        if self.drop.resolve() != self.drop:
+            raise ValueError("Invalid add-on directory")
+        paths = [p for p in self.drop.iterdir() if self.NAME.fullmatch(p.name) and regular_addon(p)]
+        for path in sorted(paths, key=lambda p: p.stat().st_mtime_ns, reverse=True):
+            st = path.stat()
+            identity = (path, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            if self.verified != identity:
+                try:
+                    runtime.verify(path)
+                except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile):
+                    continue
+                self.verified = identity
+            return path
+        if paths:
+            raise ValueError("No compatible runtime ZIP")
+        return None
+
+    def sync(self, log=print, *, full=False):
+        import sifac_runtime_data as runtime
+        self.pending.clear()
+        notes = []
+        try:
+            source = self._source(runtime)
+        except Exception:
+            source = None
+            notes.append("Cannot verify sifac-runtime.zip. Check the file and upload it again.")
+        for region in runtime.REGIONS:
+            try:
+                table = runtime.stage_links(self.data / "assets/db" / region / "masterdata.db")
+                if source is None and not any(runtime.current(self.data, r) for r in runtime.REGIONS):
+                    state = "missing" if table else "no installed songs"
+                else:
+                    active = runtime.publish(self.data, region=region, source=source, full=full)
+                    state = ("ready" if active else "missing") if table else "no installed songs"
+            except Exception as error:
+                state = "update failed"
+                log(f"SIFAC stage cues ({region.upper()}): {error}")
+            notes.append(f"{region.upper()} {state}")
+        if source is None and any(s.endswith(("missing", "update failed")) for s in notes):
+            notes.append(self.MISSING)
+        self.status = " · ".join(notes)
+        if source is not None or self.MISSING in notes or len(notes) > 2:
+            log("SIFAC stage cues · " + self.status)
+
+    def sync_upload(self, game):
+        """Do not race either tool panel or database preparation. Retry on the next tick if busy."""
+        from database_maintenance import BusyError, guard
+        if not self.pending.is_set() or not game.begin_job():
+            return
+        try:
+            with guard(self.data):
+                self.sync(full=True)
+        except BusyError:
+            self.pending.set()
+        finally:
+            game.finish_job(False)
+
+
 class Game:
     """Own exactly one server child. None of the pkill fallbacks apply here."""
 
@@ -28,6 +105,7 @@ class Game:
         self.lock = threading.RLock()
         self.idle = threading.Condition(self.lock)
         self.child = None
+        self.cues = None
         self.busy = self.pending = self.closing = self.previously_on = False
 
     def is_running(self):
@@ -89,7 +167,26 @@ class Game:
             restart = self.pending and success and not self.closing
             self.busy = self.pending = False
             self.idle.notify_all()
-            return restart and self.launch()
+            if not restart or not self.launch():
+                return False
+            # Reserve the job until the server can actually accept game requests.
+            # Keep the lock free for /server and shutdown while the databases load.
+            self.busy = True
+        try:
+            deadline = time.monotonic() + 240
+            while self.is_running() and not self.closing:
+                if self.ready():
+                    return True
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Server readiness timed out")
+                time.sleep(.25)
+            if self.closing:
+                return False
+            raise RuntimeError("Server exited during restart")
+        finally:
+            with self.lock:
+                self.busy = False
+                self.idle.notify_all()
 
     def close(self):
         with self.lock:
@@ -225,6 +322,10 @@ def protected(base, ticket, game, dev):
                 obj = dict(obj, tools=[dict(tool, fields=[f for f in tool.get("fields", [])
                                                           if f.get("name") != "stop_server"])
                                        for tool in obj["tools"]])
+            if dev and self.path.startswith("/api/addon-files/") and game.cues:
+                name = obj.get("file", {}).get("value", "")
+                if game.cues.NAME.fullmatch(name):
+                    game.cues.pending.set()
             return super()._send_json(obj, *args, **kwargs)
 
         def do_GET(self):
@@ -234,12 +335,16 @@ def protected(base, ticket, game, dev):
                 return
             if dev and self.path == "/server":
                 state = "Running" if game.ready() else ("Starting" if game.is_running() else "Stopped")
-                html = (f'<!doctype html><meta charset="utf-8"><title>Elichika</title>'
+                cues = game.cues.status if game.cues else ""
+                pending = state == "Starting" or (game.cues and game.cues.pending.is_set())
+                refresh = '<meta http-equiv="refresh" content="3">' if pending else ""
+                page = (f'<!doctype html><meta charset="utf-8">{refresh}<title>Elichika</title>'
+                        f'<p>SIFAC stage cues · {html.escape(cues)}</p>'
                         f'<h1>Elichika · {state}</h1><p>A failed job leaves the server stopped. '
                         'Check the job log or restore a backup before restarting.</p>'
                         '<form action="/server/start" method="post"><button>Start server</button></form>'
                         '<p><a href="/">Back to Dev tools</a></p>')
-                return self._send_bytes(html.encode(), "text/html; charset=utf-8")
+                return self._send_bytes(page.encode(), "text/html; charset=utf-8")
             return super().do_GET()
 
         def do_POST(self):
@@ -290,6 +395,9 @@ def serve(data, library, seed, gateway, binary):
         from webtools import filebrowser
         modules = {key: importlib.import_module(key) for key in ("adminui.server", "webtools.server")}
         _bind_job_managers(data, modules)
+        game.cues = StageCues(data, library)
+        modules["adminui.server"].MANAGER.sync_stage_cues = game.cues.sync
+        game.cues.sync(full=True)
         restrict_library(filebrowser, library)
         serverctl.register_controller(game)
         ticket = secrets.token_hex(32).encode("ascii")
@@ -315,6 +423,7 @@ def serve(data, library, seed, gateway, binary):
                 threading.Thread(target=http.serve_forever, daemon=True).start()
             game.launch()
             while not stop.wait(.5):
+                game.cues.sync_upload(game)
                 if proxy.poll() is not None:
                     raise RuntimeError("Tools gateway exited")
         finally:

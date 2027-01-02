@@ -186,6 +186,41 @@ and firewall rules before sharing 8080. Never forward any of the three ports fro
   are preserved. Check release-specific migration instructions before changing the asset baseline.
   Keep the existing secret directory private and outside backups you share.
 
+### Costume editing on port 8770
+
+When transplanting parts, the model editor can fit head ornaments and optionally remove
+the original hair colour painted into them. Check the trim in the 3D preview before saving.
+Swinging hair parts transferred to the Body mesh follow the head without independent swing.
+Automatic empty UV placement tries 100% first and reports the scale used. The preview
+respects cutout and blended materials. Check the saved costume in the intended game client too.
+
+### SIFAC on the NAS
+
+1. In **Dev tools** on port 8772, open the SIFAC song and stage installer. Supply your
+   trusted `sifac-kit.zip` and the required song and stage files. Select the region and
+   install the songs. Repeat for the other region if needed.
+2. Standalone iOS clients that read stage cues from the server also need a compatible
+   `sifac-runtime.zip`. Use **Add files** in the same installer to upload it once. You
+   can also place it in `addons/` on the library volume while the container is stopped.
+   Leave the file there for future repairs. Use the runtime archive from your own matching
+   build. The song kit, Android-only inputs and chart archive cannot supply these cues.
+3. Check **SIFAC stage cues** at `/server` on port 8772. Each region shows **no installed
+   songs**, **missing**, **ready** or **update failed**. An upload waits for active jobs
+   to finish. If verification fails, check the archive and upload the compatible file again.
+   The previous verified set stays available. A running server alone does not confirm that
+   the client can fetch cues.
+4. Use the stage selector on port 8772 to set the hall, outdoor and special slots per
+   song and region. Wait for **Running** before reconnecting the game from the title screen.
+   The stage assignments also determine the models used in MV Studio on port 8770.
+
+The tools verify the pinned index and all listed files locally. They refresh the client
+stage mapping after an installation, stage change or database restore. No NAS shell command
+is required. The tools image does not redistribute the runtime archive or game assets.
+
+The signed update catalog accepts schema 1 with minimum app and game versions up to
+`2027010104` and `2026122426` respectively. An incompatible offer requires an upgrade.
+The last verified kit stays active.
+
 ### Validation
 
 Run `go test ./docker/tools` and

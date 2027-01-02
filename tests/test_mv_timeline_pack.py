@@ -4,6 +4,7 @@ import ast
 import hashlib
 import io
 import json
+import tempfile
 from pathlib import Path
 import unittest
 import zipfile
@@ -58,6 +59,26 @@ def needs_zip_version(data, version):
         raw[start + 6:start + 8] = version.to_bytes(2, "little")
         start = raw.find(b"PK\x01\x02", start + 4)
     return bytes(raw)
+
+
+class ListingTests(unittest.TestCase):
+    def test_manifest_zip_requires_declared_files_and_sizes(self):
+        from adminui.tools.mv_timeline import _is_pack
+        raw = make_pack()
+        entries = dict(entries_of(raw))
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            self.assertTrue(packs.is_timeline_archive(z))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "camera.zip"
+            path.write_bytes(raw)
+            self.assertTrue(_is_pack(str(path)))
+            path.write_bytes(rezip([("camera.zip", raw)]))
+            self.assertTrue(_is_pack(str(path)))
+            path.write_bytes(rezip([(packs.MANIFEST, entries[packs.MANIFEST])]))
+            self.assertFalse(_is_pack(str(path)))
+            for name in (packs.MANIFEST, "timeline_android.unity", "timeline_ios.unity"):
+                path.write_bytes(rezip({**entries, name: b"x"}.items()))
+                self.assertFalse(_is_pack(str(path)))
 
 
 class FormatTests(unittest.TestCase):

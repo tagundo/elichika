@@ -23,6 +23,36 @@ MISSING = [name for name in INPUTS.values() if not os.environ.get(name)]
 
 
 class GateTests(unittest.TestCase):
+    def test_all_slot_downloads_must_match_the_timeline(self):
+        from types import SimpleNamespace
+        slots = [dict(live_id=5, position=i, live_3d_asset_master_id=n)
+                 for i, n in enumerate([502, 501, 503], start=1)]
+        assets = [dict(id=n, timeline="t", stage_effect_asset_path="effect")
+                  for n in [501, 502, 503]]
+        packages = [dict(package_key=f"live:{n}", pack_name="p", file_size=13)
+                    for n in [501, 502, 503]]
+        tables = dict(m_live_mv=slots, m_live_3d_asset=assets, m_asset_package_mapping=packages)
+        kit = SimpleNamespace(master=None, rows=lambda name, *_: tables[name])
+
+        def validate():
+            return check.check_links(kit, 5, 501, {"p": 13})
+
+        validate()
+        for row in packages:
+            row["file_size"] = 12
+            with self.assertRaises(ValueError):
+                validate()
+            row["file_size"] = 13
+        assets[1]["timeline"] = "other"
+        with self.assertRaises(ValueError):
+            validate()
+        assets[1]["timeline"] = "t"
+        slots[0]["live_3d_asset_master_id"] = 501
+        with self.assertRaises(ValueError):
+            validate()
+        slots[2]["live_3d_asset_master_id"] = 501
+        validate()
+
     def test_a_changed_object_stream_or_table_is_noticed(self):
         android = unityfs(sample())
         good = packs.to_ios(android)
@@ -85,7 +115,13 @@ class RealTests(unittest.TestCase):
         metal = importlib.util.find_spec("sifac_metal_shaders") is not None
         self.assertEqual(code, 0 if metal else 2, text.getvalue())
         self.assertEqual({name for name, row in gates.items() if row["state"] != "passed"}, set() if metal else {"st003 body"})
-        self.assertIn("1534549 bytes, 941be978e849bb50", gates["0220 timeline"]["detail"])
+        # The stage-selectable kit changed the input timeline. Keep a separate
+        # expected output for each source, rather than accepting either result.
+        source_hash = check.Kit(os.environ["ELICHIKA_SIFAC_KIT"]).row("0220")["sha256"]
+        expected = ("1540583 bytes, 96380658a837b7d4"
+                    if source_hash == "2db96c590498c58433b535ec0326a215b76e15e32a783e14f24d671295205e8e"
+                    else "1534549 bytes, 941be978e849bb50")
+        self.assertIn(expected, gates["0220 timeline"]["detail"])
         self.assertIn("2015 curve keys", gates["0220 gaze"]["detail"])
         self.assertEqual(gates["0220 dances"]["detail"].count("7345 rows x 266 at 60 Hz, 122.384127 s"), 2)
         self.assertIn("the dances end with the music", gates["0220 music_90220"]["detail"])

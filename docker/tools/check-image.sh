@@ -20,6 +20,19 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 -e PYTHONPATH=/opt/elichika:/opt/elichika/modtools \
   -v "$PWD/docker/tools/test_runtime.py:/checks.py:ro" -w /opt/elichika \
   --entrypoint python elichika-tools:local -B /checks.py
+# Exercise the packaged editor and SIFAC checks on each native architecture.
+# Only inject the companion tests. All production modules come from the image.
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=1g -w /opt/elichika \
+  -e PYTHONPATH=/opt/elichika:/opt/elichika/modtools:/opt/elichika/modtools/tests:/opt/elichika/tests \
+  -v "$PWD/tests:/opt/elichika/tests:ro" --entrypoint python elichika-tools:local \
+  -B -m unittest -v test_timeline_zip_kind test_graft_head_fit test_graft_head_material \
+  test_graft_bindpose_drift test_graft_uv_islands test_reuse_empty_uv_options \
+  test_sifac_update_compatibility.UpdateCompatibility.test_supported_versions_keep_their_game_and_format_guards \
+  test_sifac_update_compatibility.UpdateCompatibility.test_offer_status_does_not_start_an_incompatible_download \
+  test_sifac_update_compatibility.UpdateCompatibility.test_bad_envelope_is_not_persisted_as_an_offer \
+  test_sifac_update_compatibility.UpdateCompatibility.test_automatic_recheck_waits_24_hours \
+  test_sifac_ios_check.GateTests
 cleanup() {
   if [[ $? != 0 ]]; then "${compose[@]}" logs --tail 50 || true; fi
   "${compose[@]}" down --timeout 65

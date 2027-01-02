@@ -154,10 +154,12 @@ def _looks_like_a_pack(path, _size, _changed):
             texts = [info for info in infos if info.filename.lower().endswith(".txt")]
             if len(infos) > (pack_module.MAX_ENTRIES if texts or inner else pack_module.MAX_INSIDE):
                 return False
+            if pack_module.MANIFEST in archive.namelist():
+                return pack_module.is_timeline_archive(archive)
             if texts:  # other add-ons have a text and a Unity file, too
                 return any(b"live_timeline_file" in archive.open(info).read(pack_module.MAX_TXT_BYTES) for info in texts)
             if inner:
-                return any(info.filename == pack_module.MANIFEST for info in infos)
+                return False
             first = next((info for info in infos if info.filename.lower().endswith((".zip", ".sifasmv"))), None)
             return (first is not None and first.file_size <= pack_module.native.MAX_TIMELINE_BYTES
                     and looks(io.BytesIO(archive.read(first)), inner=True))
