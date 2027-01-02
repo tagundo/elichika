@@ -72,8 +72,16 @@ INSTALLERS = {
 }
 
 
+def _checked_dirs(folders):
+    if os.environ.get("ELICHIKA_NAS") == "1":
+        from adminui.nas_policy import check_folder
+        for folder in folders:
+            check_folder(folder, configured_root(), os.getcwd())
+    return folders
+
+
 def _dirs(spec):
-    return [resolve_library_alias(s) for s in spec["scans"]]
+    return _checked_dirs([resolve_library_alias(s) for s in spec["scans"]])
 
 
 def running_on_android():
@@ -128,7 +136,14 @@ def _candidate_dirs(key):
             # keeps what those uploads' names resolve to.
             first.append(os.path.join(os.path.dirname(first[0]), "assets", "package", "mvsong"))
         folders = first + [path for path in folders if os.path.abspath(path) not in first]
-    return folders
+    return _checked_dirs(folders)
+
+
+def _addon_file(path):
+    if os.environ.get("ELICHIKA_NAS") == "1":
+        from adminui.nas_policy import regular_addon
+        return regular_addon(path)
+    return os.path.isfile(path)
 
 
 def _locate(key, name):
@@ -136,7 +151,7 @@ def _locate(key, name):
     _checked_addon_name(name)
     for d in _candidate_dirs(key):
         p = os.path.join(d, name)
-        if os.path.isfile(p):
+        if _addon_file(p):
             return p
     return None
 
@@ -152,7 +167,7 @@ def _list_candidates(key):
         for name in sorted(os.listdir(d)):
             if name in seen:
                 continue
-            if os.path.isfile(os.path.join(d, name)) and name.lower().endswith(INSTALLERS[key]["ext"]):
+            if _addon_file(os.path.join(d, name)) and name.lower().endswith(INSTALLERS[key]["ext"]):
                 seen.add(name)
                 out.append({"value": name, "label": name})
     return out

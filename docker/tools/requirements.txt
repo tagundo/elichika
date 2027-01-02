@@ -1,0 +1,6 @@
+numpy==1.26.2
+Pillow==11.0.0
+UnityPy==1.25.0
+lz4==4.4.5
+PyYAML>=6,<7
+certifi

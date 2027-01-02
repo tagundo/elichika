@@ -1,0 +1,144 @@
+name: NAS tools images
+on:
+  push:
+    branches: ['ci/docker-tools-nas']
+  workflow_dispatch:
+    inputs:
+      validation_run:
+        description: Successful NAS tools validation run ID for this exact tree (leave blank to test only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'tagundo/elichika' && !inputs.validation_run
+    name: Build and verify (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Check sources and test gateway
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse :assets)" = "$(git -C assets rev-parse HEAD)"
+          test "$(git rev-parse :modtools)" = "$(git -C modtools rev-parse HEAD)"
+          docker compose -f docker/docker-compose.tools.yml config --quiet
+          go test -race -count=1 -v ./docker/tools
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+      - name: Build native OCI archive
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(go env GOARCH)" = "$ARCH"
+          docker buildx build --platform "linux/$ARCH" -f docker/Dockerfile.tools \
+            --provenance=false --sbom=false --progress=plain \
+            --label org.opencontainers.image.source=https://github.com/tagundo/elichika \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --output "type=oci,dest=$RUNNER_TEMP/$ARCH.tar" .
+          skopeo copy "oci-archive:$RUNNER_TEMP/$ARCH.tar" docker-daemon:elichika-tools:local
+          docker image inspect elichika-tools:local --format '{{.Architecture}} {{.Id}} {{.Config.User}}'
+          test "$(docker image inspect elichika-tools:local --format '{{.Architecture}}')" = "$ARCH"
+      - name: Exercise access controls, both panels and real DB recovery
+        run: bash docker/tools/check-image.sh
+      - name: Record tested archive hash
+        run: cd "$RUNNER_TEMP" && sha256sum ${{ matrix.arch }}.tar > ${{ matrix.arch }}.sha256 && cat ${{ matrix.arch }}.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nas-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.arch }}.tar
+            ${{ runner.temp }}/${{ matrix.arch }}.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.validation_run
+    name: Promote verified images only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    concurrency: nas-tools-publish
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check workflow, commit tree and validation result
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.validation_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[1-9][0-9]*$ ]]
+          data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN")
+          jq -e '.conclusion=="success" and .path==".github/workflows/docker-tools.yml" and
+            .head_repository.full_name=="tagundo/elichika" and
+            ((.event=="push" and .head_branch=="ci/docker-tools-nas") or
+             (.event=="workflow_dispatch" and .head_branch=="main"))' <<< "$data"
+          sha=$(jq -r .head_sha <<< "$data")
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/commits/$sha --jq .tree.sha)" = "$(git rev-parse HEAD^{tree})"
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$GITHUB_SHA"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "attempt=$(jq -r .run_attempt <<< "$data")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.validation_run }}
+          pattern: nas-*-${{ steps.gate.outputs.attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified
+      - name: Verify both archives and assemble OCI index
+        env:
+          VALIDATED_SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+          python3 docker/tools/assemble.py "$RUNNER_TEMP/verified"
+      - name: Publish tools tags and verify registry digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$GITHUB_SHA"
+          echo "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          trap 'skopeo logout ghcr.io' EXIT
+          repo=docker://ghcr.io/tagundo/elichika
+          src="oci:$RUNNER_TEMP/verified/layout:tools"
+          digest() { skopeo inspect --raw "$1" | sha256sum | cut -d' ' -f1; }
+          previous=$(digest "$repo:latest")
+          expected=$(digest "$src")
+          echo "Server image sha256:$previous"
+          echo "Tools index sha256:$expected"
+          for tag in "tools-$GITHUB_SHA" tools; do
+            skopeo copy --retry-times 3 --preserve-digests --all "$src" "$repo:$tag"
+            test "$(digest "$repo:$tag")" = "$expected"
+          done
+          test "$(digest "$repo:latest")" = "$previous"
+          echo "Published both architectures. Server tag unchanged."

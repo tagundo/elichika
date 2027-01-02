@@ -1,0 +1,26 @@
+# Alternative to docker-compose.yml, never start both against the same data.
+services:
+  elichika:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.tools
+    image: "${ELICHIKA_TOOLS_IMAGE:-elichika-tools:local}"
+    pull_policy: never
+    user: "${TOOLS_UID:-1000}:${TOOLS_GID:-1000}"
+    environment:
+      ELICHIKA_TOOLS_IP: "${ELICHIKA_TOOLS_IP:-127.0.0.1}"
+    ports:
+      - "${ELICHIKA_GAME_IP:-127.0.0.1}:8080:8080"
+      - "${ELICHIKA_TOOLS_IP:-127.0.0.1}:8772:8772"
+      - "${ELICHIKA_TOOLS_IP:-127.0.0.1}:8770:8770"
+    volumes:
+      - ./data:/data
+      - ./library:/library
+      - ./tools-secrets:/run/tools-secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777,size=1g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 5m
+    restart: unless-stopped

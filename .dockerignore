@@ -1,0 +1,5 @@
+**/.git
+**/.env*
+docker/data
+docker/library
+docker/tools-secrets

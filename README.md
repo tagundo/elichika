@@ -38,6 +38,16 @@ The APK is built by GitHub Actions (see `.github/workflows/android.yml`, `androi
 
 > Fan-made, not affiliated with Bushiroad / KLab; for personal, educational use.
 
+### Docker on a NAS
+
+The published server image listens on port 8080. Visit `/webui/admin` for administration.
+A 404 at `/` is normal. Publishing extra ports on this image alone will not start the tools.
+
+For **Dev tools**, **Modding tools**, the **3D model editor** and **MV Studio**, use
+[`ghcr.io/tagundo/elichika:tools`](docs/docker.md#nas-tools-edition) with the tools Compose file. It adds authenticated browser access at the root
+of ports **8772** and **8770**. The default is loopback with SSH forwarding.
+Direct LAN access requires HTTPS. Keep all three ports off the public internet.
+
 ### macOS — standalone Apple Silicon app
 The macOS companion bundles the server, Python tools and shared 3D editor in
 `Elichika.app` for macOS 13 or later. It uses native file panels, menus and server
@@ -289,22 +299,24 @@ Check out the user [docs](webui/user/README.md) for more details.
 
 Note that the user WebUI is not an account data editor, something like that might be developed later on.
 
-### Dev & modding tools (the app's other two tabs)
-Besides the server Web UI, the Android app bundles two tool panels (also reachable in a browser at `:8772` and `:8770`) so the whole Termux/command-line workflow is available on-device:
+### Dev and modding tools
+The Android app runs these panels locally on the phone. On a NAS, use the
+[tools Compose file](docker/docker-compose.tools.yml) and follow the [setup guide](docs/docker.md#nas-tools-edition).
+The two installations have separate accounts and files.
 
-**Dev tools (`:8772`)** — database & content helpers:
+**Dev tools (`:8772`)** — database and content management
 
 - Extract / decrypt costume models out of the game packs into the shared `extracted/` folder (pick several costumes at once; an irochi colour variant comes out as a ready-to-use recoloured model). A disk index cache makes repeat extractions fast.
 - Install costume / live / card / tower / DB add-on zips (multi-select for costume).
   A costume works in the Android and in the iOS game (iPhone, iPad, Mac) after its installation, whichever of the two its files were made for: Elichika makes the other version. Installing the ZIP again adds a version that an earlier installation left out. Cards are added to the Japanese game only, on Android and iOS.
-- Install MV timeline packs and old live camera timeline zips (Install MV timeline pack). They are checked against the original MV, work in the Android and in the iOS game, and Restore MV timeline undoes them.
+- Install MV timeline packs and old live camera timeline ZIPs from their separate panels. They are checked against the original MV, work in the Android and in the iOS game, and Restore MV timeline undoes them.
 - Make costumes that earlier versions installed for one game only work in both: a line above the costume tools says how many there are. The ZIPs are not needed.
 - Clone a costume onto another character.
 - Back up and restore all databases, and clear the downloaded pack cache (installed mods are kept).
 
 **Console (advanced)** — **Reset server (remove mods)**: restores the original (vanilla) game data bundled with the APK, removing every installed or cloned mod costume / live / card, and resets all accounts to a new-account state. Logins are kept, so the game client keeps working against the freshly reset server. Settings, downloaded game packs and your files under `Download/sukusta` are untouched. This cannot be undone — make a DB backup and export your account first if unsure.
 
-**Modding tools (`:8770`)** — edit the extracted 3D costume bundles on-device:
+**Modding tools (`:8770`)** — edit the extracted 3D costume bundles in your library
 
 - Costume transplant (wear one character's costume on another, with thigh and skin-tone matching), part transplant, and costume recolour (irochi, single or folder-batch).
 - Mesh / skeleton tweaks: breast size & jiggle, skirt length, hip size, thigh, node scaling, swing collider.
