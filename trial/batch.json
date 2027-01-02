@@ -1,0 +1,68 @@
+{
+  "files": [
+    {
+      "source": "df2f745dd41836380ce32826af43ed8721e83783",
+      "song": {
+        "file": "Elichika-2027.01.02.1.apk",
+        "size": 585553470,
+        "sha256": "b47fd79820f057826d473fe24d562071a01fe7c3003a5f83fdefcc7231d1628d"
+      }
+    },
+    {
+      "source": "6803b1306d709c0a874667d3ba5874e2b2755c18",
+      "song": {
+        "file": "Elichika-Mac-2027.01.02.1-adhoc.app.zip",
+        "size": 582981427,
+        "sha256": "f29567df60c7b52326d68370b3cfc68516ca09be213dd9e1c154abb252b93e72"
+      }
+    },
+    {
+      "source": "3f760e625b539d1297027f935420b40348b69db5",
+      "song": {
+        "file": "GL-2027.01.02.1.apk",
+        "size": 250664821,
+        "sha256": "635550767cb7c98aa3e1f99d1d87b41a8ffffcbcfd62ba014b1dee0036bd761c"
+      }
+    },
+    {
+      "source": "34f1ef3f61dbaf4ca1b55afeb13c1c67d485d5d9",
+      "song": {
+        "file": "JP-2027.01.02.1.apk",
+        "size": 246791960,
+        "sha256": "b17ec2c90259e235b59f4c3290225df6d9dc917c3acd1c2edf7a7a7c99946d27"
+      }
+    },
+    {
+      "source": "be3a94f101631705e58e36e595a1300118f9f284",
+      "song": {
+        "file": "PlayCover-GL-2027.01.02.1-adhoc.ipa",
+        "size": 137873024,
+        "sha256": "8c9651dc42d4848a07b12b6d388267a7d54c60001e3c13b4005764ca9a549806"
+      }
+    },
+    {
+      "source": "06bf297408de6dc1228d419a8c24b016188f9c74",
+      "song": {
+        "file": "PlayCover-JP-2027.01.02.1-adhoc.ipa",
+        "size": 134733040,
+        "sha256": "9f7e16312bc2b332cd5532aa16b2ac4438ad0a704f3ee196acd8d76aebb96ba2"
+      }
+    },
+    {
+      "source": "d1529ceee878a9d66f39fd8923f23f9a34a91a9a",
+      "song": {
+        "file": "Unified-GL-2027.01.02.1-adhoc.ipa",
+        "size": 698268009,
+        "sha256": "8411c92da86b6fe84ff8493a4ba3eaf96fc441b8e339366620017f5fcf9ad277"
+      }
+    },
+    {
+      "source": "3d9db029cbf6717f3029dfde6b2db7cece09d471",
+      "song": {
+        "file": "Unified-JP-2027.01.02.1-adhoc.ipa",
+        "size": 695164161,
+        "sha256": "feb09903b4f0fb2300e729e65cb6c832757a44137a842b81cd2fe5b00721e4b9"
+      }
+    }
+  ]
+}
